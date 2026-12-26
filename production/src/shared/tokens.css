@@ -1,0 +1,38 @@
+/* SaveGara design tokens as CSS variables. Always light. */
+:root {
+  color-scheme: light;
+
+  --sg-bg: #ffffff;
+  --sg-bg-soft: #f6f7f8;
+  --sg-surface: #ffffff;
+  --sg-border: #e3e7ea;
+  --sg-text: #14213d;
+  --sg-text-muted: #5b6b7a;
+  --sg-primary: #0a7a4b;
+  --sg-primary-dark: #075e39;
+  --sg-primary-soft: #e6f4ec;
+  --sg-accent: #f26a1b;
+  --sg-accent-gold: #e8a317;
+  --sg-accent-soft: #fdf0e6;
+  --sg-danger: #c0392b;
+  --sg-warning-bg: #fff8e6;
+  --sg-warning-border: #f0d48a;
+  --sg-success-bg: #e6f4ec;
+
+  --sg-radius-sm: 8px;
+  --sg-radius-md: 12px;
+  --sg-radius-lg: 16px;
+  --sg-radius-pill: 999px;
+
+  --sg-font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans",
+    sans-serif;
+  --sg-shadow-card: 0 1px 3px rgba(20, 33, 61, 0.08);
+  --sg-shadow-raised: 0 4px 16px rgba(20, 33, 61, 0.12);
+}
+
+body {
+  background: var(--sg-bg);
+  color: var(--sg-text);
+  font-family: var(--sg-font);
+  margin: 0;
+}
