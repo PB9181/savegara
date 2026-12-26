@@ -24,7 +24,7 @@ export const post = <T,>(path: string, body: unknown) => api<T>(path, { method: 
 export const patch = <T,>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 
 export interface VendorMe { vendor: { id: string; businessName: string; status: string; email: string; mobile: string; category?: string; description?: string; contractSigned: boolean }; role: string }
-export interface Offer { id: string; title: string; status: string; pausedReason?: string | null; category: string; normalPricePaisa: number; dealPricePaisa: number; quantityTotal: number; quantityLeft: number; paymentMode: string; terms?: string; redemptionMethod?: string; expiresAt?: string; description?: string }
+export interface Offer { id: string; title: string; status: string; pausedReason?: string | null; category: string; normalPricePaisa: number; dealPricePaisa: number; quantityTotal: number; quantityLeft: number; paymentMode: string; terms?: string; redemptionMethod?: string; expiresAt?: string; description?: string; photoUrl?: string; imageUrl?: string }
 export interface Order { id: string; claimCode: string; status: string; dealTitle: string; customerName: string; partySize: number; paymentMode: string; amountPaidPaisa: number; balanceDuePaisa: number; vendorPayablePaisa: number; payoutStatus: string; createdAt: string; redeemedAt?: string }
 export interface Notification { id: string; kind: string; title: string; body?: string; read: boolean; createdAt: string }
 export const npr = (paisa: number) => `NPR ${Math.round((paisa ?? 0) / 100).toLocaleString("en-IN")}`;

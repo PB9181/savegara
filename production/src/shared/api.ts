@@ -17,6 +17,7 @@ export interface Deal {
   area: string;
   city: string;
   imageUrl?: string;
+  photoUrl?: string;
   normalPricePaisa: number;
   dealPricePaisa: number;
   memberPricePaisa?: number;
