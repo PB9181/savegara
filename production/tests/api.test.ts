@@ -431,3 +431,117 @@ describe("R2 direct offer photo upload", () => {
     expect(up3.json.photoUrl).toMatch(/\.jpg$/);
   });
 });
+
+describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
+  it("subscribe -> Nexus verify -> member; scratch once/day; draw enter + winner; chat grounded", async () => {
+    const db = makeD1();
+    const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Plus Tester", mobile: "9844444444", password: "password123", consent: true } });
+    expect(signup.status).toBe(201);
+    const token = signup.json.token;
+
+    // Plans honest: manual payment, IDs not published in seed
+    const plans = await req("/api/v1/plus/plans", { db });
+    expect(plans.json.plans).toEqual(expect.arrayContaining([
+      expect.objectContaining({ plan: "monthly", pricePaisa: 29900 }),
+      expect.objectContaining({ plan: "yearly", pricePaisa: 249900 })]));
+    expect(plans.json.payment.mode).toBe("manual");
+    expect(plans.json.payment.detailsPublished).toBe(false);
+
+    const sub = await req("/api/v1/plus/subscribe", { db, method: "POST", token,
+      body: { plan: "monthly", provider: "esewa", transactionRef: "TXN-PLUS-1" } });
+    expect(sub.status).toBe(201);
+    expect(sub.json.status).toBe("pending_payment");
+    // Duplicate pending + duplicate txn refused
+    expect((await req("/api/v1/plus/subscribe", { db, method: "POST", token,
+      body: { plan: "yearly", provider: "khalti", transactionRef: "TXN-PLUS-2" } })).status).toBe(409);
+    let me = await req("/api/v1/plus/me", { db, token });
+    expect(me.json.isMember).toBe(false);
+    expect(me.json.plus.status).toBe("pending_payment");
+
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    const nToken = nexus.json.token;
+    const pending = await req("/api/v1/nexus/plus/pending", { db, token: nToken });
+    expect(pending.json.pending).toHaveLength(1);
+    expect(pending.json.pending[0].transactionRef).toBe("TXN-PLUS-1");
+    const verify = await req(`/api/v1/nexus/plus/${sub.json.subscription.id}/verify`,
+      { db, method: "POST", token: nToken, body: { approve: true } });
+    expect(verify.json.subscription.status).toBe("active");
+    // Re-verify refused; customer now member with rotating card code
+    expect((await req(`/api/v1/nexus/plus/${sub.json.subscription.id}/verify`,
+      { db, method: "POST", token: nToken, body: { approve: true } })).status).toBe(409);
+    me = await req("/api/v1/plus/me", { db, token });
+    expect(me.json.isMember).toBe(true);
+    expect(me.json.cardCode).toMatch(/^SGP-[0-9A-F]{8}$/);
+    expect((await req("/api/v1/plus/subscribe", { db, method: "POST", token,
+      body: { plan: "monthly", provider: "esewa", transactionRef: "TXN-PLUS-3" } })).status).toBe(409);
+
+    // Scratch: once per Nepal day, points/entry/none all honest shapes
+    const scratch = await req("/api/v1/rewards/scratch", { db, method: "POST", token, body: {} });
+    expect(scratch.status).toBe(201);
+    expect(["points", "draw_entry", "none"]).toContain(scratch.json.prizeKind);
+    expect((await req("/api/v1/rewards/scratch", { db, method: "POST", token, body: {} })).status).toBe(409);
+    const rewards = await req("/api/v1/rewards/me", { db, token });
+    expect(rewards.json.scratch.playedToday).toBe(true);
+    expect(rewards.json.plus.isMember).toBe(true);
+    if (scratch.json.prizeKind === "points")
+      expect(rewards.json.pointsBalance).toBe(scratch.json.pointsAwarded);
+
+    // Draw: none open -> honest 404; Nexus creates; free entry once; winner drawn once
+    expect((await req("/api/v1/rewards/draw/enter", { db, method: "POST", token, body: {} })).status)
+      .toBe(scratch.json.prizeKind === "draw_entry" ? 404 : 404);
+    const draw = await req("/api/v1/nexus/draws", { db, method: "POST", token: nToken,
+      body: { title: "Launch Draw", prizeDescription: "Free spa session" } });
+    expect(draw.status).toBe(201);
+    const enter = await req("/api/v1/rewards/draw/enter", { db, method: "POST", token, body: {} });
+    expect(enter.status).toBe(201);
+    expect(enter.json.draw.myEntries).toBe(1);
+    expect((await req("/api/v1/rewards/draw/enter", { db, method: "POST", token, body: {} })).status).toBe(409);
+    const winner = await req(`/api/v1/nexus/draws/${draw.json.draw.id}/draw-winner`,
+      { db, method: "POST", token: nToken, body: {} });
+    expect(winner.status).toBe(200);
+    expect(winner.json.winner.name).toBe("Plus Tester");
+    expect((await req(`/api/v1/nexus/draws/${draw.json.draw.id}/draw-winner`,
+      { db, method: "POST", token: nToken, body: {} })).status).toBe(409);
+    const nexusRewards = await req("/api/v1/nexus/rewards", { db, token: nToken });
+    expect(nexusRewards.json.draws[0].winnerName).toBe("Plus Tester");
+    expect(nexusRewards.json.scratchPlaysToday).toBe(1);
+
+    // Chat grounded in live demo deal + wallet + Plus; never invents
+    const chat = await req("/api/v1/chat", { db, method: "POST", body: { message: "spa deal chha?" } });
+    expect(chat.json.source).toBe("live-guide");
+    expect(chat.json.deals.length).toBeGreaterThanOrEqual(1);
+    expect(chat.json.reply).toContain("NPR");
+    const cheapest = await req("/api/v1/chat", { db, method: "POST", body: { message: "sasto deal" } });
+    expect(cheapest.json.deals.length).toBeGreaterThanOrEqual(1);
+    const wallet = await req("/api/v1/chat", { db, method: "POST", token, body: { message: "my wallet code" } });
+    expect(wallet.json.reply).toContain("no active claims");
+    const plusChat = await req("/api/v1/chat", { db, method: "POST", token, body: { message: "Plus kati?" } });
+    expect(plusChat.json.reply).toContain("NPR 299");
+    expect(plusChat.json.reply).toContain("member until");
+    const none = await req("/api/v1/chat", { db, method: "POST", body: { message: "helicopter tour pokhara" } });
+    expect(none.json.reply).toMatch(/chhaina|No deals|live instead/);
+    const esc = await req("/api/v1/chat/escalate", { db, method: "POST", token,
+      body: { message: "Vendor dishonoured my deal", transcript: "user: help" } });
+    expect(esc.status).toBe(201);
+    expect(esc.json.ticketId).toMatch(/^tkt_/);
+  });
+
+  it("Plus reject path frees customer to resubmit", async () => {
+    const db = makeD1();
+    const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Reject Tester", mobile: "9855555555", password: "password123", consent: true } });
+    const token = signup.json.token;
+    const sub = await req("/api/v1/plus/subscribe", { db, method: "POST", token,
+      body: { plan: "yearly", provider: "bank", transactionRef: "TXN-BAD-1" } });
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    const reject = await req(`/api/v1/nexus/plus/${sub.json.subscription.id}/verify`,
+      { db, method: "POST", token: nexus.json.token, body: { approve: false } });
+    expect(reject.json.subscription.status).toBe("cancelled");
+    const again = await req("/api/v1/plus/subscribe", { db, method: "POST", token,
+      body: { plan: "monthly", provider: "esewa", transactionRef: "TXN-GOOD-2" } });
+    expect(again.status).toBe(201);
+  });
+});
