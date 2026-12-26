@@ -10,9 +10,16 @@ The prototype remains the blueprint; this codebase is built feature by
 feature against it and tested end to end (Vendor / Customer / Nexus)
 before any traffic moves.
 
-**Status: skeleton only.** Architecture, design tokens, database schema
-and API route list are defined. No feature is implemented yet, no
-secrets are stored here, and nothing in this directory is deployed.
+**Status: customer app v1 built.** React/TypeScript/Vite customer shell
+(Home/Deals search, categories, filters, deal card/detail, Rewards,
+Wallet, Profile tabs, Vendor Portal/Nexus entry placeholders, PWA
+manifest) with an API client that falls back to a clearly-labelled
+empty state until the Workers API is deployed — no fake deals.
+Vendor Portal, Nexus and the API itself are next steps. No secrets
+are stored here, and nothing in this directory is deployed yet.
+
+Run locally: `npm install && npm run dev` · Verify: `npm run build`
+(typecheck + Vite build).
 
 ## Product surfaces
 
