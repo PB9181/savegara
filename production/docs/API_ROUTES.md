@@ -22,16 +22,31 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   signed-in change for customer/vendor/Nexus (Nexus 12+ chars, others 8+);
   other sessions revoked, outstanding reset tokens invalidated; a Nexus
   takeover session can never change the vendor password
-- 🌐 `POST /auth/password-reset/request` {kind customer|vendor, identifier,
-  contactNote?} — forgot-password help request; ALWAYS the same generic 202
-  (no account enumeration) and NO email/SMS is sent (provider not connected);
-  if the account exists, a Nexus support ticket is recorded (deduped 24h)
+- 🌐 `GET /auth/password-reset/status` — {emailResetAvailable,
+  expiresInMinutes}; account-independent, lets forms say honestly whether
+  reset links can be emailed yet
+- 🌐 `POST /auth/password-reset/request` {kind customer|vendor|nexus,
+  identifier, contactNote?} — SELF-SERVICE forgot password: emails a
+  one-time reset link via Resend (`RESEND_API_KEY` secret + `EMAIL_FROM`
+  var; docs/EMAIL_PASSWORD_RESET.md) to the email on the account
+  (customer identifier may be mobile). ALWAYS the same generic 202 —
+  known/unknown/no-email/rate-limited identical (no enumeration).
+  256-bit token, SHA-256 hash only, 30 min, single use, new request
+  invalidates older links, 60s cooldown + max 5/hour/account. If Resend
+  is not configured, the account has no email, or the send fails, a
+  deduped Nexus support ticket is recorded instead (fallback below).
+  Gmail SMTP is deliberately not used.
+- 🌐 `POST /auth/password-reset/redeem-link` {token, newPassword} —
+  redeem an emailed link (page: `/reset-password?token=…`); token alone
+  identifies the account; Nexus 12+ chars, others 8+, must differ from
+  old; all sessions revoked, no auto sign-in; returns signInPath
 - 🌐 `POST /auth/password-reset/redeem` {kind, identifier, token,
-  newPassword} — one-time Nexus-issued token (30 min, single use, max 5
-  attempts, SHA-256 hash only in D1); all sessions revoked, no auto sign-in
-- ⚠️ Reset tokens need `database/migrations/005-password-reset.sql` run once
-  on live D1 (Studio → Run all in sequence; idempotent). Password change
-  works without it.
+  newPassword} — FALLBACK one-time Nexus-issued SGPR token (30 min,
+  single use, max 5 attempts, SHA-256 hash only in D1); all sessions
+  revoked, no auto sign-in
+- ⚠️ Reset tokens/links need `database/migrations/005-password-reset.sql` run once
+  on live D1 (Studio → Run all in sequence; idempotent; email links reuse
+  that table, no new migration). Password change works without it.
 - 👤 `GET /me` — profile, verification status, points, Plus status
 - 👤 `PATCH /me`
 

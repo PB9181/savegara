@@ -109,3 +109,18 @@ in D1 (records only).
 - Later: client resize to max 1600px, Nexus photo moderation
   (flag/remove, audit-logged), or public bucket + custom domain
   `media.savegara.com`.
+
+## Password-reset email (Resend)
+
+Self-service forgot-password emails a one-time reset link via the
+Resend HTTPS API — **not Gmail SMTP**. Full runbook (Resend domain
+verification, Cloudflare DNS SPF/DKIM/DMARC records, API key, test
+steps, troubleshooting): `docs/EMAIL_PASSWORD_RESET.md`.
+
+Worker config: secret `RESEND_API_KEY` (Settings → Variables and
+Secrets, then Retry build), vars `EMAIL_FROM` and `APP_BASE_URL`
+(already in `wrangler.toml`; `APP_BASE_URL=https://app.savegara.com`
+until main-domain cutover). Verify with
+`GET /api/v1/auth/password-reset/status` → `emailResetAvailable: true`.
+Until configured, forgot-password honestly falls back to Nexus-issued
+one-time tokens.
