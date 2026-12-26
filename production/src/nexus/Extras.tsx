@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, when } from "../shared/portal-api";
+import { PortalChangePassword, ResetTokenIssuer } from "../shared/PasswordForms";
 
 /** Batch C Nexus extras: CRM, takeover, analytics, API, support/guarantee. */
 function useLoad<T>(path: string) {
@@ -21,8 +22,14 @@ export function Crm() {
   const [reason, setReason] = useState("");
   const [msg, setMsg] = useState("");
   const [takeover, setTakeover] = useState<any>(null);
+  const [resetStaffId, setResetStaffId] = useState("");
+  const [resetCustomer, setResetCustomer] = useState<any>(null);
   async function open(id: string) {
-    try { setDetail(await api(`/nexus/crm/vendors/${id}`)); } catch (e: any) { setMsg(e.message); }
+    try {
+      const d = await api<any>(`/nexus/crm/vendors/${id}`);
+      setDetail(d);
+      setResetStaffId(d.staff?.find((x: any) => x.role === "owner")?.id ?? d.staff?.[0]?.id ?? "");
+    } catch (e: any) { setMsg(e.message); }
   }
   return <>
     <section className="pt-card"><h2>Vendor CRM</h2>
@@ -65,15 +72,31 @@ export function Crm() {
             setTakeover(null); setMsg("Takeover ended, vendor session revoked ✓");
           }}>End takeover &amp; revoke</button>
         </div>}
+        <h3>Vendor forgot password? (Super Admin)</h3>
+        <p className="pt-muted">Takeover above lets Nexus act in the portal; a reset token lets the
+          vendor set a new password themselves. Current passwords can never be shown.</p>
+        {detail.staff?.length > 1 && <label>Staff account<select value={resetStaffId}
+          onChange={(e) => setResetStaffId(e.target.value)}>
+          {detail.staff.map((x: any) => <option key={x.id} value={x.id}>
+            {x.name} · {x.email} · {x.role} · {x.status}</option>)}
+        </select></label>}
+        <ResetTokenIssuer
+          endpoint={`/nexus/vendors/${detail.vendor.id}/password-reset-token`}
+          label={detail.vendor.businessName}
+          extraBody={resetStaffId ? { staffId: resetStaffId } : undefined} />
         {detail.audit.length > 0 && <><h3>Vendor-visible audit</h3>
           {detail.audit.map((a: any) => <p key={a.id} className="pt-muted">{a.action} · {a.reason ?? ""} · {when(a.createdAt)}</p>)}</>}
       </div>}
     </section>
     <section className="pt-card"><h2>Customers</h2>
-      {customers.data?.customers.length ? <table className="pt-table"><thead><tr><th>Name</th><th>Mobile</th><th>Segment</th><th>Claims</th><th>Points</th><th>Status</th></tr></thead>
+      {customers.data?.customers.length ? <table className="pt-table"><thead><tr><th>Name</th><th>Mobile</th><th>Segment</th><th>Claims</th><th>Points</th><th>Status</th><th></th></tr></thead>
         <tbody>{customers.data.customers.map((u: any) => <tr key={u.id}><td>{u.name}</td><td>{u.mobile}{u.mobileVerified ? " ✓" : ""}</td>
-          <td>{u.segment}</td><td>{u.claims} ({u.redeemed} redeemed)</td><td>{u.pointsBalance}</td><td>{u.status}</td></tr>)}</tbody></table>
+          <td>{u.segment}</td><td>{u.claims} ({u.redeemed} redeemed)</td><td>{u.pointsBalance}</td><td>{u.status}</td>
+          <td><button className="pt-btn-ghost" onClick={() => setResetCustomer(u)}>Reset password</button></td></tr>)}</tbody></table>
         : <p className="pt-empty">No customers yet.</p>}
+      {resetCustomer && <ResetTokenIssuer
+        endpoint={`/nexus/customers/${resetCustomer.id}/password-reset-token`}
+        label={`${resetCustomer.name} (${resetCustomer.mobile})`} />}
     </section>
   </>;
 }
@@ -140,8 +163,15 @@ export function Support() {
     {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error">{error}</p>}
     <h3>Tickets ({data?.tickets.length ?? 0})</h3>
     {data?.tickets.map((t: any) => <article className="pt-item" key={t.id}>
-      <strong>{t.subject}</strong><p className="pt-muted">{t.customerName ?? "Guest"} · {t.source} · {t.status} · {when(t.createdAt)}</p>
+      <strong>{t.subject}</strong><p className="pt-muted">{t.vendorName ?? t.customerName ?? "Guest"} · {t.source} · {t.status} · {when(t.createdAt)}</p>
       {t.body && <p>{t.body}</p>}
+      {t.subject?.startsWith("Password reset request") && (t.vendorId || t.userId) && (
+        <ResetTokenIssuer
+          endpoint={t.vendorId
+            ? `/nexus/vendors/${t.vendorId}/password-reset-token`
+            : `/nexus/customers/${t.userId}/password-reset-token`}
+          label={t.vendorName ?? t.customerName ?? "account holder"} />
+      )}
       <div className="pt-flex">{["in_progress", "resolved", "closed"].map((st) => (
         <button key={st} className="pt-btn-ghost" onClick={() => act(() => patch(`/nexus/support/${t.id}`, { status: st }), `Ticket ${st} ✓`)}>{st}</button>))}</div>
     </article>)}
@@ -168,4 +198,39 @@ export function Support() {
       <button className="pt-btn-ghost" onClick={() => act(() => post(`/nexus/reviews/${r.id}/moderate`, { action: "publish" }), "Review restored ✓")}>Restore</button></p>)}
     {data?.dealReports.map((r: any) => <p key={r.id} className="pt-muted">Deal {r.dealId}: {r.reason} · {when(r.createdAt)}</p>)}
   </section>;
+}
+
+/** Nexus Account tab: change own password; Super Admin issues one-time
+ *  reset tokens for other Nexus users. Sole-owner lockout uses the
+ *  SETUP_TOKEN break-glass on the Nexus login screen. */
+export function AccountSecurity() {
+  const me = useLoad<any>("/nexus/me");
+  const users = useLoad<any>("/nexus/users");
+  const [resetUser, setResetUser] = useState<any>(null);
+  return <>
+    <section className="pt-card"><h2>Your Nexus account</h2>
+      {me.error && <p className="pt-error">{me.error}</p>}
+      {me.data && <p className="pt-muted">
+        <strong>{me.data.nexus.name}</strong> · {me.data.nexus.email} · {me.data.nexus.role.replaceAll("_", " ")}
+      </p>}
+      <p className="pt-muted">Current passwords can never be shown — only secure hashes are stored.
+        No email provider is connected, so there is no reset-by-email yet.</p>
+    </section>
+    <PortalChangePassword minLength={12} />
+    <section className="pt-card"><h2>Nexus team password resets (Super Admin)</h2>
+      {users.error && <p className="pt-muted">Team list/reset issuance is Super Admin only. {users.error}</p>}
+      {users.data?.users.map((u: any) => <p key={u.id}>
+        <strong>{u.name}</strong> · {u.email} · {u.role.replaceAll("_", " ")} · {u.status}{" "}
+        {me.data && u.id !== me.data.nexus.id &&
+          <button className="pt-btn-ghost" onClick={() => setResetUser(u)}>Issue reset token</button>}
+        {me.data && u.id === me.data.nexus.id && <span className="pt-muted">(you — change password above)</span>}
+      </p>)}
+      {resetUser && <ResetTokenIssuer
+        endpoint={`/nexus/users/${resetUser.id}/password-reset-token`}
+        label={`${resetUser.name} (${resetUser.email})`} />}
+      <p className="pt-muted">Sole owner locked out? Sign out, use “Forgot password?” on the Nexus
+        login screen: break-glass with a temporarily re-added SETUP_TOKEN secret in Cloudflare,
+        then delete the secret again.</p>
+    </section>
+  </>;
 }

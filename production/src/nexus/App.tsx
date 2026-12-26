@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when, type Notification } from "../shared/portal-api";
-import { AnalyticsApi, Crm, Support } from "./Extras";
+import { AccountSecurity, AnalyticsApi, Crm, Support } from "./Extras";
+import { PortalResetRedeem } from "../shared/PasswordForms";
 
-type Tab = "overview" | "vendors" | "crm" | "money" | "rewards" | "analytics" | "support";
+type Tab = "overview" | "vendors" | "crm" | "money" | "rewards" | "analytics" | "support" | "account";
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
@@ -23,9 +24,9 @@ export default function App() {
       </header>
       <p className="pt-muted">Vendors operate. The platform governs. Automation handles repetitive work. Nexus Admin handles exceptions.</p>
       <nav className="pt-tabs" aria-label="Nexus">
-        {(["overview", "vendors", "crm", "money", "rewards", "analytics", "support"] as Tab[]).map((t) => (
+        {(["overview", "vendors", "crm", "money", "rewards", "analytics", "support", "account"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ overview: "Overview", vendors: "Vendors", crm: "CRM + Takeover", money: "Money / payouts", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee" }[t]}
+            {{ overview: "Overview", vendors: "Vendors", crm: "CRM + Takeover", money: "Money / payouts", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee", account: "Account" }[t]}
           </button>))}
       </nav>
       {tab === "overview" && <Overview />}
@@ -35,6 +36,7 @@ export default function App() {
       {tab === "crm" && <Crm />}
       {tab === "analytics" && <AnalyticsApi />}
       {tab === "support" && <Support />}
+      {tab === "account" && <AccountSecurity />}
     </main>
   );
 }
@@ -44,6 +46,7 @@ function Login({ onDone }: { onDone: () => void }) {
   useEffect(() => { api<any>("/nexus/setup/status").then(setSetup).catch(() => setSetup(null)); }, []);
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const [forgot, setForgot] = useState(false); const [notice, setNotice] = useState("");
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
     try { await post("/nexus/auth/login", { email, password }); onDone(); }
@@ -54,13 +57,69 @@ function Login({ onDone }: { onDone: () => void }) {
     <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Nexus</a></header>
     <section className="pt-card"><h1>Nexus login</h1>
       <p className="pt-muted">Owner/team accounts only. Every sensitive action is audited and vendor-visible where it touches a vendor.</p>
+      {notice && <p className="pt-ok" role="status">{notice}</p>}
       {error && <p className="pt-error" role="alert">{error}</p>}
-      <form className="pt-form" onSubmit={submit}>
+      {!forgot && <form className="pt-form" onSubmit={submit}>
         <label>Email<input required type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : "Sign in to Nexus"}</button>
-      </form>
+      </form>}
+      <p><button className="pt-btn-ghost" onClick={() => setForgot(!forgot)}>
+        {forgot ? "Back to sign in" : "Forgot password?"}</button></p>
+      {forgot && <>
+        <p className="pt-muted">No reset email can be sent yet — that provider is not connected.
+          Another Nexus Super Admin can issue you a one-time token (Account tab).
+          Sole owner locked out? Use break-glass below with a temporarily re-added
+          SETUP_TOKEN secret in Cloudflare, then delete the secret again.</p>
+        <PortalResetRedeem kind="nexus" minLength={12} onDone={(identifier) => {
+          setEmail(identifier); setPassword(""); setForgot(false);
+          setNotice("Password reset ✓ Sign in with your new password.");
+        }} />
+        <BreakGlass onDone={(identifier) => {
+          setEmail(identifier); setPassword(""); setForgot(false);
+          setNotice("Password reset ✓ Sign in, then delete the SETUP_TOKEN secret in Cloudflare and redeploy.");
+        }} />
+      </>}
     </section></div></main>;
+}
+
+/** Sole-owner break-glass: SETUP_TOKEN secret temporarily re-added in
+ *  Cloudflare (only someone with Cloudflare access can set it). */
+function BreakGlass({ onDone }: { onDone: (email: string) => void }) {
+  const [email, setEmail] = useState("");
+  const [setupToken, setSetupToken] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setError("");
+    if (password !== confirm) { setError("New passwords do not match."); return; }
+    setBusy(true);
+    try {
+      await post("/nexus/auth/password-reset/break-glass",
+        { email, setupToken, newPassword: password });
+      setSetupToken(""); setPassword(""); setConfirm("");
+      onDone(email);
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+  return <form className="pt-form" onSubmit={submit}>
+    <h2>Sole owner break-glass</h2>
+    <p className="pt-muted">In Cloudflare: Workers &amp; Pages → savegara-app-test → Settings →
+      Variables and Secrets → re-add secret <strong>SETUP_TOKEN</strong> (long random value, 32+ characters),
+      redeploy, reset here, then <strong>delete the secret and redeploy again</strong>.
+      Never put the value in GitHub or chat. All Nexus sessions are signed out.</p>
+    {error && <p className="pt-error" role="alert">{error}</p>}
+    <label>Nexus owner email<input required type="email" autoComplete="username"
+      value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+    <label>Setup token (SETUP_TOKEN secret)<input required type="password" autoComplete="off"
+      value={setupToken} onChange={(e) => setSetupToken(e.target.value)} /></label>
+    <label>New password (12+ characters)<input required type="password" minLength={12}
+      autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+    <label>Confirm new password<input required type="password" minLength={12}
+      autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>
+    <button className="pt-btn-accent" disabled={busy}>{busy ? "Resetting…" : "Reset Nexus owner password"}</button>
+  </form>;
 }
 
 /** One-time first-owner creation. Shown only while no Nexus owner exists;
