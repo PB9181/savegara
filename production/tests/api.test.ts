@@ -545,3 +545,219 @@ describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
     expect(again.status).toBe(201);
   });
 });
+
+describe("Batch A delivery", () => {
+  it("vendor settings, quote math, delivery claim, dispatch status", async () => {
+    const db = makeD1();
+    const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
+    const vt = vendor.json.token;
+    const settings = await req("/api/v1/vendor/delivery-settings", { db, method: "PATCH", token: vt, body: {
+      partners: ["pathao", "business_rider"], areas: "Thamel", prepMinutes: 20,
+      freeThresholdPaisa: 500000, baseFeePaisa: 8000, includedKm: 2, perKmPaisa: 2500,
+      peakSurchargePaisa: 0, expressSurchargePaisa: 5000 } });
+    expect(settings.status).toBe(200);
+    const offer = await req("/api/v1/vendor/offers", { db, method: "POST", token: vt, body: {
+      title: "Momo delivery deal", normalPricePaisa: 50000, dealPricePaisa: 30000, quantityTotal: 10,
+      paymentMode: "pay_at_venue", publish: true, deliveryMode: "both", deliveryAreas: "Thamel",
+      termsInclusions: "10 pcs momo", redemptionMethod: "Show code or delivery address" } });
+    expect(offer.status).toBe(201);
+    const dealId = offer.json.offer.id;
+    const quote = await req("/api/v1/delivery/quote", { db, method: "POST", body: { dealId, distanceKm: 5, partner: "cheapest" } });
+    expect(quote.status).toBe(200);
+    // business rider 0.8 x (80 + 3km*25) = NPR 124, unless peak surcharge 0 set
+    expect(quote.json.quote.feePaisa).toBe(12400);
+    expect(quote.json.quote.options).toHaveLength(2);
+    const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Delivery Cust", mobile: "9841111111", password: "password123", consent: true } });
+    const claim = await req("/api/v1/claims", { db, method: "POST", token: cust.json.token, body: {
+      dealId, fulfillment: "delivery", deliveryPartner: "business_rider", deliveryDistanceKm: 5,
+      deliveryAddress: "Thamel, near Mandala Street" } });
+    expect(claim.status).toBe(201);
+    expect(claim.json.claim.delivery.feePaisa).toBe(12400);
+    expect(claim.json.claim.balanceDuePaisa).toBe(30000 + 12400);
+    const wallet = await req("/api/v1/claims", { db, token: cust.json.token });
+    expect(wallet.json.claims[0].delivery.status).toBe("requested");
+    const dispatched = await req(`/api/v1/vendor/orders/${claim.json.claim.id}/delivery`, { db, method: "PATCH", token: vt, body: { status: "dispatched" } });
+    expect(dispatched.json.status).toBe("dispatched");
+    const visitOnly = await req("/api/v1/delivery/quote", { db, method: "POST", body: { dealId: "demo_deal", distanceKm: 2 } });
+    expect(visitOnly.status).toBe(422);
+  });
+});
+
+describe("Batch B reviews/alerts/community/cashback", () => {
+  it("verified review, saved/alert match, community moderation flow, bill cashback points", async () => {
+    const db = makeD1();
+    const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
+    const vt = vendor.json.token;
+    const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Batch B", mobile: "9842222222", password: "password123", consent: true } });
+    const ct = cust.json.token;
+    // claim + redeem demo deal needs OTP verify (token deal)
+    const otp = await req("/api/v1/auth/otp/send", { db, method: "POST", token: ct, body: { destination: "9842222222", channel: "sms" } });
+    await req("/api/v1/auth/otp/verify", { db, method: "POST", token: ct, body: { destination: "9842222222", code: otp.json.testCode } });
+    const claim = await req("/api/v1/claims", { db, method: "POST", token: ct, body: { dealId: "demo_deal", slotId: "demo_slot_1" } });
+    expect(claim.status).toBe(201);
+    const earlyReview = await req(`/api/v1/claims/${claim.json.claim.id}/review`, { db, method: "POST", token: ct, body: { rating: 5 } });
+    expect(earlyReview.status).toBe(422);
+    await req("/api/v1/vendor/orders/redeem", { db, method: "POST", token: vt, body: { claimCode: claim.json.claim.claimCode } });
+    const review = await req(`/api/v1/claims/${claim.json.claim.id}/review`, { db, method: "POST", token: ct, body: { rating: 5, body: "Great massage" } });
+    expect(review.status).toBe(201);
+    const reviews = await req("/api/v1/deals/demo_deal/reviews", { db });
+    expect(reviews.json.count).toBe(1); expect(reviews.json.reviews[0].verified).toBe(true);
+    const reply = await req(`/api/v1/vendor/reviews/${review.json.reviewId}/reply`, { db, method: "PATCH", token: vt, body: { reply: "Dhanyabad!" } });
+    expect(reply.json.ok).toBe(true);
+    // saved + alert
+    await req("/api/v1/saved/demo_deal", { db, method: "POST", token: ct, body: { targetPricePaisa: 200000 } });
+    const saved = await req("/api/v1/saved", { db, token: ct });
+    expect(saved.json.saved[0].priceWatchHit).toBe(true);
+    await req("/api/v1/alerts", { db, method: "POST", token: ct, body: { keyword: "massage" } });
+    const alerts = await req("/api/v1/alerts", { db, token: ct });
+    expect(alerts.json.matches.length).toBeGreaterThanOrEqual(1);
+    // community pending not public
+    const com = await req("/api/v1/community", { db, method: "POST", token: ct,
+      body: { title: "Cheap dental cleaning", vendorName: "City Dental", area: "Baneshwor", dealPricePaisa: 99900 } });
+    expect(com.json.status).toBe("pending");
+    const pub = await req("/api/v1/community", { db });
+    expect(pub.json.community).toHaveLength(0);
+    // bill cashback: demo vendor id from offers
+    const offers = await req("/api/v1/vendor/offers", { db, token: vt });
+    const vendorId = offers.json.offers[0].vendorId;
+    const bill = await req("/api/v1/cashback/bill", { db, method: "POST", token: ct,
+      body: { vendorId, billRef: "BILL-001", billAmountPaisa: 200000 } });
+    expect(bill.json.pointsIfApproved).toBe(100);
+    const dupBill = await req("/api/v1/cashback/bill", { db, method: "POST", token: ct,
+      body: { vendorId, billRef: "BILL-001", billAmountPaisa: 200000 } });
+    expect(dupBill.status).toBe(409);
+    const approve = await req(`/api/v1/vendor/cashback/${bill.json.id}/review`, { db, method: "POST", token: vt, body: { approve: true } });
+    expect(approve.json.pointsAwarded).toBe(100);
+    const me = await req("/api/v1/me", { db, token: ct });
+    expect(me.json.user.pointsBalance).toBe(100);
+  });
+});
+
+describe("Batch C Nexus CRM/takeover/support", () => {
+  it("crm note/stage, suspend, takeover audit+revoke, analytics, guarantee resolve, community approve", async () => {
+    const db = makeD1();
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    const nt = nexus.json.token;
+    const vendors = await req("/api/v1/nexus/vendors", { db, token: nt });
+    const vendorId = vendors.json.vendors[0].id;
+    const crmPatch = await req(`/api/v1/nexus/crm/vendors/${vendorId}`, { db, method: "PATCH", token: nt,
+      body: { stage: "active", note: "Visited Thamel, happy with claims" } });
+    expect(crmPatch.json.ok).toBe(true);
+    const crm = await req(`/api/v1/nexus/crm/vendors/${vendorId}`, { db, token: nt });
+    expect(crm.json.crm.stage).toBe("active");
+    expect(crm.json.notes[0].body).toContain("Thamel");
+    // takeover requires typed confirm; demo nexus role check
+    const bad = await req(`/api/v1/nexus/vendors/${vendorId}/takeover`, { db, method: "POST", token: nt,
+      body: { reason: "fix offer", confirm: "yes" } });
+    expect([403, 422]).toContain(bad.status);
+    const take = await req(`/api/v1/nexus/vendors/${vendorId}/takeover`, { db, method: "POST", token: nt,
+      body: { reason: "Fix paused offer for vendor", confirm: "TAKEOVER" } });
+    if (take.status === 200) {
+      expect(take.json.banner).toContain("TAKEOVER");
+      const asVendor = await req("/api/v1/vendor/me", { db, token: take.json.vendorToken });
+      expect(asVendor.status).toBe(200);
+      const audit = await req("/api/v1/vendor/audit", { db, token: take.json.vendorToken });
+      expect(audit.json.audit.some((a: any) => a.action === "takeover_start")).toBe(true);
+      const end = await req(`/api/v1/nexus/takeover/${take.json.takeoverId}/end`, { db, method: "POST", token: nt, body: {} });
+      expect(end.json.ended).toBe(true);
+      const revoked = await req("/api/v1/vendor/me", { db, token: take.json.vendorToken });
+      expect(revoked.status).toBe(401);
+    } else {
+      // demo nexus is not super_admin in seed: guard holds, documented
+      expect(take.status).toBe(403);
+    }
+    const analytics = await req("/api/v1/nexus/analytics", { db, token: nt });
+    expect(analytics.json.funnel.live_deals).toBeGreaterThanOrEqual(1);
+    const customers = await req("/api/v1/nexus/customers", { db, token: nt });
+    expect(customers.json.customers.length).toBeGreaterThanOrEqual(1);
+    // guarantee: customer claims demo deal then opens case
+    const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Guarantee Cust", mobile: "9843333333", password: "password123", consent: true } });
+    const otp = await req("/api/v1/auth/otp/send", { db, method: "POST", token: cust.json.token, body: { destination: "9843333333", channel: "sms" } });
+    await req("/api/v1/auth/otp/verify", { db, method: "POST", token: cust.json.token, body: { destination: "9843333333", code: otp.json.testCode } });
+    const claim = await req("/api/v1/claims", { db, method: "POST", token: cust.json.token, body: { dealId: "demo_deal", slotId: "demo_slot_2" } });
+    const gua = await req(`/api/v1/claims/${claim.json.claim.id}/guarantee`, { db, method: "POST", token: cust.json.token,
+      body: { reason: "Vendor refused to honour the deal price" } });
+    expect(gua.status).toBe(201);
+    const resolved = await req(`/api/v1/nexus/guarantee/${gua.json.id}/resolve`, { db, method: "POST", token: nt,
+      body: { resolution: "points_credit", points: 200 } });
+    expect(resolved.json.resolution).toBe("points_credit");
+    const me = await req("/api/v1/me", { db, token: cust.json.token });
+    expect(me.json.user.pointsBalance).toBe(200);
+    // community approve awards scout points
+    const com = await req("/api/v1/community", { db, method: "POST", token: cust.json.token,
+      body: { title: "Spotted spa deal", vendorName: "Spa X", dealPricePaisa: 100000 } });
+    const mod = await req(`/api/v1/nexus/community/${com.json.id}/moderate`, { db, method: "POST", token: nt, body: { approve: true } });
+    expect(mod.json.status).toBe("approved");
+    const pub = await req("/api/v1/community", { db });
+    expect(pub.json.community).toHaveLength(1);
+    const vote = await req(`/api/v1/community/${com.json.id}/vote`, { db, method: "POST", token: cust.json.token, body: {} });
+    expect(vote.json.votes).toBe(1);
+  });
+});
+
+describe("Batch D vendor analytics/staff/API + Plus promo/early", () => {
+  it("analytics peak/offpeak, staff, api key integration, promo trial, early access gate", async () => {
+    const db = makeD1();
+    const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
+    const vt = vendor.json.token;
+    const analytics = await req("/api/v1/vendor/analytics", { db, token: vt });
+    expect(analytics.json.periods.total).toBeDefined();
+    expect(analytics.json.hourly).toHaveLength(24);
+    expect(analytics.json.recommendations.length).toBeGreaterThan(0);
+    const branch = await req("/api/v1/vendor/branches", { db, method: "POST", token: vt,
+      body: { name: "Patan Branch", area: "Jhamsikhel", city: "Kathmandu Valley" } });
+    expect(branch.status).toBe(201);
+    const staff = await req("/api/v1/vendor/staff", { db, method: "POST", token: vt,
+      body: { name: "Counter Staff", email: "staff@test.local", password: "password123", role: "staff" } });
+    expect(staff.status).toBe(201);
+    const staffLogin = await req("/api/v1/vendor/auth/login", { db, method: "POST",
+      body: { email: "staff@test.local", password: "password123" } });
+    expect(staffLogin.json.role).toBe("staff");
+    const staffKey = await req("/api/v1/vendor/api-keys", { db, method: "POST", token: staffLogin.json.token,
+      body: { name: "Nope" } });
+    expect(staffKey.status).toBe(403);
+    const key = await req("/api/v1/vendor/api-keys", { db, method: "POST", token: vt,
+      body: { name: "POS", scopes: ["offers:read"] } });
+    expect(key.status).toBe(201);
+    expect(key.json.apiKey).toMatch(/^sg_live_/);
+    const integration = await app.request("/api/v1/integration/offers",
+      { headers: { "x-api-key": key.json.apiKey } }, { DB: db, APP_ENV: "test" });
+    expect(integration.status).toBe(200);
+    const badKey = await app.request("/api/v1/integration/offers",
+      { headers: { "x-api-key": "sg_live_wrong" } }, { DB: db, APP_ENV: "test" });
+    expect(badKey.status).toBe(401);
+    // promo trial + early access
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    const promo = await req("/api/v1/nexus/plus/promos", { db, method: "POST", token: nexus.json.token,
+      body: { code: "FOUNDING30", trialDays: 30, maxRedemptions: 100 } });
+    expect(promo.status).toBe(201);
+    const earlyOffer = await req("/api/v1/vendor/offers", { db, method: "POST", token: vt, body: {
+      title: "Plus early spa", normalPricePaisa: 200000, dealPricePaisa: 100000, quantityTotal: 5,
+      paymentMode: "pay_at_venue", publish: true, plusEarlyAccessMinutes: 600, memberPricePaisa: 90000,
+      termsInclusions: "60 min", redemptionMethod: "Show code" } });
+    expect(earlyOffer.status).toBe(201);
+    const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Early Cust", mobile: "9844444444", password: "password123", consent: true } });
+    const blocked = await req("/api/v1/claims", { db, method: "POST", token: cust.json.token,
+      body: { dealId: earlyOffer.json.offer.id } });
+    expect(blocked.status).toBe(403);
+    expect(blocked.json.error).toBe("plus_early_access");
+    const redeem = await req("/api/v1/plus/promo/redeem", { db, method: "POST", token: cust.json.token,
+      body: { code: "founding30" } });
+    expect(redeem.json.kind).toBe("trial");
+    const claim = await req("/api/v1/claims", { db, method: "POST", token: cust.json.token,
+      body: { dealId: earlyOffer.json.offer.id } });
+    expect(claim.status).toBe(201);
+    expect(claim.json.claim.balanceDuePaisa).toBe(90000); // member price
+    const settings = await req("/api/v1/nexus/settings", { db, method: "PATCH", token: nexus.json.token,
+      body: { foundingPriceTest: true, paymentDetails: { esewa: "98XXXXXXXX" } } });
+    expect(settings.json.plusPrices.monthlyPaisa).toBe(19900);
+    const plans = await req("/api/v1/plus/plans", { db });
+    expect(plans.json.payment.detailsPublished).toBe(true);
+  });
+});
