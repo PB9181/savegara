@@ -58,3 +58,14 @@ button { font: inherit; cursor: pointer; }
 .sg-claim-card { border: 1.5px dashed var(--sg-primary); border-radius: var(--sg-radius-lg); padding: 16px; margin: 12px 0; background: var(--sg-primary-soft); }
 .sg-claim-card h3 { margin: 0 0 4px; }
 .sg-claim-code { font-size: 30px; font-weight: 900; letter-spacing: 2px; color: var(--sg-primary-dark); margin: 8px 0; }
+.sg-form select { font: inherit; padding: 12px 14px; border: 1.5px solid var(--sg-border); border-radius: var(--sg-radius-md); background: #fff; color: var(--sg-text); width: 100%; }
+.sg-chat-fab { position: fixed; right: 16px; bottom: 92px; z-index: 40; background: var(--sg-primary); color: #fff; border: 0; border-radius: var(--sg-radius-pill); padding: 12px 18px; font-weight: 800; box-shadow: var(--sg-shadow-card); }
+.sg-chat { position: fixed; right: 12px; left: 12px; bottom: 84px; z-index: 41; max-width: 460px; margin-left: auto; background: #fff; border: 1px solid var(--sg-border); border-radius: var(--sg-radius-lg); box-shadow: var(--sg-shadow-card); padding: 16px; display: grid; gap: 10px; }
+.sg-chat header { display: flex; align-items: center; gap: 6px; }
+.sg-chat header .sg-sheet-close { margin-left: auto; }
+.sg-chat-log { max-height: 46vh; overflow-y: auto; display: grid; gap: 8px; }
+.sg-chat-msg { background: var(--sg-surface-muted, #f3f6f4); border-radius: var(--sg-radius-md); padding: 10px 12px; }
+.sg-chat-msg.user { background: var(--sg-primary); color: #fff; justify-self: end; }
+.sg-chat-msg p { margin: 0; }
+.sg-chat-deal { display: block; width: 100%; text-align: left; margin-top: 8px; background: #fff; border: 1.5px solid var(--sg-primary); border-radius: var(--sg-radius-md); padding: 10px 12px; font: inherit; }
+.sg-chat input { font: inherit; padding: 12px 14px; border: 1.5px solid var(--sg-border); border-radius: var(--sg-radius-md); background: #fff; color: var(--sg-text); }

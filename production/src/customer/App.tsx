@@ -14,6 +14,18 @@ import {
   formatNpr,
   sendOtp,
   verifyOtp,
+  askSaveGara,
+  enterDraw,
+  escalateChat,
+  fetchPlusMe,
+  fetchPlusPlans,
+  fetchRewardsMe,
+  playScratch,
+  subscribePlus,
+  type ChatDeal,
+  type PlusMe,
+  type PlusPlans,
+  type RewardsMe,
   type Claim,
   type Customer,
   type Deal,
@@ -239,14 +251,7 @@ export default function App() {
       )}
 
       {tab === "rewards" && (
-        <section className="sg-panel">
-          <h1>Rewards</h1>
-          <p>Scratch &amp; Win, lucky draw, points and SaveGara Plus live here.</p>
-          <p className="sg-muted">
-            Prizes are vendor-funded and only appear when real sponsors are
-            live — no fake prizes.
-          </p>
-        </section>
+        <Rewards user={user} onNeedAuth={() => setTab("profile")} />
       )}
 
       {tab === "wallet" && (
@@ -357,6 +362,8 @@ export default function App() {
           onGoWallet={() => { setSelected(null); setTab("wallet"); }}
         />
       )}
+
+      <AskSaveGara onOpenDeal={(d) => void openDeal(d as Deal)} />
 
       <nav className="sg-bottom-nav" aria-label="Main">
         {(
@@ -732,5 +739,222 @@ function DealDetail({
         )}
       </div>
     </div>
+  );
+}
+
+function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () => void }) {
+  const [plans, setPlans] = useState<PlusPlans | null>(null);
+  const [me, setMe] = useState<PlusMe | null>(null);
+  const [rewards, setRewards] = useState<RewardsMe | null>(null);
+  const [plan, setPlan] = useState("monthly");
+  const [provider, setProvider] = useState("esewa");
+  const [txn, setTxn] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [scratched, setScratched] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setPlans(await fetchPlusPlans()); } catch { /* honest empty below */ }
+    if (user) {
+      try { setMe(await fetchPlusMe()); } catch { setMe(null); }
+      try { setRewards(await fetchRewardsMe()); } catch { setRewards(null); }
+    }
+  }, [user]);
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (key: string, fn: () => Promise<string>) => {
+    setBusy(key); setError(""); setMsg("");
+    try { setMsg(await fn()); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Something went wrong."); }
+    finally { setBusy(""); }
+  };
+
+  return (
+    <>
+      <section className="sg-panel">
+        <h1>🎁 Rewards</h1>
+        {user && rewards ? (
+          <p><strong>{rewards.pointsBalance} points</strong>
+            {me?.isMember ? ` · SaveGara Plus member${me.plus?.expiresAt ? ` until ${me.plus.expiresAt.slice(0, 10)}` : ""} 🎉` : ""}</p>
+        ) : (
+          <p className="sg-muted">Free account = daily Scratch &amp; Win, lucky draw and points.</p>
+        )}
+        {msg && <p className="sg-banner" role="status">{msg}</p>}
+        {error && <p className="sg-error" role="alert">{error}</p>}
+
+        <h2>Scratch &amp; Win — free daily</h2>
+        <p className="sg-muted">One scratch per day (Nepal time). Win points or a lucky-draw entry.</p>
+        {!user ? (
+          <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to scratch free</button>
+        ) : rewards?.scratch.playedToday || scratched ? (
+          <p>✅ Scratched today
+            {rewards?.scratch.today ? ` — ${rewards.scratch.today.prizeKind === "points"
+              ? `won ${rewards.scratch.today.pointsAwarded} points`
+              : rewards.scratch.today.prizeKind === "draw_entry" ? "won a draw entry" : "better luck tomorrow"}` : ""}.
+            Come back tomorrow.</p>
+        ) : (
+          <button className="sg-btn-grab" disabled={busy === "scratch"}
+            onClick={() => void act("scratch", async () => {
+              const r = await playScratch(); setScratched(true); return r.message;
+            })}>
+            {busy === "scratch" ? "Scratching…" : "🎟️ Scratch today's card"}
+          </button>
+        )}
+
+        <h2>🍀 Lucky draw</h2>
+        {rewards?.draw ? (
+          <>
+            <p><strong>{rewards.draw.title}</strong> — {rewards.draw.prizeDescription}
+              {rewards.draw.endsAt ? ` · ends ${rewards.draw.endsAt.slice(0, 10)}` : ""}
+              {rewards.draw.myEntries != null ? ` · your entries: ${rewards.draw.myEntries}` : ""}</p>
+            {user ? (
+              <button className="sg-btn-primary" disabled={busy === "draw"}
+                onClick={() => void act("draw", async () => (await enterDraw()).message)}>
+                {busy === "draw" ? "Entering…" : "Enter free"}
+              </button>
+            ) : (
+              <button className="sg-btn-primary" onClick={onNeedAuth}>Sign in to enter free</button>
+            )}
+          </>
+        ) : (
+          <p className="sg-muted">No lucky draw open right now. Scratch daily for points; entries open with the next real sponsored draw — no fake prizes.</p>
+        )}
+      </section>
+
+      <section className="sg-panel">
+        <h2>SaveGara Plus</h2>
+        <p>Deals sabai bhanda agadi — early access, member-only deals, member prices, show-&amp;-save card.
+          Normal deals never need a subscription.</p>
+        {plans ? (
+          <>
+            <div className="sg-row">
+              {plans.plans.map((pl) => (
+                <button key={pl.plan} className={plan === pl.plan ? "sg-chip active" : "sg-chip"}
+                  onClick={() => setPlan(pl.plan)}>
+                  {pl.label}: {formatNpr(pl.pricePaisa)}
+                </button>
+              ))}
+            </div>
+            <ul>{plans.perks.map((perk) => <li key={perk}>{perk}</li>)}</ul>
+            <p className="sg-muted">{plans.payment.note}</p>
+          </>
+        ) : <p className="sg-muted">Loading Plus plans…</p>}
+
+        {me?.isMember ? (
+          <>
+            <p><strong>Member card (rotates every 5 minutes):</strong></p>
+            <p className="sg-claim-code">{me.cardCode}</p>
+            <p className="sg-muted">{me.cardNote}</p>
+          </>
+        ) : me?.plus?.status === "pending_payment" ? (
+          <p className="sg-banner">⏳ Plus payment submitted — Nexus is verifying your transaction ID. You will get an in-app notification when it activates.</p>
+        ) : !user ? (
+          <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to join Plus</button>
+        ) : (
+          <div className="sg-form">
+            <label>Paid with
+              <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+                <option value="esewa">eSewa</option>
+                <option value="khalti">Khalti</option>
+                <option value="fonepay">FonePay QR</option>
+                <option value="bank">Bank transfer</option>
+              </select>
+            </label>
+            <label>Transaction ID (from your payment receipt)
+              <input value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="e.g. 000ABC123" />
+            </label>
+            <button className="sg-btn-grab" disabled={busy === "plus" || txn.trim().length < 4}
+              onClick={() => void act("plus", async () => (await subscribePlus(plan, provider, txn.trim())).message)}>
+              {busy === "plus" ? "Submitting…" : "Submit payment for verification"}
+            </button>
+            <p className="sg-muted">Manual verification by Nexus — no auto-charge, ever.</p>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+interface ChatMsg { from: "user" | "bot"; text: string; deals?: ChatDeal[] }
+
+function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
+  const [open, setOpen] = useState(false);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msgs, setMsgs] = useState<ChatMsg[]>([
+    { from: "bot", text: "Namaste! Ask me about live deals, claiming, Plus or Scratch & Win. I only use real SaveGara data — never invented deals." },
+  ]);
+  const [quick, setQuick] = useState<string[]>(["Cheapest deals", "Sasto deal chha?", "How do I claim?", "SaveGara Plus kati?"]);
+
+  const send = async (text: string) => {
+    const message = text.trim();
+    if (!message || busy) return;
+    setInput(""); setBusy(true);
+    setMsgs((m) => [...m, { from: "user", text: message }]);
+    try {
+      const r = await askSaveGara(message);
+      setQuick(r.quickPrompts);
+      setMsgs((m) => [...m, { from: "bot", text: r.reply, deals: r.deals }]);
+    } catch (e) {
+      setMsgs((m) => [...m, { from: "bot", text: e instanceof Error ? e.message : "Could not reach SaveGara." }]);
+    } finally { setBusy(false); }
+  };
+
+  const escalate = async () => {
+    const problem = input.trim() || "I need help from a person";
+    setBusy(true);
+    try {
+      const transcript = msgs.map((m) => `${m.from}: ${m.text}`).join("\n");
+      const r = await escalateChat(problem, transcript);
+      setInput("");
+      setMsgs((m) => [...m, { from: "user", text: problem }, { from: "bot", text: r.message }]);
+    } catch (e) {
+      setMsgs((m) => [...m, { from: "bot", text: e instanceof Error ? e.message : "Could not create a ticket." }]);
+    } finally { setBusy(false); }
+  };
+
+  if (!open)
+    return (
+      <button className="sg-chat-fab" onClick={() => setOpen(true)} aria-label="Ask SaveGara">
+        💬 Ask SaveGara
+      </button>
+    );
+  return (
+    <section className="sg-chat" aria-label="Ask SaveGara">
+      <header>
+        <strong>Ask SaveGara</strong>
+        <span className="sg-muted"> Live guide · real deals only</span>
+        <button className="sg-sheet-close" onClick={() => setOpen(false)} aria-label="Close chat">✕</button>
+      </header>
+      <div className="sg-chat-log">
+        {msgs.map((m, i) => (
+          <div key={i} className={m.from === "user" ? "sg-chat-msg user" : "sg-chat-msg"}>
+            <p style={{ whiteSpace: "pre-wrap" }}>{m.text}</p>
+            {m.deals?.map((d) => (
+              <button key={d.id} className="sg-chat-deal" onClick={() => onOpenDeal(d)}>
+                <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(d.dealPricePaisa)}{" "}
+                <s>{formatNpr(d.normalPricePaisa)}</s> · {d.quantityLeft} left — View &amp; claim
+              </button>
+            ))}
+          </div>
+        ))}
+        {busy && <p className="sg-muted">Checking live data…</p>}
+      </div>
+      <div className="sg-chip-rail">
+        {quick.map((q) => (
+          <button key={q} className="sg-chip" disabled={busy} onClick={() => void send(q)}>{q}</button>
+        ))}
+      </div>
+      <div className="sg-row">
+        <input value={input} onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") void send(input); }}
+          placeholder="Ask… e.g. spa deal chha?" aria-label="Ask SaveGara" style={{ flex: 1 }} />
+        <button className="sg-btn-primary" disabled={busy || !input.trim()} onClick={() => void send(input)}>Send</button>
+      </div>
+      <button className="sg-btn-ghost" disabled={busy} onClick={() => void escalate()}>
+        Talk to a person
+      </button>
+    </section>
   );
 }
