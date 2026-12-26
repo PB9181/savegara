@@ -7,6 +7,10 @@ export interface Env {
   APP_BASE_URL?: string;
   /** One-time Nexus owner bootstrap secret. Cloudflare secret only, never committed. */
   SETUP_TOKEN?: string;
+  /** Resend API key (sending access). Cloudflare secret only, never committed. */
+  RESEND_API_KEY?: string;
+  /** Verified sender, e.g. "SaveGara <no-reply@savegara.com>". Plain var. */
+  EMAIL_FROM?: string;
 }
 
 export type SessionKind = "customer" | "vendor" | "nexus";

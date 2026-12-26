@@ -2,11 +2,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   all, first, run, notify, activity, newId, nowIso, slugify,
-  hashPassword, verifyPassword, sha256Hex, timingSafeEqual, randomDigits, claimCode,
+  hashPassword, verifyPassword, sha256Hex, timingSafeEqual, randomDigits, randomToken, claimCode,
   mobileSchema, emailSchema, passwordSchema, DEFAULT_CATEGORIES,
   type Env,
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
+import { emailResetConfigured, sendPasswordResetEmail } from "./email";
 
 type Vars = { session?: import("./lib").SessionUser };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -936,19 +937,31 @@ app.post("/api/v1/nexus/vendors/:id/approve", requireKind("nexus"), async (c) =>
 
 
 // ---------------------------------------------------------------- password change / reset
-// No email/SMS provider is connected yet, so there is deliberately NO
-// "reset link by email" flow and nothing here pretends to send one.
+// Self-service first, Nexus as fallback — vendors/customers/Nexus users
+// reset their own password without asking anyone:
 // - Signed in: change password with current password (all three kinds).
-// - Forgot vendor/customer/Nexus-team: a Nexus Super Admin verifies identity
-//   out of band, issues a one-time token (shown once in Nexus, SHA-256 hash
-//   only in D1, 30-minute expiry, single use, max 5 attempts), and gives it
-//   to the account holder through a trusted channel.
-// - Forgot sole Nexus owner: break-glass with a temporarily re-added
-//   SETUP_TOKEN Cloudflare secret (only someone with Cloudflare access can
-//   set it), then delete the secret again.
+// - Forgot (self-service email): POST /auth/password-reset/request emails
+//   a one-time reset LINK via Resend (RESEND_API_KEY secret + EMAIL_FROM
+//   var; docs/EMAIL_PASSWORD_RESET.md) to the email on the account.
+//   256-bit token, SHA-256 hash only in D1, 30-minute expiry, single use,
+//   60s cooldown + max 5 links/hour/account. The response is ALWAYS the
+//   same generic 202 — known, unknown, no-email-on-account and
+//   rate-limited look identical (no account enumeration). The link opens
+//   /reset-password, which POSTs /auth/password-reset/redeem-link.
+//   Gmail SMTP is deliberately NOT used.
+// - Fallback (no email on account, Resend not configured, or send fails):
+//   a Nexus support ticket is recorded and a Super Admin verifies identity
+//   out of band, issues a one-time SGPR token (shown once in Nexus, same
+//   hashed storage/expiry), given through a trusted channel; redeemed via
+//   POST /auth/password-reset/redeem. Nothing pretends an email was sent
+//   when the provider is not configured.
+// - Forgot sole Nexus owner with no email access: break-glass with a
+//   temporarily re-added SETUP_TOKEN Cloudflare secret (only someone with
+//   Cloudflare access can set it), then delete the secret again.
 // Reset/change revokes other sessions; reset revokes all sessions and does
-// not auto sign in. Tokens/passwords are never logged or stored plain.
-// Requires database/migrations/005-password-reset.sql on live D1 for tokens.
+// not auto sign in. Tokens/passwords/links are never logged or stored plain.
+// Requires database/migrations/005-password-reset.sql on live D1 for tokens
+// (email links reuse that table — no new migration).
 type PasswordKind = "customer" | "vendor" | "nexus";
 interface PasswordAccount {
   kind: PasswordKind; id: string; vendorId?: string; name: string;
@@ -1013,6 +1026,24 @@ function newResetToken(): string {
 function normaliseResetToken(token: string): string {
   const raw = token.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^SGPR/, "");
   return `SGPR-${raw}`;
+}
+
+/** Email-link tokens: 256-bit random hex. Domain-separated hash so an
+ *  email token can never collide with a Nexus SGPR token hash. */
+async function emailResetTokenHash(token: string): Promise<string> {
+  return sha256Hex(`email-reset:${token.trim().toLowerCase()}`);
+}
+function signInPath(kind: PasswordKind): string {
+  return kind === "vendor" ? "/vendor" : kind === "nexus" ? "/nexus" : "/";
+}
+/** Public origin for reset links. APP_BASE_URL wins (set it to
+ *  https://app.savegara.com until cutover); the request origin is only a
+ *  fallback so local/preview links still work. */
+function appBaseUrl(c: AppContext): string {
+  const configured = (c.env.APP_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  if (/^https:\/\/[^\s/]+/.test(configured) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(configured))
+    return configured;
+  return new URL(c.req.url).origin;
 }
 
 async function resetTableReady(db: D1Database): Promise<boolean> {
@@ -1104,51 +1135,153 @@ app.post("/api/v1/auth/password/change", async (c) => {
 });
 
 const resetRequestSchema = z.object({
-  kind: z.enum(["customer", "vendor"]),
+  kind: z.enum(["customer", "vendor", "nexus"]),
   identifier: z.string().trim().min(3).max(160),
   contactNote: z.string().trim().max(500).optional(),
 });
+
+/** Public, account-independent: lets the forgot-password forms say
+ *  honestly whether a reset link can be emailed yet. Reveals nothing
+ *  about any account. */
+app.get("/api/v1/auth/password-reset/status", (c) => {
+  noStore(c);
+  return c.json({ ok: true, emailResetAvailable: emailResetConfigured(c.env),
+    expiresInMinutes: RESET_TOKEN_MINUTES });
+});
+
+/** Fallback when no reset link can be emailed (provider not configured,
+ *  no email on the account, or the send failed): record a deduped Nexus
+ *  support ticket so a Super Admin can verify identity and issue a
+ *  one-time SGPR token. Internal only — the public response stays generic. */
+async function recordResetFallbackTicket(
+  c: AppContext, account: PasswordAccount, identifier: string,
+  contactNote: string | undefined, why: string,
+) {
+  const subject = `Password reset request (${account.kind})`;
+  const recent = await first<any>(c.env.DB,
+    `SELECT id FROM support_tickets WHERE subject=? AND status IN ('open','in_progress')
+       AND body LIKE ? AND created_at > ? ORDER BY created_at DESC`,
+    subject, `%Account: ${account.kind}/${account.id}%`,
+    new Date(Date.now() - 24 * 3600_000).toISOString());
+  if (recent) return;
+  const ticketId = newId("tkt");
+  const now = nowIso();
+  await run(c.env.DB,
+    `INSERT INTO support_tickets (id, user_id, vendor_id, source, subject, body, status, created_at, updated_at)
+     VALUES (?, ?, ?, 'in_app', ?, ?, 'open', ?, ?)`,
+    ticketId,
+    account.kind === "customer" ? account.id : null,
+    account.kind === "vendor" ? account.vendorId : null,
+    subject,
+    `Account: ${account.kind}/${account.id}\nIdentifier entered: ${identifier}\n` +
+    `How Nexus can reach / verify them: ${contactNote || "not provided"}\n` +
+    `No reset link was emailed (${why}). Nexus: verify identity out of band ` +
+    "(never ask for their current password), then issue a one-time reset token from CRM/Customers/Account " +
+    "and give it through a trusted channel. It expires in 30 minutes.",
+    now, now);
+  await notify(c.env.DB, "nexus", "nexus", "password_reset_request",
+    `Password reset requested (${account.kind})`,
+    `No reset link was emailed (${why}). Verify identity out of band, then issue a one-time token.`,
+    "support_ticket", ticketId);
+}
+
+/** Create a hashed email-link token and send it via Resend.
+ *  Returns "sent" | "rate_limited" | "failed". Rate-limited requests do
+ *  NOT invalidate a link already in the person's inbox. On send failure
+ *  the fresh token is invalidated so no live link exists that nobody
+ *  received, and the caller records the Nexus fallback ticket. */
+async function emailResetLink(
+  c: AppContext, account: PasswordAccount,
+): Promise<"sent" | "rate_limited" | "failed"> {
+  const latest = await first<any>(c.env.DB,
+    `SELECT created_at FROM password_reset_tokens WHERE account_kind=? AND account_id=?
+     ORDER BY created_at DESC`, account.kind, account.id);
+  if (latest && Date.now() - Date.parse(latest.created_at) < 60_000) return "rate_limited";
+  const lastHour = await first<any>(c.env.DB,
+    `SELECT COUNT(*) AS n FROM password_reset_tokens
+     WHERE account_kind=? AND account_id=? AND created_at > ?`,
+    account.kind, account.id, new Date(Date.now() - 3600_000).toISOString());
+  if ((lastHour?.n ?? 0) >= 5) return "rate_limited";
+  await invalidateResetTokens(c.env.DB, account);
+  const plain = randomToken(32); // 256-bit, hex
+  const tokenId = newId("prt");
+  const expiresAt = new Date(Date.now() + RESET_TOKEN_MINUTES * 60_000).toISOString();
+  await run(c.env.DB,
+    `INSERT INTO password_reset_tokens
+       (id, account_kind, account_id, vendor_id, token_hash, created_by_nexus_id, reason, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, NULL, 'self_service_email', ?, ?)`,
+    tokenId, account.kind, account.id, account.vendorId ?? null,
+    await emailResetTokenHash(plain), expiresAt, nowIso());
+  const resetUrl = `${appBaseUrl(c)}/reset-password?token=${plain}`;
+  const deliver = async (): Promise<"sent" | "failed"> => {
+    const result = await sendPasswordResetEmail(c.env, {
+      to: account.email!, name: account.name, kind: account.kind,
+      resetUrl, expiresInMinutes: RESET_TOKEN_MINUTES, idempotencyKey: tokenId,
+    });
+    if (!result.ok) {
+      await run(c.env.DB, "UPDATE password_reset_tokens SET invalidated_at=? WHERE id=?",
+        nowIso(), tokenId);
+      await passwordAudit(c.env.DB, account.kind, account.id, "password_reset_email_failed",
+        account, null, { method: "email_link", providerStatus: result.status ?? 0 });
+      return "failed";
+    }
+    await passwordAudit(c.env.DB, account.kind, account.id, "password_reset_email_sent",
+      account, null, { method: "email_link", expiresAt, providerId: result.providerId ?? null });
+    await notifyPassword(c.env.DB, account, "A password reset link was emailed to you",
+      `It expires in ${RESET_TOKEN_MINUTES} minutes and works once. ` +
+      "If you did not ask for this, ignore the email — your password is unchanged.");
+    await activity(c.env.DB, account.kind, account.id, "password_reset_email_sent",
+      account.kind === "vendor" ? "vendor" : "user", account.vendorId ?? account.id,
+      `Password reset link emailed (${account.kind})`);
+    return "sent";
+  };
+  // Send after the response where the runtime allows it, so response
+  // timing does not reveal whether the account exists. Tests/local have
+  // no executionCtx: await inline there.
+  try {
+    c.executionCtx.waitUntil(deliver().then(async (outcome) => {
+      if (outcome === "failed")
+        await recordResetFallbackTicket(c, account, account.email!, undefined,
+          "email provider rejected the send");
+    }));
+    return "sent";
+  } catch {
+    return deliver();
+  }
+}
+
 app.post("/api/v1/auth/password-reset/request", async (c) => {
   noStore(c);
   const input = await body(c, resetRequestSchema);
   if (isResponse(input)) return input;
+  const configured = emailResetConfigured(c.env);
   const account = await passwordAccountByIdentifier(c.env.DB, input.kind, input.identifier);
   if (account) {
-    const subject = `Password reset request (${input.kind})`;
-    const recent = await first<any>(c.env.DB,
-      `SELECT id FROM support_tickets WHERE subject=? AND status IN ('open','in_progress')
-         AND ((? IS NOT NULL AND user_id=?) OR (? IS NOT NULL AND vendor_id=?))
-         AND created_at > ? ORDER BY created_at DESC`,
-      subject,
-      input.kind === "customer" ? account.id : null, account.id,
-      input.kind === "vendor" ? account.vendorId : null, account.vendorId ?? null,
-      new Date(Date.now() - 24 * 3600_000).toISOString());
-    if (!recent) {
-      const ticketId = newId("tkt");
-      const now = nowIso();
-      await run(c.env.DB,
-        `INSERT INTO support_tickets (id, user_id, vendor_id, source, subject, body, status, created_at, updated_at)
-         VALUES (?, ?, ?, 'in_app', ?, ?, 'open', ?, ?)`,
-        ticketId,
-        input.kind === "customer" ? account.id : null,
-        input.kind === "vendor" ? account.vendorId : null,
-        subject,
-        `Identifier entered: ${input.identifier}\nHow Nexus can reach / verify them: ${input.contactNote || "not provided"}\n` +
-        "No email/SMS provider is connected, so no reset email was sent. Nexus: verify identity out of band " +
-        "(never ask for their current password), then issue a one-time reset token from CRM/Customers and give it " +
-        "through a trusted channel. It expires in 30 minutes.",
-        now, now);
-      await notify(c.env.DB, "nexus", "nexus", "password_reset_request",
-        `Password reset requested (${input.kind})`,
-        "Verify identity out of band, then issue a one-time token. No email was sent — provider not connected.",
-        "support_ticket", ticketId);
+    if (configured && account.email && (await resetTableReady(c.env.DB))) {
+      const outcome = await emailResetLink(c, account);
+      if (outcome === "failed")
+        await recordResetFallbackTicket(c, account, input.identifier, input.contactNote,
+          "email provider rejected the send");
+      // "rate_limited": a link/token was issued moments ago — stay silent,
+      // the generic response below covers it.
+    } else {
+      await recordResetFallbackTicket(c, account, input.identifier, input.contactNote,
+        !configured ? "email provider not configured yet"
+          : !account.email ? "no email address on the account"
+          : "reset-token migration 005 not run yet");
     }
   }
-  // Same answer whether or not the account exists: no account enumeration.
-  return c.json({ ok: true,
-    message: "If that account exists, your request was recorded for Nexus. No reset email/SMS was sent — " +
-      "that provider is not connected yet. Nexus must verify your identity and give you a one-time reset token " +
-      "(valid 30 minutes). Never share your current password with anyone." }, 202);
+  // Same answer whether or not the account exists, has an email, or was
+  // rate-limited: no account enumeration.
+  return c.json({ ok: true, emailResetAvailable: configured,
+    message: configured
+      ? "If that account exists and has an email address, a password reset link has been sent to that email. " +
+        `It expires in ${RESET_TOKEN_MINUTES} minutes and works once — check spam/junk too. ` +
+        "No email after a few minutes? Your account may have no email on file: contact SaveGara/Nexus for help. " +
+        "Never share your current password with anyone."
+      : "If that account exists, your request was recorded for Nexus. No reset email/SMS was sent — " +
+        "that provider is not connected yet. Nexus must verify your identity and give you a one-time reset token " +
+        "(valid 30 minutes). Never share your current password with anyone." }, 202);
 });
 
 const resetRedeemSchema = z.object({
@@ -1197,25 +1330,64 @@ app.post("/api/v1/auth/password-reset/redeem", async (c) => {
     }
     return invalid();
   }
-  if (await verifyPassword(input.newPassword, account.passwordHash))
+  return finishPasswordReset(c, account, row, tokenHash, input.newPassword, "nexus_one_time_token");
+});
+
+/** Shared single-use consume for Nexus SGPR tokens and email links.
+ *  Same-as-old is refused WITHOUT burning the token. */
+async function finishPasswordReset(
+  c: AppContext, account: PasswordAccount, row: any, tokenHash: string,
+  newPassword: string, method: "nexus_one_time_token" | "email_link",
+) {
+  if (await verifyPassword(newPassword, account.passwordHash))
     return c.json({ error: "validation", message: "New password must be different from the old password" }, 422);
   // Atomic single-use consume: only one concurrent redeem can win.
   const consumed: any = await run(c.env.DB,
     `UPDATE password_reset_tokens SET used_at=? WHERE id=? AND token_hash=?
        AND used_at IS NULL AND invalidated_at IS NULL AND expires_at>? AND attempts<?`,
     nowIso(), row.id, tokenHash, nowIso(), RESET_MAX_ATTEMPTS);
-  if ((consumed?.meta?.changes ?? 0) !== 1) return invalid();
-  await setAccountPassword(c.env.DB, account, input.newPassword);
+  if ((consumed?.meta?.changes ?? 0) !== 1)
+    return c.json({ error: "invalid_or_expired_token",
+      message: "Reset link/token is invalid, expired or already used. Request a new one." }, 400);
+  await setAccountPassword(c.env.DB, account, newPassword);
   const revoked = await revokeAccountSessions(c.env.DB, account);
   await invalidateResetTokens(c.env.DB, account, row.id);
   await passwordAudit(c.env.DB, account.kind, account.id, "password_reset_redeemed", account, null,
-    { method: "nexus_one_time_token", sessionsRevoked: revoked });
+    { method, sessionsRevoked: revoked });
   await notifyPassword(c.env.DB, account, "Your SaveGara password was reset",
     "Sign in with your new password. If this was not you, contact SaveGara support immediately.");
   await activity(c.env.DB, account.kind, account.id, "password_reset",
-    account.kind === "vendor" ? "vendor" : "user", account.vendorId ?? account.id, "Password reset with one-time token");
-  return c.json({ ok: true, sessionsRevoked: revoked,
+    account.kind === "vendor" ? "vendor" : "user", account.vendorId ?? account.id,
+    method === "email_link" ? "Password reset with emailed link" : "Password reset with one-time token");
+  return c.json({ ok: true, kind: account.kind, signInPath: signInPath(account.kind),
+    sessionsRevoked: revoked,
     message: "Password reset ✓ Sign in with your new password. All previous sessions were signed out." });
+}
+
+/** Redeem an emailed reset link (/reset-password?token=…). The token
+ *  itself identifies the account — no identifier needed, so nothing here
+ *  can be used to probe which accounts exist. */
+const resetLinkRedeemSchema = z.object({
+  token: z.string().trim().regex(/^[0-9a-fA-F]{64}$/, "Reset link is invalid"),
+  newPassword: z.string().min(8).max(128),
+});
+app.post("/api/v1/auth/password-reset/redeem-link", async (c) => {
+  noStore(c);
+  const input = await body(c, resetLinkRedeemSchema);
+  if (isResponse(input)) return input;
+  if (!(await resetTableReady(c.env.DB))) return migrationRequired(c);
+  const invalid = () => c.json({ error: "invalid_or_expired_token",
+    message: "Reset link is invalid, expired or already used. Request a new link from the sign-in page." }, 400);
+  const tokenHash = await emailResetTokenHash(input.token);
+  const row = await first<any>(c.env.DB, "SELECT * FROM password_reset_tokens WHERE token_hash=?", tokenHash);
+  if (!row || row.used_at || row.invalidated_at || row.expires_at <= nowIso() ||
+      (row.attempts ?? 0) >= RESET_MAX_ATTEMPTS) return invalid();
+  const account = await passwordAccountById(c.env.DB, row.account_kind, row.account_id);
+  if (!account) return invalid();
+  if (input.newPassword.length < passwordMinLength(account.kind))
+    return c.json({ error: "validation",
+      message: `New password must be ${passwordMinLength(account.kind)}+ characters` }, 422);
+  return finishPasswordReset(c, account, row, tokenHash, input.newPassword, "email_link");
 });
 
 async function issueResetToken(c: AppContext, account: PasswordAccount, reason: string) {
