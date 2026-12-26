@@ -967,3 +967,195 @@ describe("Password change + Nexus one-time reset tokens (no email provider)", ()
       body: { email: "demo-nexus@savegara.local", password: "nexus-breakglass-1" } })).status).toBe(200);
   });
 });
+
+describe("Self-service password reset by email (Resend)", () => {
+  const RESEND_ENV = {
+    RESEND_API_KEY: "re_test_key_0123456789",
+    EMAIL_FROM: "SaveGara <no-reply@savegara.com>",
+    APP_BASE_URL: "https://app.savegara.com",
+  };
+  /** Capture Resend API calls instead of sending real email. */
+  function stubResend(status = 200) {
+    const calls: { url: string; init: any }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify(status === 200 ? { id: "email_test_1" } : { message: "domain not verified" }),
+        { status, headers: { "content-type": "application/json" } });
+    }) as any;
+    return { calls, restore: () => { globalThis.fetch = original; } };
+  }
+  const linkToken = (call: any) =>
+    JSON.parse(call.init.body).text.match(/reset-password\?token=([0-9a-f]{64})/)[1];
+
+  it("vendor/customer/Nexus forgot → emailed link → reset; generic, hashed, single-use, rate-limited", async () => {
+    const db: any = makeD1();
+    const resend = stubResend();
+    try {
+      // Status endpoint: configured vs not, reveals nothing about accounts.
+      expect((await req("/api/v1/auth/password-reset/status", { db, env: RESEND_ENV })).json.emailResetAvailable).toBe(true);
+      expect((await req("/api/v1/auth/password-reset/status", { db })).json.emailResetAvailable).toBe(false);
+
+      // --- vendor: known vs unknown identical generic 202, one email sent
+      const vendorLogin = await req("/api/v1/vendor/auth/login", { db, method: "POST",
+        body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
+      expect(vendorLogin.status).toBe(200);
+      const known = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "vendor", identifier: "demo-vendor@savegara.local" } });
+      const unknown = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "vendor", identifier: "nobody@test.local" } });
+      expect(known.status).toBe(202);
+      expect(unknown.status).toBe(202);
+      expect(unknown.json).toEqual(known.json);
+      expect(known.json.message).toContain("reset link has been sent");
+      expect(resend.calls).toHaveLength(1);
+      const call = resend.calls[0];
+      expect(call.url).toBe("https://api.resend.com/emails");
+      expect(call.init.headers.authorization).toBe("Bearer re_test_key_0123456789");
+      const sent = JSON.parse(call.init.body);
+      expect(sent.from).toBe("SaveGara <no-reply@savegara.com>");
+      expect(sent.to).toEqual(["demo-vendor@savegara.local"]);
+      expect(sent.text).toContain("https://app.savegara.com/reset-password?token=");
+      expect(sent.html).toContain("Reset my password");
+      const vendorToken = linkToken(call);
+      // Stored hashed only, never the plain token.
+      const stored = db.raw.prepare(
+        "SELECT token_hash, reason, created_by_nexus_id FROM password_reset_tokens ORDER BY created_at DESC").get();
+      expect(stored.token_hash).toMatch(/^[0-9a-f]{64}$/);
+      expect(stored.token_hash).not.toBe(vendorToken);
+      expect(stored.reason).toBe("self_service_email");
+      expect(stored.created_by_nexus_id).toBeNull();
+
+      // Immediate second request: generic, NO second email, first link lives.
+      const again = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "vendor", identifier: "demo-vendor@savegara.local" } });
+      expect(again.json).toEqual(known.json);
+      expect(resend.calls).toHaveLength(1);
+
+      // Wrong token generic 400; same-as-old 422 without burning the link.
+      expect((await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: "0".repeat(64), newPassword: "vendor-emailed-1" } })).status).toBe(400);
+      expect((await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: vendorToken, newPassword: "demo-vendor-password" } })).status).toBe(422);
+      const redeemed = await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: vendorToken, newPassword: "vendor-emailed-1" } });
+      expect(redeemed.status).toBe(200);
+      expect(redeemed.json.kind).toBe("vendor");
+      expect(redeemed.json.signInPath).toBe("/vendor");
+      // Single use + all sessions revoked + old password dead.
+      expect((await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: vendorToken, newPassword: "vendor-emailed-2" } })).status).toBe(400);
+      expect((await req("/api/v1/vendor/me", { db, token: vendorLogin.json.token })).status).toBe(401);
+      expect((await req("/api/v1/vendor/auth/login", { db, method: "POST",
+        body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } })).status).toBe(401);
+      expect((await req("/api/v1/vendor/auth/login", { db, method: "POST",
+        body: { email: "demo-vendor@savegara.local", password: "vendor-emailed-1" } })).status).toBe(200);
+
+      // --- customer: identifier may be mobile, link goes to account email
+      const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+        body: { name: "Email Cust", mobile: "9845555555", email: "cust@test.local",
+          password: "customer-old-1", consent: true } });
+      expect(signup.status).toBe(201);
+      const custReq = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "customer", identifier: "9845555555" } });
+      expect(custReq.status).toBe(202);
+      expect(resend.calls).toHaveLength(2);
+      expect(JSON.parse(resend.calls[1].init.body).to).toEqual(["cust@test.local"]);
+      const custToken = linkToken(resend.calls[1]);
+      // Expired link refused.
+      db.raw.prepare("UPDATE password_reset_tokens SET expires_at=? WHERE reason='self_service_email' AND account_id=?")
+        .run(new Date(Date.now() - 1000).toISOString(), signup.json.user.id);
+      expect((await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: custToken, newPassword: "customer-emailed-1" } })).status).toBe(400);
+      // Fresh link (backdate cooldown) resets.
+      db.raw.prepare("UPDATE password_reset_tokens SET created_at=? WHERE account_id=?")
+        .run(new Date(Date.now() - 120_000).toISOString(), signup.json.user.id);
+      await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "customer", identifier: "cust@test.local" } });
+      expect(resend.calls).toHaveLength(3);
+      const custToken2 = linkToken(resend.calls[2]);
+      expect(custToken2).not.toBe(custToken);
+      expect((await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: custToken2, newPassword: "customer-emailed-1" } })).status).toBe(200);
+      expect((await req("/api/v1/auth/customer/login", { db, method: "POST",
+        body: { identifier: "9845555555", password: "customer-emailed-1" } })).status).toBe(200);
+
+      // --- customer with NO email: generic 202, no email, Nexus ticket fallback
+      const noEmail = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+        body: { name: "No Email Cust", mobile: "9846666666", password: "customer-old-1", consent: true } });
+      expect(noEmail.status).toBe(201);
+      const noEmailReq = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "customer", identifier: "9846666666", contactNote: "Call my mobile" } });
+      expect(noEmailReq.status).toBe(202);
+      expect(noEmailReq.json).toEqual(known.json);
+      expect(resend.calls).toHaveLength(3);
+      const ticket = db.raw.prepare(
+        "SELECT body FROM support_tickets WHERE subject='Password reset request (customer)' ORDER BY created_at DESC").get();
+      expect(ticket.body).toContain("no email address on the account");
+
+      // --- Nexus: emailed link, 12+ policy without burning the token
+      const nexusReq = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "nexus", identifier: "demo-nexus@savegara.local" } });
+      expect(nexusReq.status).toBe(202);
+      expect(resend.calls).toHaveLength(4);
+      expect(JSON.parse(resend.calls[3].init.body).to).toEqual(["demo-nexus@savegara.local"]);
+      const nexusToken = linkToken(resend.calls[3]);
+      expect((await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: nexusToken, newPassword: "short123" } })).status).toBe(422);
+      const nexusRedeemed = await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token: nexusToken, newPassword: "nexus-emailed-123" } });
+      expect(nexusRedeemed.status).toBe(200);
+      expect(nexusRedeemed.json.signInPath).toBe("/nexus");
+      expect((await req("/api/v1/nexus/auth/login", { db, method: "POST",
+        body: { email: "demo-nexus@savegara.local", password: "nexus-emailed-123" } })).status).toBe(200);
+
+      // Audit trail: sent + redeemed by email link, token never in audit.
+      const audits = db.raw.prepare(
+        "SELECT action, details_json FROM audit_log WHERE action LIKE 'password_reset%'").all();
+      const actions = audits.map((a: any) => a.action);
+      expect(actions).toContain("password_reset_email_sent");
+      expect(actions).toContain("password_reset_redeemed");
+      expect(JSON.stringify(audits)).not.toContain(vendorToken);
+      expect(JSON.stringify(audits)).toContain("email_link");
+    } finally { resend.restore(); }
+  });
+
+  it("Resend failure: generic 202, token invalidated, Nexus fallback ticket", async () => {
+    const db: any = makeD1();
+    const resend = stubResend(403);
+    try {
+      const r = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
+        body: { kind: "vendor", identifier: "demo-vendor@savegara.local" } });
+      expect(r.status).toBe(202);
+      expect(r.json.message).toContain("reset link has been sent"); // generic: no enumeration via failure either
+      expect(resend.calls).toHaveLength(1);
+      const row = db.raw.prepare(
+        "SELECT invalidated_at, used_at FROM password_reset_tokens ORDER BY created_at DESC").get();
+      expect(row.invalidated_at).not.toBeNull();
+      expect(row.used_at).toBeNull();
+      const ticket = db.raw.prepare(
+        "SELECT body FROM support_tickets WHERE subject='Password reset request (vendor)'").get();
+      expect(ticket.body).toContain("email provider rejected the send");
+      // Even the (undelivered) link token cannot be redeemed.
+      const token = linkToken(resend.calls[0]);
+      expect((await req("/api/v1/auth/password-reset/redeem-link", { db, method: "POST",
+        body: { token, newPassword: "vendor-emailed-1" } })).status).toBe(400);
+    } finally { resend.restore(); }
+  });
+
+  it("not configured: honest message, no email attempted, Nexus ticket fallback", async () => {
+    const db: any = makeD1();
+    const resend = stubResend();
+    try {
+      const r = await req("/api/v1/auth/password-reset/request", { db, method: "POST",
+        body: { kind: "nexus", identifier: "demo-nexus@savegara.local" } });
+      expect(r.status).toBe(202);
+      expect(r.json.emailResetAvailable).toBe(false);
+      expect(r.json.message).toContain("No reset email/SMS was sent");
+      expect(resend.calls).toHaveLength(0);
+      const ticket = db.raw.prepare(
+        "SELECT body FROM support_tickets WHERE subject='Password reset request (nexus)'").get();
+      expect(ticket.body).toContain("email provider not configured yet");
+    } finally { resend.restore(); }
+  });
+});
