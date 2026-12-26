@@ -51,13 +51,24 @@ const DEAL_SELECT = `
   LEFT JOIN categories cat ON cat.id = d.category_id
   LEFT JOIN vendor_branches b ON b.vendor_id = d.vendor_id AND b.is_primary = 1`;
 
+/** photo_keys_json entries: an https image URL, or "r2:<key>" for a direct
+ *  upload in the MEDIA bucket (served by this Worker at /media/<key>). */
 function photoUrlFrom(r: any): string | undefined {
   try {
     const keys = JSON.parse(r.photo_keys_json ?? "[]");
     const first = Array.isArray(keys) ? keys[0] : undefined;
-    // Today: https image URL. Later: R2 object key -> served via /media/<key>.
-    return typeof first === "string" && first.startsWith("https://") ? first : undefined;
+    if (typeof first !== "string") return undefined;
+    if (first.startsWith("https://")) return first;
+    if (first.startsWith("r2:")) return `/media/${first.slice(3)}`;
+    return undefined;
   } catch { return undefined; }
+}
+
+function storedPhoto(photoUrl: string | undefined): string | null {
+  if (!photoUrl) return null;
+  // Vendor edit form round-trips the resolved /media/<key> URL: keep the key.
+  if (photoUrl.startsWith("/media/")) return JSON.stringify([`r2:${photoUrl.slice(7)}`]);
+  return JSON.stringify([photoUrl]);
 }
 
 function mapDeal(r: any) {
@@ -445,7 +456,9 @@ const offerCreate = z.object({
   termsInclusions: z.string().trim().min(3).max(2000),
   redemptionMethod: z.string().trim().min(3).max(1000),
   expiresAt: z.string().datetime().optional(),
-  photoUrl: z.string().trim().max(2048).url().refine((u) => u.startsWith("https://"), "Photo URL must start with https://").optional().or(z.literal("")),
+  photoUrl: z.string().trim().max(2048).refine(
+    (u) => u === "" || u.startsWith("https://") || /^\/media\/offers\/[A-Za-z0-9_\-./]+$/.test(u),
+    "Photo URL must start with https://").optional(),
   publish: z.boolean().default(false),
 });
 
@@ -470,7 +483,7 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
     id, s.vendorId, category?.id ?? null, input.title, input.description ?? null, status, pausedReason,
     input.normalPricePaisa, input.dealPricePaisa, input.quantityTotal, input.paymentMode,
     input.tokenAmountPaisa ?? null, input.termsInclusions, input.redemptionMethod,
-    input.expiresAt ?? null, input.photoUrl ? JSON.stringify([input.photoUrl]) : null, now, now);
+    input.expiresAt ?? null, storedPhoto(input.photoUrl), now, now);
   await activity(c.env.DB, "vendor", s.vendorId!, status === "live" ? "deal_published" : "deal_created",
     "deal", id, input.title);
   return c.json({ offer: { id, title: input.title, status, pausedReason, photoUrl: input.photoUrl || undefined } }, 201);
@@ -545,10 +558,93 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
     input.tokenAmountPaisa ?? deal.token_amount_paisa, input.termsInclusions ?? deal.terms_inclusions,
     input.redemptionMethod ?? deal.redemption_method, input.expiresAt ?? deal.expires_at,
-    input.photoUrl === undefined ? deal.photo_keys_json : (input.photoUrl ? JSON.stringify([input.photoUrl]) : null),
+    input.photoUrl === undefined ? deal.photo_keys_json : storedPhoto(input.photoUrl),
     nowIso(), deal.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "deal_updated", "deal", deal.id, input.title ?? deal.title);
   return c.json({ offer: { id: deal.id, status, pausedReason } });
+});
+
+// ------------------------------------------------------------ offer photos (R2)
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+/** Sniff the real image type from magic bytes — never trust the declared
+ *  content-type or filename. Returns null for anything that is not
+ *  JPEG / PNG / WebP. */
+function sniffImage(bytes: Uint8Array): { contentType: string; ext: string } | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return { contentType: "image/jpeg", ext: "jpg" };
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a)
+    return { contentType: "image/png", ext: "png" };
+  if (bytes.length >= 12 &&
+      String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
+      String.fromCharCode(...bytes.slice(8, 12)) === "WEBP")
+    return { contentType: "image/webp", ext: "webp" };
+  return null;
+}
+
+app.post("/api/v1/vendor/offers/:id/photo", requireKind("vendor"), async (c) => {
+  const s = c.get("session")!;
+  const deal = await first<any>(c.env.DB,
+    "SELECT * FROM deals WHERE id=? AND deleted_at IS NULL", c.req.param("id"));
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  if (deal.vendor_id !== s.vendorId)
+    return c.json({ error: "forbidden", message: "This offer belongs to another vendor" }, 403);
+  if (!c.env.MEDIA)
+    return c.json({ error: "media_not_connected", message: "Photo storage (R2) is not connected yet — paste an https photo URL instead." }, 503);
+  let file: unknown;
+  try {
+    const form = await c.req.formData();
+    file = form.get("photo") ?? form.get("file");
+  } catch { file = null; }
+  if (!(file instanceof File) || file.size === 0)
+    return c.json({ error: "validation", message: "Choose a photo file (JPEG, PNG or WebP, max 5 MB)" }, 422);
+  if (file.size > MAX_PHOTO_BYTES)
+    return c.json({ error: "too_large", message: "Photo is over 5 MB — choose a smaller photo" }, 413);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const sniffed = sniffImage(bytes);
+  if (!sniffed)
+    return c.json({ error: "validation", message: "That file is not a JPEG, PNG or WebP photo" }, 422);
+  const key = `offers/${s.vendorId}/${deal.id}/${crypto.randomUUID()}.${sniffed.ext}`;
+  await c.env.MEDIA.put(key, bytes, {
+    httpMetadata: { contentType: sniffed.contentType, cacheControl: "public, max-age=31536000, immutable" },
+    customMetadata: { vendorId: s.vendorId!, dealId: deal.id },
+  });
+  // Replace previous photo; delete the old R2 object (best effort).
+  let oldKey: string | undefined;
+  try {
+    const prev = JSON.parse(deal.photo_keys_json ?? "[]")?.[0];
+    if (typeof prev === "string" && prev.startsWith("r2:")) oldKey = prev.slice(3);
+  } catch { /* ignore */ }
+  await run(c.env.DB, "UPDATE deals SET photo_keys_json=?, updated_at=? WHERE id=?",
+    JSON.stringify([`r2:${key}`]), nowIso(), deal.id);
+  if (oldKey && oldKey !== key) await c.env.MEDIA.delete(oldKey).catch(() => {});
+  await activity(c.env.DB, "vendor", s.vendorId!, "deal_photo_uploaded", "deal", deal.id, deal.title);
+  return c.json({ ok: true, photoUrl: `/media/${key}`, imageUrl: `/media/${key}` }, 201);
+});
+
+/** Public photo serving from R2. Keys are unguessable UUID paths under
+ *  offers/; anything else (traversal, other prefixes) is refused. */
+app.get("/media/*", async (c) => {
+  const key = decodeURIComponent(c.req.path.slice("/media/".length));
+  if (!/^offers\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+\.(jpg|png|webp)$/.test(key))
+    return c.json({ error: "not_found", message: "Photo not found" }, 404);
+  if (!c.env.MEDIA)
+    return c.json({ error: "media_not_connected", message: "Photo storage is not connected yet" }, 503);
+  const object = await c.env.MEDIA.get(key);
+  if (!object) return c.json({ error: "not_found", message: "Photo not found" }, 404);
+  const etag = object.httpEtag;
+  if (etag && c.req.header("if-none-match") === etag)
+    return new Response(null, { status: 304, headers: { etag } });
+  const ext = key.split(".").pop();
+  const headers = new Headers({
+    "content-type": object.httpMetadata?.contentType ??
+      (ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg"),
+    "cache-control": "public, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+  });
+  if (etag) headers.set("etag", etag);
+  if (object.size != null) headers.set("content-length", String(object.size));
+  return new Response(object.body, { headers });
 });
 
 app.patch("/api/v1/vendor/business", requireKind("vendor"), async (c) => {
