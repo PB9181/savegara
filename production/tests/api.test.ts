@@ -120,6 +120,64 @@ describe("SaveGara API v1", () => {
     expect(wallet.json.claims[0].status).toBe("redeemed");
   });
 
+  it("pay-at-venue NPR 3,500 claim works for registered unverified customer; production OTP honest", async () => {
+    const db = makeD1();
+    const vendor = await req("/api/v1/vendor/auth/login", {
+      db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" },
+    });
+    const offer = await req("/api/v1/vendor/offers", {
+      db, method: "POST", token: vendor.json.token,
+      body: {
+        title: "Full Body Massage", normalPricePaisa: 450000, dealPricePaisa: 350000,
+        quantityTotal: 10, paymentMode: "pay_at_venue", publish: true,
+        termsInclusions: "60 minutes, towels and tea included",
+        redemptionMethod: "Show code at the premises.",
+      },
+    });
+    expect(offer.status).toBe(201);
+    const dealId = offer.json.offer.id;
+
+    const signup = await req("/api/v1/auth/customer/signup", {
+      db, method: "POST",
+      body: { name: "Silver Customer", mobile: "+46709998877", password: "password123", consent: true },
+    });
+    expect(signup.status).toBe(201);
+    expect(signup.json.user.mobileVerified).toBe(false);
+    const token = signup.json.token;
+
+    // No OTP gate for pay-at-venue, even above the old NPR 2,000 threshold.
+    const claim = await req("/api/v1/claims", { db, method: "POST", token, body: { dealId } });
+    expect(claim.status).toBe(201);
+    expect(claim.json.claim.claimCode).toMatch(/^SG-\d{6}$/);
+    expect(claim.json.claim.balanceDuePaisa).toBe(350000);
+    expect(claim.json.claim.commissionPaisa).toBe(0);
+    expect(claim.json.claim.quantityLeft).toBe(9);
+    const wallet = await req("/api/v1/claims", { db, token });
+    expect(wallet.json.claims[0].claimCode).toBe(claim.json.claim.claimCode);
+
+    // Production OTP: no provider -> honest 501, no fake/test code leaked.
+    const prodOtp = await req("/api/v1/auth/otp/send", {
+      db, method: "POST", token, env: { APP_ENV: "production" },
+      body: { destination: "+46709998877", channel: "sms" },
+    });
+    expect(prodOtp.status).toBe(501);
+    expect(prodOtp.json.error).toBe("provider_not_connected");
+    expect(prodOtp.json.testCode).toBeUndefined();
+
+    // Refusal did not burn the resend window: test-mode send still works.
+    const testOtp = await req("/api/v1/auth/otp/send", {
+      db, method: "POST", token, body: { destination: "+46709998877", channel: "sms" },
+    });
+    expect(testOtp.json.testMode).toBe(true);
+    expect(testOtp.json.testCode).toMatch(/^\d{6}$/);
+
+    // Codes only go to the account's own mobile.
+    const wrongDest = await req("/api/v1/auth/otp/send", {
+      db, method: "POST", token, body: { destination: "9811111111", channel: "sms" },
+    });
+    expect(wrongDest.status).toBe(422);
+  });
+
   it("vendor register pending → Nexus overview + approve", async () => {
     const reg = await req("/api/v1/vendor/auth/signup", {
       method: "POST",
