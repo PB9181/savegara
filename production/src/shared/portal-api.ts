@@ -23,6 +23,24 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export const post = <T,>(path: string, body: unknown) => api<T>(path, { method: "POST", body: JSON.stringify(body) });
 export const patch = <T,>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 
+/** Direct photo upload (multipart). No JSON content-type: the browser sets
+ *  the multipart boundary itself. */
+export async function uploadOfferPhoto(offerId: string, file: File): Promise<{ photoUrl: string }> {
+  const form = new FormData();
+  form.append("photo", file);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/vendor/offers/${offerId}/photo`, {
+      method: "POST", credentials: "include", body: form, headers: { accept: "application/json" },
+    });
+  } catch {
+    throw new ApiError(0, "API not reachable yet — photo not uploaded.");
+  }
+  const data = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok) throw new ApiError(res.status, data.message ?? data.error ?? `API ${res.status}`);
+  return data as { photoUrl: string };
+}
+
 export interface VendorMe { vendor: { id: string; businessName: string; status: string; email: string; mobile: string; category?: string; description?: string; contractSigned: boolean }; role: string }
 export interface Offer { id: string; title: string; status: string; pausedReason?: string | null; category: string; normalPricePaisa: number; dealPricePaisa: number; quantityTotal: number; quantityLeft: number; paymentMode: string; terms?: string; redemptionMethod?: string; expiresAt?: string; description?: string; photoUrl?: string; imageUrl?: string }
 export interface Order { id: string; claimCode: string; status: string; dealTitle: string; customerName: string; partySize: number; paymentMode: string; amountPaidPaisa: number; balanceDuePaisa: number; vendorPayablePaisa: number; payoutStatus: string; createdAt: string; redeemedAt?: string }
