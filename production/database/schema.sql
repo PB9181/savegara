@@ -1,0 +1,476 @@
+-- SaveGara production schema (Cloudflare D1 / SQLite)
+-- Money: integer paisa. Timestamps: ISO-8601 UTC text. IDs: text.
+-- No secrets stored plain: password_hash / key_hash only.
+
+PRAGMA foreign_keys = ON;
+
+-- ---------------------------------------------------------------- users
+CREATE TABLE users (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  mobile          TEXT UNIQUE,            -- Nepal 98... or +<country>...
+  mobile_verified_at TEXT,
+  email           TEXT UNIQUE,
+  email_verified_at TEXT,
+  password_hash   TEXT,
+  status          TEXT NOT NULL DEFAULT 'active'
+                  CHECK (status IN ('active','blocked','deleted')),
+  points_balance  INTEGER NOT NULL DEFAULT 0,
+  referral_code   TEXT UNIQUE,
+  referred_by     TEXT REFERENCES users(id),
+  consent_at      TEXT,                   -- terms/privacy consent
+  no_show_count   INTEGER NOT NULL DEFAULT 0,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  deleted_at      TEXT
+);
+
+CREATE TABLE otp_codes (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT REFERENCES users(id),
+  destination TEXT NOT NULL,              -- mobile or email
+  channel     TEXT NOT NULL CHECK (channel IN ('sms','email')),
+  code_hash   TEXT NOT NULL,
+  expires_at  TEXT NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  consumed_at TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX idx_otp_destination ON otp_codes(destination, created_at);
+
+CREATE TABLE sessions (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT REFERENCES users(id),
+  vendor_staff_id TEXT,                   -- FK added below via staff table
+  nexus_user_id   TEXT,
+  token_hash  TEXT NOT NULL UNIQUE,
+  device_info TEXT,
+  expires_at  TEXT NOT NULL,
+  revoked_at  TEXT,
+  created_at  TEXT NOT NULL
+);
+
+-- -------------------------------------------------------------- vendors
+CREATE TABLE vendors (
+  id              TEXT PRIMARY KEY,
+  business_name   TEXT NOT NULL,
+  slug            TEXT UNIQUE,
+  owner_name      TEXT,
+  email           TEXT UNIQUE,
+  mobile          TEXT,
+  category        TEXT,
+  description     TEXT,
+  logo_key        TEXT,                   -- R2 object key
+  cover_key       TEXT,
+  status          TEXT NOT NULL DEFAULT 'pending_approval'
+                  CHECK (status IN ('pending_approval','active','suspended','rejected')),
+  approval_note   TEXT,
+  approved_by     TEXT,
+  approved_at     TEXT,
+  commission_rate_bps INTEGER,            -- basis points, NULL = category default
+  payout_method   TEXT,                   -- bank / esewa / khalti / fonepay
+  payout_details_encrypted TEXT,          -- encrypted at rest, masked in API
+  pan_or_registration TEXT,
+  opening_hours_json TEXT,
+  holidays_json   TEXT,
+  automation_json TEXT,                   -- auto-accept, alerts, reports
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  deleted_at      TEXT
+);
+
+CREATE TABLE vendor_branches (
+  id          TEXT PRIMARY KEY,
+  vendor_id   TEXT NOT NULL REFERENCES vendors(id),
+  name        TEXT NOT NULL,
+  area        TEXT,                       -- e.g. Thamel
+  city        TEXT NOT NULL DEFAULT 'Kathmandu Valley',
+  address     TEXT,
+  lat         REAL,
+  lng         REAL,
+  phone       TEXT,
+  is_primary  INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX idx_branches_vendor ON vendor_branches(vendor_id);
+
+CREATE TABLE vendor_staff (
+  id            TEXT PRIMARY KEY,
+  vendor_id     TEXT NOT NULL REFERENCES vendors(id),
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'staff'
+                CHECK (role IN ('owner','manager','staff','viewer')),
+  status        TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active','disabled')),
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  UNIQUE (vendor_id, email)
+);
+CREATE INDEX idx_staff_vendor ON vendor_staff(vendor_id);
+
+CREATE TABLE vendor_documents (
+  id          TEXT PRIMARY KEY,
+  vendor_id   TEXT NOT NULL REFERENCES vendors(id),
+  kind        TEXT NOT NULL,              -- registration, pan, citizenship, other
+  file_key    TEXT NOT NULL,              -- R2 object key
+  status      TEXT NOT NULL DEFAULT 'submitted'
+              CHECK (status IN ('submitted','verified','rejected')),
+  reviewed_by TEXT,
+  created_at  TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------- deals
+CREATE TABLE categories (
+  id        TEXT PRIMARY KEY,
+  name      TEXT NOT NULL UNIQUE,
+  slug      TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_hero   INTEGER NOT NULL DEFAULT 0    -- dental/health/education focus
+);
+
+CREATE TABLE deals (
+  id              TEXT PRIMARY KEY,
+  vendor_id       TEXT NOT NULL REFERENCES vendors(id),
+  category_id     TEXT REFERENCES categories(id),
+  title           TEXT NOT NULL,
+  description     TEXT,
+  deal_type       TEXT NOT NULL DEFAULT 'discount'
+                  CHECK (deal_type IN ('last_minute','coupon','discount','flash_sale','bundle')),
+  status          TEXT NOT NULL DEFAULT 'draft'
+                  CHECK (status IN ('draft','paused','live','sold_out','expired','ended')),
+  paused_reason   TEXT,                   -- plain-words reason + fix target
+  normal_price_paisa INTEGER NOT NULL,
+  deal_price_paisa   INTEGER NOT NULL,
+  member_price_paisa INTEGER,             -- SaveGara Plus price
+  peak_price_paisa   INTEGER,
+  off_peak_price_paisa INTEGER,
+  quantity_total  INTEGER,
+  quantity_claimed INTEGER NOT NULL DEFAULT 0,
+  payment_mode    TEXT NOT NULL DEFAULT 'pay_at_venue'
+                  CHECK (payment_mode IN ('pay_at_venue','token','full_prepay')),
+  token_amount_paisa INTEGER,
+  commission_rate_bps INTEGER,
+  terms_inclusions TEXT,                  -- go-live checklist required
+  redemption_method TEXT,                 -- go-live checklist required
+  cancellation_policy TEXT,
+  photo_keys_json TEXT,                   -- R2 object keys
+  video_key       TEXT,
+  branch_ids_json TEXT,                   -- valid branches, NULL = all
+  delivery_mode   TEXT NOT NULL DEFAULT 'visit'
+                  CHECK (delivery_mode IN ('visit','delivery','both')),
+  delivery_json   TEXT,                   -- partners, areas, prep, free threshold
+  bookable        INTEGER NOT NULL DEFAULT 0,
+  accept_required INTEGER NOT NULL DEFAULT 0,
+  plus_early_access_minutes INTEGER NOT NULL DEFAULT 0,
+  plus_member_only INTEGER NOT NULL DEFAULT 0,
+  price_proof_attested_at TEXT,
+  price_proof_verified_at TEXT,
+  starts_at       TEXT,
+  expires_at      TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  deleted_at      TEXT
+);
+CREATE INDEX idx_deals_vendor ON deals(vendor_id, status);
+CREATE INDEX idx_deals_live ON deals(status, expires_at);
+
+CREATE TABLE deal_slots (
+  id          TEXT PRIMARY KEY,
+  deal_id     TEXT NOT NULL REFERENCES deals(id),
+  branch_id   TEXT REFERENCES vendor_branches(id),
+  slot_date   TEXT NOT NULL,              -- YYYY-MM-DD
+  starts_at   TEXT NOT NULL,              -- HH:MM local
+  ends_at     TEXT,
+  capacity    INTEGER NOT NULL,
+  booked      INTEGER NOT NULL DEFAULT 0,
+  is_peak     INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  UNIQUE (deal_id, branch_id, slot_date, starts_at)
+);
+CREATE INDEX idx_slots_deal ON deal_slots(deal_id, slot_date);
+
+-- --------------------------------------------------------------- claims
+CREATE TABLE claims (
+  id            TEXT PRIMARY KEY,
+  deal_id       TEXT NOT NULL REFERENCES deals(id),
+  vendor_id     TEXT NOT NULL REFERENCES vendors(id),
+  user_id       TEXT NOT NULL REFERENCES users(id),
+  branch_id     TEXT REFERENCES vendor_branches(id),
+  slot_id       TEXT REFERENCES deal_slots(id),
+  party_size    INTEGER NOT NULL DEFAULT 1,
+  status        TEXT NOT NULL DEFAULT 'issued'
+                CHECK (status IN ('pending_acceptance','issued','redeemed',
+                                  'expired','cancelled','no_show','disputed')),
+  claim_code    TEXT NOT NULL UNIQUE,     -- shown to customer, redeemed by vendor
+  payment_mode  TEXT NOT NULL,
+  amount_paid_paisa INTEGER NOT NULL DEFAULT 0,
+  commission_paisa  INTEGER NOT NULL DEFAULT 0,
+  vendor_payable_paisa INTEGER NOT NULL DEFAULT 0,
+  balance_due_paisa INTEGER NOT NULL DEFAULT 0,
+  payout_status TEXT NOT NULL DEFAULT 'none'
+                CHECK (payout_status IN ('none','held','released','paid_out',
+                                         'refund_due','refunded','forfeited')),
+  accepted_at   TEXT,
+  declined_at   TEXT,
+  redeemed_at   TEXT,
+  redeemed_by_staff_id TEXT REFERENCES vendor_staff(id),
+  cancelled_at  TEXT,
+  expires_at    TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX idx_claims_user ON claims(user_id, status);
+CREATE INDEX idx_claims_vendor ON claims(vendor_id, created_at);
+-- One active claim per deal per customer (anti-misuse).
+CREATE UNIQUE INDEX idx_claims_one_active
+  ON claims(deal_id, user_id)
+  WHERE status IN ('pending_acceptance','issued');
+
+CREATE TABLE claim_messages (
+  id          TEXT PRIMARY KEY,
+  claim_id    TEXT NOT NULL REFERENCES claims(id),
+  sender_kind TEXT NOT NULL CHECK (sender_kind IN ('customer','vendor','nexus')),
+  sender_id   TEXT,
+  body        TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX idx_claim_messages ON claim_messages(claim_id, created_at);
+
+-- ------------------------------------------------------------- payments
+CREATE TABLE payments (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT REFERENCES users(id),
+  claim_id      TEXT REFERENCES claims(id),
+  subscription_id TEXT,
+  provider      TEXT NOT NULL
+                CHECK (provider IN ('esewa','khalti','fonepay','bank','cash_at_venue')),
+  amount_paisa  INTEGER NOT NULL,
+  transaction_ref TEXT,                   -- customer-submitted txn ID / provider ref
+  status        TEXT NOT NULL DEFAULT 'pending_verification'
+                CHECK (status IN ('pending_verification','verified','rejected',
+                                  'refunded','failed')),
+  verified_by   TEXT,
+  verified_at   TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX idx_payments_status ON payments(status, created_at);
+
+CREATE TABLE payout_ledger (
+  id            TEXT PRIMARY KEY,
+  vendor_id     TEXT NOT NULL REFERENCES vendors(id),
+  claim_id      TEXT REFERENCES claims(id),
+  entry_kind    TEXT NOT NULL
+                CHECK (entry_kind IN ('held','released','paid_out',
+                                      'refund_due','refunded','forfeited','adjustment')),
+  amount_paisa  INTEGER NOT NULL,
+  method        TEXT,
+  reference     TEXT,
+  note          TEXT,
+  created_by    TEXT,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX idx_payout_vendor ON payout_ledger(vendor_id, created_at);
+
+CREATE TABLE plus_subscriptions (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL REFERENCES users(id),
+  plan          TEXT NOT NULL CHECK (plan IN ('monthly','yearly','trial')),
+  price_paisa   INTEGER NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending_payment'
+                CHECK (status IN ('pending_payment','active','expired','cancelled')),
+  promo_code_id TEXT,
+  starts_at     TEXT,
+  expires_at    TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX idx_plus_user ON plus_subscriptions(user_id, status);
+
+CREATE TABLE plus_promo_codes (
+  id            TEXT PRIMARY KEY,
+  code          TEXT NOT NULL UNIQUE,
+  trial_days    INTEGER,
+  percent_off   INTEGER,
+  max_redemptions INTEGER,
+  redeemed_count INTEGER NOT NULL DEFAULT 0,
+  expires_at    TEXT,
+  created_at    TEXT NOT NULL
+);
+
+-- --------------------------------------------------------- notifications
+CREATE TABLE notifications (
+  id            TEXT PRIMARY KEY,
+  recipient_kind TEXT NOT NULL CHECK (recipient_kind IN ('customer','vendor','nexus')),
+  recipient_id  TEXT NOT NULL,
+  kind          TEXT NOT NULL,            -- claim_new, claim_accepted, payout, ...
+  title         TEXT NOT NULL,
+  body          TEXT,
+  entity_kind   TEXT,
+  entity_id     TEXT,
+  read_at       TEXT,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX idx_notifications_recipient
+  ON notifications(recipient_kind, recipient_id, created_at);
+
+CREATE TABLE activity_events (
+  id          TEXT PRIMARY KEY,
+  actor_kind  TEXT NOT NULL,              -- customer/vendor/nexus/system
+  actor_id    TEXT,
+  event_kind  TEXT NOT NULL,              -- vendor_joined, deal_published, claim, redeem...
+  entity_kind TEXT,
+  entity_id   TEXT,
+  summary     TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX idx_activity_created ON activity_events(created_at);
+
+-- ------------------------------------------------------------ contracts
+CREATE TABLE contracts (
+  id          TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL,              -- vendor_agreement, deal_terms, refund_token,
+                                          -- commission_payout, privacy_data,
+                                          -- price_proof, honour_claims
+  version     TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  body        TEXT NOT NULL,              -- draft pending Nepal lawyer review
+  created_at  TEXT NOT NULL,
+  UNIQUE (kind, version)
+);
+
+CREATE TABLE contract_acceptances (
+  id            TEXT PRIMARY KEY,
+  vendor_id     TEXT NOT NULL REFERENCES vendors(id),
+  contract_id   TEXT NOT NULL REFERENCES contracts(id),
+  signer_name   TEXT NOT NULL,
+  content_hash  TEXT NOT NULL,            -- SHA-256 of accepted text
+  device_info   TEXT,
+  session_ref   TEXT,
+  accepted_at   TEXT NOT NULL,
+  UNIQUE (vendor_id, contract_id)
+);
+CREATE INDEX idx_acceptances_vendor ON contract_acceptances(vendor_id);
+
+-- ------------------------------------------------------ reviews/support
+CREATE TABLE reviews (
+  id          TEXT PRIMARY KEY,
+  claim_id    TEXT REFERENCES claims(id),
+  deal_id     TEXT NOT NULL REFERENCES deals(id),
+  vendor_id   TEXT NOT NULL REFERENCES vendors(id),
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  rating      INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  body        TEXT,
+  vendor_reply TEXT,
+  status      TEXT NOT NULL DEFAULT 'published'
+              CHECK (status IN ('published','hidden','reported')),
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX idx_reviews_vendor ON reviews(vendor_id, status);
+
+CREATE TABLE support_tickets (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT REFERENCES users(id),
+  vendor_id   TEXT REFERENCES vendors(id),
+  claim_id    TEXT REFERENCES claims(id),
+  source      TEXT NOT NULL DEFAULT 'in_app'
+              CHECK (source IN ('in_app','chatbot','email','whatsapp')),
+  subject     TEXT NOT NULL,
+  body        TEXT,
+  transcript  TEXT,                       -- chatbot escalation transcript
+  status      TEXT NOT NULL DEFAULT 'open'
+              CHECK (status IN ('open','in_progress','resolved','closed')),
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE guarantee_cases (
+  id          TEXT PRIMARY KEY,
+  claim_id    TEXT NOT NULL REFERENCES claims(id),
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  reason      TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'open'
+              CHECK (status IN ('open','refund','rebook','points_credit','rejected')),
+  resolved_by TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+-- ---------------------------------------------------- nexus / api / audit
+CREATE TABLE nexus_users (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'support_admin'
+                CHECK (role IN ('nexus_super_admin','platform_admin',
+                                'vendor_manager','finance_admin','support_admin')),
+  status        TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active','disabled')),
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE audit_log (
+  id            TEXT PRIMARY KEY,
+  actor_kind    TEXT NOT NULL,            -- nexus/vendor/system
+  actor_id      TEXT NOT NULL,
+  action        TEXT NOT NULL,            -- takeover_start, deal_edit, payout_marked...
+  entity_kind   TEXT,
+  entity_id     TEXT,
+  vendor_id     TEXT REFERENCES vendors(id), -- set for takeover/vendor-visible rows
+  reason        TEXT,
+  details_json  TEXT,
+  vendor_visible INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX idx_audit_vendor ON audit_log(vendor_id, created_at);
+CREATE INDEX idx_audit_actor ON audit_log(actor_kind, actor_id, created_at);
+
+CREATE TABLE api_keys (
+  id            TEXT PRIMARY KEY,
+  vendor_id     TEXT NOT NULL REFERENCES vendors(id),
+  name          TEXT NOT NULL,
+  key_prefix    TEXT NOT NULL,            -- display only, e.g. sg_live_ab12
+  key_hash      TEXT NOT NULL,            -- full key shown once, never stored plain
+  scopes_json   TEXT,
+  rate_limit_per_minute INTEGER NOT NULL DEFAULT 60,
+  last_used_at  TEXT,
+  revoked_at    TEXT,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX idx_api_keys_vendor ON api_keys(vendor_id);
+
+CREATE TABLE api_request_logs (
+  id            TEXT PRIMARY KEY,
+  api_key_id    TEXT REFERENCES api_keys(id),
+  method        TEXT NOT NULL,
+  path          TEXT NOT NULL,
+  status_code   INTEGER,
+  latency_ms    INTEGER,
+  error         TEXT,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX idx_api_logs_created ON api_request_logs(created_at);
+
+CREATE TABLE webhooks (
+  id            TEXT PRIMARY KEY,
+  vendor_id     TEXT NOT NULL REFERENCES vendors(id),
+  url           TEXT NOT NULL,
+  events_json   TEXT NOT NULL,
+  secret_hash   TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active','disabled','failing')),
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE site_settings (
+  key         TEXT PRIMARY KEY,           -- coming_soon, plus_prices, commission_defaults...
+  value_json  TEXT NOT NULL,
+  updated_by  TEXT,
+  updated_at  TEXT NOT NULL
+);
