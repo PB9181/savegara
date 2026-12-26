@@ -161,4 +161,42 @@ describe("SaveGara API v1", () => {
     const forbidden = await req("/api/v1/nexus/overview", { token: cust.json.token });
     expect(forbidden.status).toBe(403);
   });
+
+  it("portal v1: vendor offer edit paused reason, sales/money, Nexus CRM/money", async () => {
+    const vendor = await req("/api/v1/vendor/auth/login", {
+      method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" },
+    });
+    const vToken = vendor.json.token;
+    const offers = await req("/api/v1/vendor/offers", { token: vToken });
+    expect(offers.json.offers.length).toBeGreaterThanOrEqual(1);
+    const offerId = offers.json.offers[0].id;
+    const paused = await req(`/api/v1/vendor/offers/${offerId}`, {
+      method: "PATCH", token: vToken, body: { status: "paused" },
+    });
+    expect(paused.json.offer.status).toBe("paused");
+    expect(paused.json.offer.pausedReason).toContain("Paused by vendor");
+    const live = await req(`/api/v1/vendor/offers/${offerId}`, {
+      method: "PATCH", token: vToken, body: { publish: true, dealPricePaisa: 100 },
+    });
+    expect(live.json.offer.status).toBe("live");
+    const sales = await req("/api/v1/vendor/sales", { token: vToken });
+    expect(sales.json.redeemedCount).toBeGreaterThanOrEqual(1);
+    const money = await req("/api/v1/vendor/money", { token: vToken });
+    expect(money.json.note).toContain("Pay-at-venue");
+    const biz = await req("/api/v1/vendor/business", {
+      method: "PATCH", token: vToken, body: { description: "Demo spa" },
+    });
+    expect(biz.json.ok).toBe(true);
+
+    const nexus = await req("/api/v1/nexus/auth/login", {
+      method: "POST", body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" },
+    });
+    const crm = await req("/api/v1/nexus/vendors", { token: nexus.json.token });
+    expect(crm.json.vendors.length).toBeGreaterThanOrEqual(1);
+    expect(crm.json.vendors[0]).toHaveProperty("contractSigned");
+    const nMoney = await req("/api/v1/nexus/money", { token: nexus.json.token });
+    expect(nMoney.json.note).toContain("read-only");
+    const forbidden = await req("/api/v1/nexus/vendors", { token: vToken });
+    expect(forbidden.status).toBe(403);
+  });
 });
