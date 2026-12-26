@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when, type Notification } from "../shared/portal-api";
+import { AnalyticsApi, Crm, Support } from "./Extras";
 
-type Tab = "overview" | "vendors" | "money" | "rewards";
+type Tab = "overview" | "vendors" | "crm" | "money" | "rewards" | "analytics" | "support";
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
@@ -22,15 +23,18 @@ export default function App() {
       </header>
       <p className="pt-muted">Vendors operate. The platform governs. Automation handles repetitive work. Nexus Admin handles exceptions.</p>
       <nav className="pt-tabs" aria-label="Nexus">
-        {(["overview", "vendors", "money", "rewards"] as Tab[]).map((t) => (
+        {(["overview", "vendors", "crm", "money", "rewards", "analytics", "support"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ overview: "Overview", vendors: "Vendors / CRM", money: "Money / payouts", rewards: "Plus & Rewards" }[t]}
+            {{ overview: "Overview", vendors: "Vendors", crm: "CRM + Takeover", money: "Money / payouts", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee" }[t]}
           </button>))}
       </nav>
       {tab === "overview" && <Overview />}
       {tab === "vendors" && <Vendors />}
       {tab === "money" && <Money />}
       {tab === "rewards" && <Rewards />}
+      {tab === "crm" && <Crm />}
+      {tab === "analytics" && <AnalyticsApi />}
+      {tab === "support" && <Support />}
     </main>
   );
 }
