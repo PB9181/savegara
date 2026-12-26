@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, patch, uploadOfferPhoto, npr, toPaisa, when, type VendorMe, type Offer, type Order, type Notification } from "../shared/portal-api";
 import { CATEGORIES } from "../shared/api";
+import { Analytics, BusinessExtras, DeliverySettings } from "./Extras";
 
 type Tab = "today" | "offers" | "sales" | "money" | "business";
 const CONTRACT_SECTIONS = [
@@ -44,9 +45,9 @@ export default function App() {
       </nav>
       {tab === "today" && <Today />}
       {tab === "offers" && <Offers />}
-      {tab === "sales" && <Sales />}
+      {tab === "sales" && <Analytics />}
       {tab === "money" && <Money />}
-      {tab === "business" && <Business me={me} reload={loadMe} />}
+      {tab === "business" && <><Business me={me} reload={loadMe} /><DeliverySettings /><BusinessExtras /></>}
     </main>
   );
 }
@@ -145,7 +146,10 @@ function Today() {
         <div className="pt-list">{list.map((o) => (
           <article className="pt-item" key={o.id}><div className="pt-flex"><strong>{o.dealTitle}</strong><span className={`pt-badge ${o.status === "redeemed" ? "" : "warn"}`}>{o.status}</span></div>
             <p className="pt-muted">{o.customerName} · party {o.partySize} · code {o.claimCode} · {when(o.createdAt)}<br />
-            {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus}</p></article>
+            {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus}</p>
+            {(o as any).delivery && <p className="pt-muted">🛵 {(o as any).delivery.address} · {(o as any).delivery.partner.replaceAll("_", " ")} · fee {npr((o as any).delivery.feePaisa)} · {(o as any).delivery.status}{" "}
+              {["accepted", "dispatched", "delivered"].map((st) => <button key={st} className="pt-btn-ghost" onClick={async () => { await patch(`/vendor/orders/${o.id}/delivery`, { status: st }); orders.reload(); }}>{st}</button>)}</p>}
+          </article>
         ))}</div>}
     </section>
     <section className="pt-card"><h2>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</h2>
@@ -156,7 +160,7 @@ function Today() {
   </>;
 }
 
-const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "" };
+const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "" };
 
 function Offers() {
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
@@ -181,7 +185,7 @@ function Offers() {
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
       quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
-      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "" });
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function save(publish: boolean) {
@@ -191,7 +195,12 @@ function Offers() {
       quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
-      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, photoUrl: f.photoUrl.trim(), publish };
+      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, photoUrl: f.photoUrl.trim(), publish,
+      deliveryMode: f.deliveryMode, deliveryAreas: f.deliveryAreas || undefined,
+      memberPricePaisa: f.memberPrice ? toPaisa(f.memberPrice) : undefined, plusMemberOnly: f.plusOnly,
+      plusEarlyAccessMinutes: parseInt(f.earlyMins) || 0,
+      peakPricePaisa: f.peakPrice ? toPaisa(f.peakPrice) : undefined,
+      offPeakPricePaisa: f.offPeakPrice ? toPaisa(f.offPeakPrice) : undefined };
     setBusy(true);
     try {
       const r = editing ? await patch<any>(`/vendor/offers/${editing}`, body) : await post<any>("/vendor/offers", body);
@@ -236,6 +245,20 @@ function Offers() {
           : (f.photoUrl.trim().startsWith("https://") || f.photoUrl.trim().startsWith("/media/")) &&
             <img src={f.photoUrl.trim()} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />}
         <label>…or photo URL (https, optional)<input type="url" value={f.photoUrl} onChange={set("photoUrl")} placeholder="https://…/massage.jpg" /></label>
+        <div className="pt-row">
+          <label>Fulfilment<select value={f.deliveryMode} onChange={set("deliveryMode")}>
+            <option value="visit">Visit only</option><option value="both">Visit + delivery</option><option value="delivery">Delivery only</option></select></label>
+          {f.deliveryMode !== "visit" && <label>Delivery areas<input value={f.deliveryAreas} onChange={set("deliveryAreas")} placeholder="Thamel, Lazimpat…" /></label>}
+        </div>
+        <div className="pt-row">
+          <label>Plus member price (NPR, optional)<input type="number" min="1" value={f.memberPrice} onChange={set("memberPrice")} /></label>
+          <label>Plus early access (minutes)<input type="number" min="0" value={f.earlyMins} onChange={set("earlyMins")} /></label>
+        </div>
+        <label className="pt-check"><input type="checkbox" checked={f.plusOnly} onChange={(e) => setF({ ...f, plusOnly: e.target.checked })} /> Plus member-only deal</label>
+        <div className="pt-row">
+          <label>Peak price (NPR, optional)<input type="number" min="1" value={f.peakPrice} onChange={set("peakPrice")} /></label>
+          <label>Off-peak price (NPR, optional)<input type="number" min="1" value={f.offPeakPrice} onChange={set("offPeakPrice")} /></label>
+        </div>
         <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
         <label>Terms / inclusions (required)<textarea required rows={3} value={f.terms} onChange={set("terms")} placeholder="60-minute massage, towel and tea included. One per customer." /></label>
         <label>Redemption method (required)<textarea required rows={2} value={f.redemption} onChange={set("redemption")} placeholder="Show Wallet code at reception; we verify and redeem it." /></label>
@@ -260,23 +283,6 @@ function Offers() {
         : <p className="pt-empty">No offers yet — create your first above.</p>}
     </section>
   </>;
-}
-
-function Sales() {
-  const { data, error } = useLoad<any>("/vendor/sales");
-  return <section className="pt-card"><h2>Sales intelligence</h2>
-    {error && <p className="pt-error">{error}</p>}
-    {data && <>
-      <div className="pt-grid">
-        <div className="pt-kpi"><b>{npr(data.totalSalesPaisa)}</b><span>Total sales (redeemed)</span></div>
-        <div className="pt-kpi"><b>{data.redeemedCount}</b><span>Redeemed orders</span></div>
-        <div className="pt-kpi"><b>{npr(data.averageOrderPaisa)}</b><span>Average order</span></div>
-      </div>
-      <p className="pt-muted">{data.note} Peak/off-peak heatmaps and forecasts land once real redemption volume exists — no invented charts.</p>
-      {data.byOffer?.length ? <table className="pt-table"><thead><tr><th>Offer</th><th>Redeemed</th><th>Sales</th></tr></thead>
-        <tbody>{data.byOffer.map((o: any) => <tr key={o.title}><td>{o.title}</td><td>{o.count}</td><td>{npr(o.totalPaisa)}</td></tr>)}</tbody></table> : null}
-    </>}
-  </section>;
 }
 
 function Money() {
