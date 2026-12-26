@@ -209,11 +209,17 @@ export function changeCustomerPassword(currentPassword: string, newPassword: str
   return post<{ ok: boolean; message: string }>("/auth/password/change", { currentPassword, newPassword });
 }
 
-/** Forgot password: no email/SMS provider yet — Nexus verifies identity and
- *  issues a one-time token. Requesting never reveals whether an account exists. */
+/** Forgot password (self-service): the API emails a one-time reset link
+ *  via Resend when configured; otherwise Nexus verifies identity and
+ *  issues a one-time token. Requesting never reveals whether an account
+ *  exists or has an email. */
 export function requestPasswordReset(identifier: string, contactNote?: string) {
   return post<{ ok: boolean; message: string }>("/auth/password-reset/request",
     { kind: "customer", identifier, contactNote: contactNote || undefined });
+}
+export function fetchPasswordResetStatus() {
+  return requestJson<{ ok: boolean; emailResetAvailable: boolean; expiresInMinutes: number }>(
+    "/auth/password-reset/status");
 }
 export function redeemPasswordReset(identifier: string, token: string, newPassword: string) {
   return post<{ ok: boolean; message: string }>("/auth/password-reset/redeem",
