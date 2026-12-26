@@ -10,7 +10,9 @@ The prototype remains the blueprint; this codebase is built feature by
 feature against it and tested end to end (Vendor / Customer / Nexus)
 before any traffic moves.
 
-**Status: customer app v1 + API v1 + Vendor Portal/Nexus frontend v1 built.** React/TypeScript/Vite
+**Status: customer app + API + Vendor Portal/Nexus + R2 photos + Plus manual-payment skeleton + Scratch/draw + Ask SaveGara rule-based chat built.**
+
+> ⚠️ Before Rewards work on live D1, run `database/migrations/001-rewards.sql` once in D1 Studio (paste → Run dropdown → Run all in sequence). Plus/chat use existing tables. Automatic eSewa/Khalti checkout, SMS/email and AI-model chat are NOT connected yet — Plus payment is manual transaction-ID verification in Nexus, chat is a rule-based live guide. React/TypeScript/Vite
 customer shell (Home/Deals search, categories, filters, deal
 card/detail with working Grab → signup/login → OTP when required →
 claim code, Rewards, real Wallet claims, Profile auth/verification,
