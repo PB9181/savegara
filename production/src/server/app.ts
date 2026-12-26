@@ -495,6 +495,109 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
   return c.json({ ok: true, claim: { id: claim.id, claimCode: claim.claim_code, status: "redeemed", payoutStatus: payout } });
 });
 
+// Vendor offer edit / business / money / sales (portal v1)
+const offerPatch = offerCreate.partial().extend({ status: z.enum(["paused", "live", "ended"]).optional() });
+app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
+  const input = await body(c, offerPatch);
+  if (isResponse(input)) return input;
+  const s = c.get("session")!;
+  const deal = await first<any>(c.env.DB, "SELECT * FROM deals WHERE id=? AND vendor_id=? AND deleted_at IS NULL", c.req.param("id"), s.vendorId);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  const normal = input.normalPricePaisa ?? deal.normal_price_paisa;
+  const dealPrice = input.dealPricePaisa ?? deal.deal_price_paisa;
+  if (dealPrice >= normal) return c.json({ error: "validation", message: "Deal price must be below normal price" }, 422);
+  const vendor = await first<any>(c.env.DB, "SELECT status FROM vendors WHERE id=?", s.vendorId);
+  let status = input.status ?? (input.publish ? "live" : deal.status);
+  let pausedReason: string | null = deal.paused_reason;
+  if (status === "live" && vendor?.status !== "active") { status = "paused"; pausedReason = "Vendor pending Nexus approval"; }
+  else if (status === "live") pausedReason = null;
+  else if (status === "paused") pausedReason = input.publish ? pausedReason : "Paused by vendor — edit and publish to go live";
+  const category = input.categorySlug ? await first<any>(c.env.DB, "SELECT id FROM categories WHERE slug=?", input.categorySlug) : null;
+  await run(c.env.DB, `UPDATE deals SET title=?, description=?, category_id=COALESCE(?,category_id), status=?, paused_reason=?,
+    normal_price_paisa=?, deal_price_paisa=?, quantity_total=?, payment_mode=?, token_amount_paisa=?,
+    terms_inclusions=?, redemption_method=?, expires_at=?, updated_at=? WHERE id=?`,
+    input.title ?? deal.title, input.description ?? deal.description, category?.id ?? null, status, pausedReason,
+    normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
+    input.tokenAmountPaisa ?? deal.token_amount_paisa, input.termsInclusions ?? deal.terms_inclusions,
+    input.redemptionMethod ?? deal.redemption_method, input.expiresAt ?? deal.expires_at, nowIso(), deal.id);
+  await activity(c.env.DB, "vendor", s.vendorId!, "deal_updated", "deal", deal.id, input.title ?? deal.title);
+  return c.json({ offer: { id: deal.id, status, pausedReason } });
+});
+
+app.patch("/api/v1/vendor/business", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({
+    businessName: z.string().trim().min(2).max(120).optional(),
+    description: z.string().trim().max(2000).optional(),
+    category: z.string().trim().max(60).optional(),
+    mobile: mobileSchema.optional(),
+  }));
+  if (isResponse(input)) return input;
+  const s = c.get("session")!;
+  const v = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id=?", s.vendorId);
+  await run(c.env.DB, "UPDATE vendors SET business_name=?, description=?, category=?, mobile=?, updated_at=? WHERE id=?",
+    input.businessName ?? v.business_name, input.description ?? v.description,
+    input.category ?? v.category, input.mobile ?? v.mobile, nowIso(), s.vendorId);
+  return c.json({ ok: true });
+});
+
+app.get("/api/v1/vendor/money", requireKind("vendor"), async (c) => {
+  const s = c.get("session")!;
+  const rows = await all<any>(c.env.DB,
+    `SELECT payout_status, COUNT(*) n, COALESCE(SUM(vendor_payable_paisa),0) total
+     FROM claims WHERE vendor_id=? GROUP BY payout_status`, s.vendorId);
+  const ledger = await all<any>(c.env.DB,
+    "SELECT * FROM payout_ledger WHERE vendor_id=? ORDER BY created_at DESC LIMIT 50", s.vendorId);
+  return c.json({
+    byPayoutStatus: rows.map((r) => ({ status: r.payout_status, count: r.n, totalPaisa: r.total })),
+    ledger: ledger.map((l) => ({ id: l.id, kind: l.entry_kind, amountPaisa: l.amount_paisa, note: l.note, createdAt: l.created_at })),
+    note: "Pay-at-venue deals carry no commission. Token/prepay money is held by SaveGara, released on redemption, then marked paid out by Nexus. Automatic payout is not connected yet.",
+  });
+});
+
+app.get("/api/v1/vendor/sales", requireKind("vendor"), async (c) => {
+  const s = c.get("session")!;
+  const redeemed = await all<any>(c.env.DB,
+    `SELECT cl.redeemed_at, cl.amount_paid_paisa, cl.balance_due_paisa, d.title
+     FROM claims cl JOIN deals d ON d.id=cl.deal_id
+     WHERE cl.vendor_id=? AND cl.status='redeemed' ORDER BY cl.redeemed_at`, s.vendorId);
+  const totalPaisa = redeemed.reduce((sum, r) => sum + (r.amount_paid_paisa ?? 0) + (r.balance_due_paisa ?? 0), 0);
+  return c.json({
+    redeemedCount: redeemed.length, totalSalesPaisa: totalPaisa,
+    averageOrderPaisa: redeemed.length ? Math.round(totalPaisa / redeemed.length) : 0,
+    byOffer: Object.values(redeemed.reduce((acc: any, r) => {
+      acc[r.title] ??= { title: r.title, count: 0, totalPaisa: 0 };
+      acc[r.title].count++; acc[r.title].totalPaisa += (r.amount_paid_paisa ?? 0) + (r.balance_due_paisa ?? 0);
+      return acc;
+    }, {})),
+    note: redeemed.length ? "Real redeemed orders only." : "No redeemed orders yet — analytics fill from real redemptions, nothing is estimated.",
+  });
+});
+
+// Nexus CRM + money (portal v1)
+app.get("/api/v1/nexus/vendors", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT v.*, (SELECT COUNT(*) FROM deals d WHERE d.vendor_id=v.id AND d.deleted_at IS NULL) deals,
+            (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id) claims,
+            (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id AND cl.status='redeemed') redeemed,
+            (SELECT COUNT(*) FROM contract_acceptances ca WHERE ca.vendor_id=v.id) contracts
+     FROM vendors v WHERE v.deleted_at IS NULL ORDER BY v.created_at DESC`);
+  return c.json({ vendors: rows.map((v) => ({
+    id: v.id, businessName: v.business_name, ownerName: v.owner_name, email: v.email, mobile: v.mobile,
+    category: v.category, status: v.status, deals: v.deals, claims: v.claims, redeemed: v.redeemed,
+    contractSigned: v.contracts > 0, createdAt: v.created_at,
+  })) });
+});
+
+app.get("/api/v1/nexus/money", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT payout_status, COUNT(*) n, COALESCE(SUM(vendor_payable_paisa),0) payable,
+            COALESCE(SUM(commission_paisa),0) commission FROM claims GROUP BY payout_status`);
+  return c.json({
+    byPayoutStatus: rows.map((r) => ({ status: r.payout_status, count: r.n, vendorPayablePaisa: r.payable, commissionPaisa: r.commission })),
+    note: "Payout queue is read-only in v1: mark-paid-out, refunds and automatic eSewa/Khalti checkout land after merchant approval. No money moves from this screen.",
+  });
+});
+
 // ---------------------------------------------------------------- notifications
 app.get("/api/v1/notifications", async (c) => {
   const s = c.get("session");
