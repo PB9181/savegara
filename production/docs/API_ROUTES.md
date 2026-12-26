@@ -18,6 +18,20 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 👤 `POST /auth/logout`
 - 👤 `POST /auth/otp/send` — mobile/email code (test mode until SMS/email provider)
 - 👤 `POST /auth/otp/verify`
+- 👤/🏪/🛡 `POST /auth/password/change` {currentPassword, newPassword} —
+  signed-in change for customer/vendor/Nexus (Nexus 12+ chars, others 8+);
+  other sessions revoked, outstanding reset tokens invalidated; a Nexus
+  takeover session can never change the vendor password
+- 🌐 `POST /auth/password-reset/request` {kind customer|vendor, identifier,
+  contactNote?} — forgot-password help request; ALWAYS the same generic 202
+  (no account enumeration) and NO email/SMS is sent (provider not connected);
+  if the account exists, a Nexus support ticket is recorded (deduped 24h)
+- 🌐 `POST /auth/password-reset/redeem` {kind, identifier, token,
+  newPassword} — one-time Nexus-issued token (30 min, single use, max 5
+  attempts, SHA-256 hash only in D1); all sessions revoked, no auto sign-in
+- ⚠️ Reset tokens need `database/migrations/005-password-reset.sql` run once
+  on live D1 (Studio → Run all in sequence; idempotent). Password change
+  works without it.
 - 👤 `GET /me` — profile, verification status, points, Plus status
 - 👤 `PATCH /me`
 
@@ -122,6 +136,18 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🛡 `POST /nexus/vendors/:id/approve|request-info|suspend|reactivate`
 - 🛡 `POST /nexus/vendors/:id/takeover` — reason + typed confirmation;
   banner, vendor notified, immutable audit, exit restores Nexus
+- 🛡 `POST /nexus/vendors/:id/password-reset-token` {reason,
+  identityVerified: true, staffId?} — Super Admin only; vendor forgot
+  password: verify identity out of band, token shown ONCE in Nexus
+  (30 min, single use), vendor notified, vendor-visible audit; 60s
+  re-issue cooldown, new token supersedes old ones
+- 🛡 `POST /nexus/customers/:id/password-reset-token` — same for a customer
+- 🛡 `POST /nexus/users/:id/password-reset-token` — same for another Nexus
+  user (never yourself); `GET /nexus/me` · `GET /nexus/users` (Super Admin)
+- 🌐 `POST /nexus/auth/password-reset/break-glass` {email, setupToken,
+  newPassword 12+} — sole Nexus owner lockout ONLY while a strong
+  `SETUP_TOKEN` secret is temporarily re-added in Cloudflare; all sessions
+  revoked, audited; delete the secret again immediately after use
 - 🛡 `GET /nexus/deals` · `PATCH /nexus/deals/:id` — moderation, full editor
 - 🛡 `GET /nexus/customers` · `POST /nexus/customers/:id/verify|block|unblock`
 - 🛡 `GET /nexus/payments` · `POST /nexus/payments/:id/verify|reject`
