@@ -201,6 +201,15 @@ app.post("/api/v1/auth/otp/send", requireKind("customer"), async (c) => {
   const destination = input.channel === "sms" ? input.destination.replace(/[\s-]/g, "") : input.destination.toLowerCase();
   if (input.channel === "sms" && !mobileSchema.safeParse(destination).success)
     return c.json({ error: "validation", message: "Invalid mobile number" }, 422);
+  // A code only verifies the account's own mobile/email, never an arbitrary one.
+  const account = await first<any>(c.env.DB, "SELECT mobile, email FROM users WHERE id = ?", c.get("session")!.userId);
+  const own = input.channel === "sms" ? account?.mobile : account?.email;
+  if (!own || destination !== own)
+    return c.json({ error: "validation", message: "Code can only be sent to your account mobile/email" }, 422);
+  // Production has no SMS/email provider yet: refuse before creating a code
+  // nobody can receive (and before burning the 60s resend window).
+  if (c.env.APP_ENV === "production")
+    return c.json({ ok: false, error: "provider_not_connected", message: "SMS/email provider not connected yet — mobile verification is not available yet. Pay-at-venue deals can still be claimed with your account." }, 501);
   const recent = await first<any>(c.env.DB,
     "SELECT created_at FROM otp_codes WHERE destination = ? AND consumed_at IS NULL ORDER BY created_at DESC", destination);
   if (recent && Date.now() - Date.parse(recent.created_at) < 60_000)
@@ -211,8 +220,6 @@ app.post("/api/v1/auth/otp/send", requireKind("customer"), async (c) => {
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     newId("otp"), c.get("session")!.userId, destination, input.channel,
     await sha256Hex(code), new Date(Date.now() + 5 * 60_000).toISOString(), nowIso());
-  if (c.env.APP_ENV === "production")
-    return c.json({ ok: false, error: "provider_not_connected", message: "SMS/email provider not connected yet" }, 501);
   return c.json({ ok: true, testMode: true, message: "Test mode — no SMS/email sent", testCode: code, expiresInSeconds: 300 });
 });
 
@@ -259,9 +266,15 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     return c.json({ error: "not_found", message: "Deal not live" }, 404);
   if (deal.expires_at && deal.expires_at < nowIso())
     return c.json({ error: "expired", message: "Deal expired" }, 400);
-  const needsVerified = deal.payment_mode !== "pay_at_venue" || deal.deal_price_paisa >= 200_000;
+  // Verified mobile is required only where money passes through SaveGara
+  // (token / full prepay). Pay-at-venue needs just a registered account at
+  // any price: no money is taken, the vendor sees the claim in real time and
+  // can decline, and one active claim per deal caps misuse. (Gating a
+  // NPR 3,500 pay-at-venue deal on OTP dead-ended customers while no SMS
+  // provider is connected in production.)
+  const needsVerified = deal.payment_mode !== "pay_at_venue";
   if (needsVerified && !user.mobile_verified_at)
-    return c.json({ error: "verification_required", message: "Verify your mobile first for prepaid/token/high-value deals" }, 403);
+    return c.json({ error: "verification_required", message: "Verify your mobile first for token/prepay deals" }, 403);
   if (deal.quantity_total != null && deal.quantity_claimed + partySize > deal.quantity_total)
     return c.json({ error: "sold_out", message: "Not enough quantity left" }, 409);
   let slot: any = null;
