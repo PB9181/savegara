@@ -21,7 +21,7 @@ function makeD1(seed = true) {
     };
     return stmt;
   };
-  return { prepare, batch: async (stmts: any[]) => Promise.all(stmts.map((s) => s.run())) } as unknown as D1Database;
+  return { prepare, batch: async (stmts: any[]) => Promise.all(stmts.map((s) => s.run())), raw: db } as unknown as D1Database;
 }
 
 /** Minimal in-memory R2 adapter for local tests only. */
@@ -759,5 +759,211 @@ describe("Batch D vendor analytics/staff/API + Plus promo/early", () => {
     expect(settings.json.plusPrices.monthlyPaisa).toBe(19900);
     const plans = await req("/api/v1/plus/plans", { db });
     expect(plans.json.payment.detailsPublished).toBe(true);
+  });
+});
+
+describe("Password change + Nexus one-time reset tokens (no email provider)", () => {
+  it("customer/vendor/Nexus change, vendor+customer forgot via Nexus token, break-glass", async () => {
+    const db: any = makeD1();
+    // Migration 005 is idempotent on top of schema.sql.
+    const migration = readFileSync(join(process.cwd(), "database", "migrations", "005-password-reset.sql"), "utf8");
+    db.raw.exec(migration); db.raw.exec(migration);
+
+    // --- customer profile change: current required, other sessions revoked
+    const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Pw Customer", mobile: "9844444444", email: "pw@test.local", password: "customer-old-1", consent: true } });
+    expect(signup.status).toBe(201);
+    const custToken = signup.json.token;
+    const second = await req("/api/v1/auth/customer/login", { db, method: "POST",
+      body: { identifier: "9844444444", password: "customer-old-1" } });
+    expect(second.status).toBe(200);
+    expect((await req("/api/v1/auth/password/change", { db, method: "POST", token: custToken,
+      body: { currentPassword: "wrong-password", newPassword: "customer-new-1" } })).status).toBe(401);
+    expect((await req("/api/v1/auth/password/change", { db, method: "POST", token: custToken,
+      body: { currentPassword: "customer-old-1", newPassword: "customer-old-1" } })).status).toBe(422);
+    const changed = await req("/api/v1/auth/password/change", { db, method: "POST", token: custToken,
+      body: { currentPassword: "customer-old-1", newPassword: "customer-new-1" } });
+    expect(changed.status).toBe(200);
+    expect(changed.json.otherSessionsRevoked).toBeGreaterThanOrEqual(1);
+    expect((await req("/api/v1/me", { db, token: second.json.token })).status).toBe(401);
+    expect((await req("/api/v1/me", { db, token: custToken })).status).toBe(200);
+    expect((await req("/api/v1/auth/customer/login", { db, method: "POST",
+      body: { identifier: "9844444444", password: "customer-old-1" } })).status).toBe(401);
+    expect((await req("/api/v1/auth/customer/login", { db, method: "POST",
+      body: { identifier: "pw@test.local", password: "customer-new-1" } })).status).toBe(200);
+
+    // --- forgot request: generic answer, no enumeration, ticket for Nexus
+    const knownReq = await req("/api/v1/auth/password-reset/request", { db, method: "POST",
+      body: { kind: "vendor", identifier: "demo-vendor@savegara.local", contactNote: "Call owner mobile" } });
+    const unknownReq = await req("/api/v1/auth/password-reset/request", { db, method: "POST",
+      body: { kind: "vendor", identifier: "nobody@test.local" } });
+    expect(knownReq.status).toBe(202);
+    expect(unknownReq.status).toBe(202);
+    expect(unknownReq.json.message).toBe(knownReq.json.message);
+    expect(knownReq.json.message).toContain("No reset email/SMS was sent");
+
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    expect(nexus.status).toBe(200);
+    const nToken = nexus.json.token;
+    const support = await req("/api/v1/nexus/support", { db, token: nToken });
+    const resetTickets = support.json.tickets.filter((t: any) => t.subject.startsWith("Password reset request"));
+    expect(resetTickets).toHaveLength(1);
+    expect(resetTickets[0].vendorId).toBe("demo_vendor");
+    expect(resetTickets[0].vendorName).toContain("[DEMO]");
+
+    // --- vendor token issuance: identity confirmation + super-admin only
+    expect((await req("/api/v1/nexus/vendors/demo_vendor/password-reset-token", { db, method: "POST", token: nToken,
+      body: { reason: "Called owner on registered mobile" } })).status).toBe(422);
+    const issued = await req("/api/v1/nexus/vendors/demo_vendor/password-reset-token", { db, method: "POST", token: nToken,
+      body: { reason: "Called owner on registered mobile, confirmed last deal", identityVerified: true } });
+    expect(issued.status).toBe(201);
+    const plain = issued.json.resetToken as string;
+    expect(plain).toMatch(/^SGPR-[0-9A-HJKMNP-TV-Z]{5}(-[0-9A-HJKMNP-TV-Z]{5}){3}$/);
+    expect(issued.json.warning).toContain("Shown once");
+    // Stored hashed only, never plain.
+    const stored = db.raw.prepare("SELECT token_hash FROM password_reset_tokens ORDER BY created_at DESC").get();
+    expect(stored.token_hash).not.toContain(plain.replaceAll("-", ""));
+    expect(stored.token_hash).toMatch(/^[0-9a-f]{64}$/);
+    // Cooldown on re-issue.
+    expect((await req("/api/v1/nexus/vendors/demo_vendor/password-reset-token", { db, method: "POST", token: nToken,
+      body: { reason: "Again please, verified owner", identityVerified: true } })).status).toBe(429);
+
+    // Wrong identifier / wrong token are generic failures.
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "vendor", identifier: "other@test.local", token: plain, newPassword: "vendor-new-123" } })).status).toBe(400);
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "vendor", identifier: "demo-vendor@savegara.local", token: "SGPR-00000-00000-00000-00000", newPassword: "vendor-new-123" } })).status).toBe(400);
+    // Correct token (typed lowercase, no hyphens) resets once.
+    const redeemed = await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "vendor", identifier: "demo-vendor@savegara.local",
+        token: plain.toLowerCase().replaceAll("-", ""), newPassword: "vendor-new-123" } });
+    expect(redeemed.status).toBe(200);
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "vendor", identifier: "demo-vendor@savegara.local", token: plain, newPassword: "vendor-new-456" } })).status).toBe(400);
+    expect((await req("/api/v1/vendor/auth/login", { db, method: "POST",
+      body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } })).status).toBe(401);
+    const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST",
+      body: { email: "demo-vendor@savegara.local", password: "vendor-new-123" } });
+    expect(vendor.status).toBe(200);
+    // Vendor-visible audit shows issuance + redemption, never the token.
+    const vAudit = await req("/api/v1/vendor/audit", { db, token: vendor.json.token });
+    const actions = vAudit.json.audit.map((a: any) => a.action);
+    expect(actions).toContain("password_reset_token_issued");
+    expect(actions).toContain("password_reset_redeemed");
+    expect(JSON.stringify(vAudit.json)).not.toContain(plain);
+
+    // Vendor signed-in change works; takeover session cannot change it.
+    expect((await req("/api/v1/auth/password/change", { db, method: "POST", token: vendor.json.token,
+      body: { currentPassword: "vendor-new-123", newPassword: "vendor-new-789" } })).status).toBe(200);
+    const takeover = await req("/api/v1/nexus/vendors/demo_vendor/takeover", { db, method: "POST", token: nToken,
+      body: { reason: "Check portal for vendor", confirm: "TAKEOVER" } });
+    expect(takeover.status).toBe(200);
+    expect((await req("/api/v1/auth/password/change", { db, method: "POST", token: takeover.json.vendorToken,
+      body: { currentPassword: "vendor-new-789", newPassword: "vendor-hijack-1" } })).status).toBe(403);
+    await req(`/api/v1/nexus/takeover/${takeover.json.takeoverId}/end`, { db, method: "POST", token: nToken, body: {} });
+
+    // --- customer reset token issued by Nexus
+    const custIssued = await req(`/api/v1/nexus/customers/${signup.json.user.id}/password-reset-token`,
+      { db, method: "POST", token: nToken,
+        body: { reason: "Verified mobile + last claim on call", identityVerified: true } });
+    expect(custIssued.status).toBe(201);
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "customer", identifier: "9844444444", token: custIssued.json.resetToken,
+        newPassword: "customer-reset-1" } })).status).toBe(200);
+    expect((await req("/api/v1/auth/customer/login", { db, method: "POST",
+      body: { identifier: "9844444444", password: "customer-reset-1" } })).status).toBe(200);
+
+    // --- Nexus: self-issue forbidden; other user via token; non-super cannot issue
+    const me = await req("/api/v1/nexus/me", { db, token: nToken });
+    expect(me.json.nexus.role).toBe("nexus_super_admin");
+    expect((await req(`/api/v1/nexus/users/${me.json.nexus.id}/password-reset-token`,
+      { db, method: "POST", token: nToken,
+        body: { reason: "Trying to reset myself here", identityVerified: true } })).status).toBe(403);
+    // Second Nexus user reusing the demo hash (password: demo-nexus-password).
+    const demoHash = db.raw.prepare("SELECT password_hash FROM nexus_users WHERE id='demo_nexus'").get().password_hash;
+    db.raw.prepare(`INSERT INTO nexus_users (id, name, email, password_hash, role, status, created_at, updated_at)
+      VALUES ('nexus_second', 'Second Admin', 'second@savegara.local', ?, 'support_admin', 'active', ?, ?)`)
+      .run(demoHash, new Date().toISOString(), new Date().toISOString());
+    const secondNexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "second@savegara.local", password: "demo-nexus-password" } });
+    expect(secondNexus.status).toBe(200);
+    expect((await req("/api/v1/nexus/vendors/demo_vendor/password-reset-token",
+      { db, method: "POST", token: secondNexus.json.token,
+        body: { reason: "Support admin trying to issue", identityVerified: true } })).status).toBe(403);
+    const nexusIssued = await req("/api/v1/nexus/users/nexus_second/password-reset-token",
+      { db, method: "POST", token: nToken,
+        body: { reason: "Verified second admin in person", identityVerified: true } });
+    expect(nexusIssued.status).toBe(201);
+    // Nexus policy is 12+ and a short password does not burn the token.
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "nexus", identifier: "second@savegara.local", token: nexusIssued.json.resetToken,
+        newPassword: "short123" } })).status).toBe(422);
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "nexus", identifier: "second@savegara.local", token: nexusIssued.json.resetToken,
+        newPassword: "second-new-password" } })).status).toBe(200);
+    expect((await req("/api/v1/nexus/overview", { db, token: secondNexus.json.token })).status).toBe(401);
+    expect((await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "second@savegara.local", password: "second-new-password" } })).status).toBe(200);
+
+    // --- expiry + attempt limit invalidate tokens
+    db.raw.prepare("UPDATE password_reset_tokens SET created_at=? WHERE account_id=?")
+      .run(new Date(Date.now() - 120_000).toISOString(), signup.json.user.id);
+    const expiring = await req(`/api/v1/nexus/customers/${signup.json.user.id}/password-reset-token`,
+      { db, method: "POST", token: nToken,
+        body: { reason: "Verified customer again on call", identityVerified: true } });
+    expect(expiring.status).toBe(201);
+    db.raw.prepare("UPDATE password_reset_tokens SET expires_at=? WHERE token_hash=(SELECT token_hash FROM password_reset_tokens ORDER BY created_at DESC LIMIT 1)")
+      .run(new Date(Date.now() - 1000).toISOString());
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "customer", identifier: "9844444444", token: expiring.json.resetToken,
+        newPassword: "customer-reset-2" } })).status).toBe(400);
+
+    // Superseded tokens die; 5 wrong attempts invalidate the live token.
+    const backdate = () => db.raw.prepare("UPDATE password_reset_tokens SET created_at=? WHERE account_id=?")
+      .run(new Date(Date.now() - 120_000).toISOString(), signup.json.user.id);
+    backdate();
+    const firstToken = await req(`/api/v1/nexus/customers/${signup.json.user.id}/password-reset-token`,
+      { db, method: "POST", token: nToken,
+        body: { reason: "Verified customer, first token", identityVerified: true } });
+    backdate();
+    const secondToken = await req(`/api/v1/nexus/customers/${signup.json.user.id}/password-reset-token`,
+      { db, method: "POST", token: nToken,
+        body: { reason: "Verified customer, replacement token", identityVerified: true } });
+    expect(secondToken.status).toBe(201);
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "customer", identifier: "9844444444", token: firstToken.json.resetToken,
+        newPassword: "customer-reset-3" } })).status).toBe(400);
+    for (let i = 0; i < 5; i++) {
+      expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+        body: { kind: "customer", identifier: "9844444444", token: "SGPR-11111-11111-11111-11111",
+          newPassword: "customer-reset-3" } })).status).toBe(400);
+    }
+    expect((await req("/api/v1/auth/password-reset/redeem", { db, method: "POST",
+      body: { kind: "customer", identifier: "9844444444", token: secondToken.json.resetToken,
+        newPassword: "customer-reset-3" } })).status).toBe(400);
+
+    // --- Nexus signed-in change (12+) then sole-owner break-glass
+    expect((await req("/api/v1/auth/password/change", { db, method: "POST", token: nToken,
+      body: { currentPassword: "demo-nexus-password", newPassword: "short123" } })).status).toBe(422);
+    expect((await req("/api/v1/auth/password/change", { db, method: "POST", token: nToken,
+      body: { currentPassword: "demo-nexus-password", newPassword: "nexus-changed-123" } })).status).toBe(200);
+    // Break-glass off without the secret, wrong secret refused, right secret resets.
+    expect((await req("/api/v1/nexus/auth/password-reset/break-glass", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", setupToken: "x".repeat(40), newPassword: "nexus-breakglass-1" } })).status).toBe(503);
+    const secret = "test-break-glass-secret-0123456789abcdef";
+    expect((await req("/api/v1/nexus/auth/password-reset/break-glass", { db, method: "POST",
+      env: { SETUP_TOKEN: secret },
+      body: { email: "demo-nexus@savegara.local", setupToken: "wrong-secret-value-0123456789abcd", newPassword: "nexus-breakglass-1" } })).status).toBe(401);
+    const bg = await req("/api/v1/nexus/auth/password-reset/break-glass", { db, method: "POST",
+      env: { SETUP_TOKEN: secret },
+      body: { email: "demo-nexus@savegara.local", setupToken: secret, newPassword: "nexus-breakglass-1" } });
+    expect(bg.status).toBe(200);
+    expect(bg.json.message).toContain("delete the SETUP_TOKEN secret");
+    expect((await req("/api/v1/nexus/overview", { db, token: nToken })).status).toBe(401);
+    expect((await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "nexus-changed-123" } })).status).toBe(401);
+    expect((await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "nexus-breakglass-1" } })).status).toBe(200);
   });
 });
