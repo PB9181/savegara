@@ -10,16 +10,30 @@ The prototype remains the blueprint; this codebase is built feature by
 feature against it and tested end to end (Vendor / Customer / Nexus)
 before any traffic moves.
 
-**Status: customer app v1 built.** React/TypeScript/Vite customer shell
-(Home/Deals search, categories, filters, deal card/detail, Rewards,
-Wallet, Profile tabs, Vendor Portal/Nexus entry placeholders, PWA
-manifest) with an API client that falls back to a clearly-labelled
-empty state until the Workers API is deployed — no fake deals.
-Vendor Portal, Nexus and the API itself are next steps. No secrets
-are stored here, and nothing in this directory is deployed yet.
+**Status: customer app v1 + API v1 built.** React/TypeScript/Vite
+customer shell (Home/Deals search, categories, filters, deal
+card/detail, Rewards, Wallet, Profile tabs, Vendor Portal/Nexus entry
+placeholders, PWA manifest) plus a Hono Workers API
+(`src/server/`) implementing: health, categories, deals list/detail
+with slots, customer signup/login + OTP test mode (code returned
+only outside production; production refuses until an SMS/email
+provider connects), claim create (verified-mobile gate, quantity/slot
+capacity, one-active-claim, money split) + Wallet, vendor
+register (contract acceptance required, pending Nexus approval) /
+login / offers / orders / claim-code redeem, in-app notifications,
+and Nexus login / overview (KPIs, pending approvals, activity feed) /
+vendor approve. Auth: PBKDF2 password hashing, server-side sessions
+stored as SHA-256 token hashes, httpOnly cookie + Bearer support.
+Zod validation on every input; D1 queries match
+`database/schema.sql`. Vendor Portal/Nexus frontends are next steps.
+No secrets are stored here, and nothing is deployed yet.
 
-Run locally: `npm install && npm run dev` · Verify: `npm run build`
-(typecheck + Vite build).
+Run locally: `npm install && npm run dev` (web) ·
+`npm run dev:api` (Workers API, needs local D1) ·
+Demo seed (local only, labelled): `npm run db:migrate:local` then
+`npm run db:seed:demo:local` · Verify: `npm run build` +
+`npm test` (Vitest against in-memory SQLite using the real schema
+and demo seed).
 
 ## Product surfaces
 
