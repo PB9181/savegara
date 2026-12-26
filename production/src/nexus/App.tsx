@@ -1,0 +1,142 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, post, npr, when, type Notification } from "../shared/portal-api";
+
+type Tab = "overview" | "vendors" | "money";
+
+export default function App() {
+  const [nexus, setNexus] = useState<any>(null);
+  const [checked, setChecked] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
+  const check = useCallback(async () => {
+    try { await api("/nexus/overview"); setNexus(true); } catch { setNexus(null); } finally { setChecked(true); }
+  }, []);
+  useEffect(() => { check(); }, [check]);
+  if (!checked) return <main className="pt-shell"><p className="pt-muted">Loading Nexus…</p></main>;
+  if (!nexus) return <Login onDone={check} />;
+  return (
+    <main className="pt-shell">
+      <header className="pt-header">
+        <a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Nexus Super Admin</a>
+        <div className="pt-flex"><span className="pt-badge">Exceptions only</span>
+          <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setNexus(null); }}>Sign out</button></div>
+      </header>
+      <p className="pt-muted">Vendors operate. The platform governs. Automation handles repetitive work. Nexus Admin handles exceptions.</p>
+      <nav className="pt-tabs" aria-label="Nexus">
+        {(["overview", "vendors", "money"] as Tab[]).map((t) => (
+          <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+            {{ overview: "Overview", vendors: "Vendors / CRM", money: "Money / payouts" }[t]}
+          </button>))}
+      </nav>
+      {tab === "overview" && <Overview />}
+      {tab === "vendors" && <Vendors />}
+      {tab === "money" && <Money />}
+    </main>
+  );
+}
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
+  const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    try { await post("/nexus/auth/login", { email, password }); onDone(); }
+    catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+  return <main className="pt-shell"><div className="pt-auth">
+    <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Nexus</a></header>
+    <section className="pt-card"><h1>Nexus login</h1>
+      <p className="pt-muted">Owner/team accounts only. Every sensitive action is audited and vendor-visible where it touches a vendor.</p>
+      {error && <p className="pt-error" role="alert">{error}</p>}
+      <form className="pt-form" onSubmit={submit}>
+        <label>Email<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label>Password<input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : "Sign in to Nexus"}</button>
+      </form>
+    </section></div></main>;
+}
+
+function useLoad<T>(path: string) {
+  const [data, setData] = useState<T | null>(null); const [error, setError] = useState("");
+  const reload = useCallback(async () => {
+    try { setData(await api<T>(path)); setError(""); } catch (e: any) { setError(e.message); }
+  }, [path]);
+  useEffect(() => { reload(); }, [reload]);
+  return { data, error, reload };
+}
+
+function Overview() {
+  const { data, error, reload } = useLoad<any>("/nexus/overview");
+  const notes = useLoad<{ notifications: Notification[]; unread: number }>("/notifications");
+  const [msg, setMsg] = useState("");
+  async function approve(id: string, name: string) {
+    setMsg("");
+    try { await post(`/nexus/vendors/${id}/approve`, {}); setMsg(`${name} approved ✓ — vendor notified, action audited.`); reload(); }
+    catch (e: any) { setMsg(e.message); }
+  }
+  if (error) return <p className="pt-error" role="alert">{error}</p>;
+  if (!data) return <p className="pt-muted">Loading overview…</p>;
+  const k = data.kpis;
+  return <>
+    <div className="pt-grid">
+      {[["Vendors", k.vendors], ["Pending approval", k.pendingVendors], ["Live deals", k.liveDeals],
+        ["Customers", k.customers], ["Claims", k.claims], ["Redeemed", k.redeemed], ["Open support", k.openTickets]
+      ].map(([label, v]) => <div className="pt-kpi" key={label as string}><b>{v as number}</b><span>{label}</span></div>)}
+    </div>
+    {msg && <p className="pt-ok">{msg}</p>}
+    <section className="pt-card"><h2>Exceptions — pending vendor approvals</h2>
+      {data.exceptions.pendingVendorApprovals.length ? <div className="pt-list">
+        {data.exceptions.pendingVendorApprovals.map((v: any) => (
+          <article className="pt-item" key={v.id}><div className="pt-flex"><strong>{v.businessName}</strong>
+            <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve vendor</button></div>
+            <p className="pt-muted">{v.category ?? "—"} · {v.email} · {v.mobile} · joined {when(v.createdAt)}</p></article>))}
+      </div> : <p className="pt-empty">No pending approvals. Nothing needs Nexus right now.</p>}
+    </section>
+    <section className="pt-card"><h2>Live activity</h2>
+      {data.activity.length ? <table className="pt-table"><thead><tr><th>When</th><th>Event</th><th>Summary</th></tr></thead>
+        <tbody>{data.activity.map((a: any) => <tr key={a.id}><td>{when(a.createdAt)}</td><td>{a.eventKind}</td><td>{a.summary}</td></tr>)}</tbody></table>
+        : <p className="pt-empty">No activity yet — vendor/customer events appear here automatically.</p>}
+    </section>
+    <section className="pt-card"><h2>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</h2>
+      {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n) => (
+        <article className="pt-item" key={n.id}><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
+      </div> : <p className="pt-empty">No notifications yet.</p>}
+    </section>
+  </>;
+}
+
+function Vendors() {
+  const { data, error, reload } = useLoad<any>("/nexus/vendors");
+  const [msg, setMsg] = useState("");
+  async function approve(id: string, name: string) {
+    try { await post(`/nexus/vendors/${id}/approve`, {}); setMsg(`${name} approved ✓`); reload(); }
+    catch (e: any) { setMsg(e.message); }
+  }
+  return <section className="pt-card"><h2>Vendor CRM</h2>
+    {error && <p className="pt-error">{error}</p>}{msg && <p className="pt-ok">{msg}</p>}
+    {data?.vendors.length ? <table className="pt-table"><thead><tr>
+      <th>Business</th><th>Status</th><th>Contract</th><th>Deals</th><th>Claims / redeemed</th><th>Contact</th><th></th></tr></thead>
+      <tbody>{data.vendors.map((v: any) => <tr key={v.id}>
+        <td><strong>{v.businessName}</strong><br /><span className="pt-muted">{v.category ?? "—"} · joined {when(v.createdAt)}</span></td>
+        <td><span className={`pt-badge ${v.status === "active" ? "" : "warn"}`}>{v.status.replace("_", " ")}</span></td>
+        <td>{v.contractSigned ? "Signed ✓" : "Not signed"}</td><td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
+        <td>{v.email}<br />{v.mobile}</td>
+        <td>{v.status === "pending_approval" && <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve</button>}</td>
+      </tr>)}</tbody></table>
+      : <p className="pt-empty">No vendors yet. Ground staff onboard the first vendors; they appear here for approval.</p>}
+    <p className="pt-muted">Secure vendor takeover, suspend/request-info and ranking land in the next Nexus step — takeover will be bannered, audited and vendor-visible.</p>
+  </section>;
+}
+
+function Money() {
+  const { data, error } = useLoad<any>("/nexus/money");
+  return <section className="pt-card"><h2>Money / payout queue</h2>
+    {error && <p className="pt-error">{error}</p>}
+    {data && <>
+      <div className="pt-grid">{data.byPayoutStatus.length ? data.byPayoutStatus.map((r: any) => (
+        <div className="pt-kpi" key={r.status}><b>{npr(r.vendorPayablePaisa)}</b>
+          <span>{r.status.replaceAll("_", " ")} · {r.count} claim(s) · commission {npr(r.commissionPaisa)}</span></div>
+      )) : <p className="pt-empty">No payout activity yet — held → released on redemption → paid out.</p>}</div>
+      <p className="pt-alert">{data.note}</p>
+    </>}
+  </section>;
+}
