@@ -87,6 +87,11 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🏪 `GET /vendor/audit` — vendor-visible admin interventions
 
 ## Nexus Super Admin
+- `GET /nexus/setup/status` — `{setupRequired, setupConfigured}`
+- `POST /nexus/setup` — ONE-TIME first Nexus Super Admin creation;
+  only while `nexus_users` is empty, requires `SETUP_TOKEN` Cloudflare
+  secret (32+ chars) in body, owner password 12+ chars; 409 forever
+  after first owner exists. Delete the secret after setup.
 - 🛡 `GET /nexus/overview` — exception dashboard, live activity feed, KPIs
 - 🛡 `GET /nexus/vendors` — CRM pipeline, rankings, risk flags
 - 🛡 `GET /nexus/vendors/:id` — individual vendor dashboard

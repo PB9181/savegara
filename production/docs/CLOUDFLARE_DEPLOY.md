@@ -62,3 +62,25 @@ testing passes and Silver approves.
   applying to remote.
 - Payments/SMS/email/delivery providers stay in manual/test skeleton
   mode until merchant/provider approval is real.
+
+## Nexus owner bootstrap (one-time, 26 Dec 2026)
+
+Production D1 starts with zero `nexus_users`, so nobody can sign in to
+Nexus or approve vendors until the first owner is created:
+
+1. Cloudflare dashboard -> Workers & Pages -> `savegara-app-test` ->
+   Settings -> Variables and Secrets -> Add -> type **Secret**,
+   name `SETUP_TOKEN`, value = a long random string (32+ characters,
+   e.g. from a password generator). Save. Never put this value in
+   GitHub, chat or email.
+2. Redeploy: Deployments -> latest build -> Retry build (secrets need a
+   new deployment to take effect).
+3. Open `/nexus` on the test URL. It shows "Create Nexus owner"
+   (only while no owner exists). Enter name, email, a new 12+
+   character password, and the `SETUP_TOKEN` value. Submit — this
+   creates the `nexus_super_admin` owner and signs you in.
+4. Immediately delete the `SETUP_TOKEN` secret in Cloudflare
+   (Settings -> Variables and Secrets) and redeploy. The setup
+   endpoint also disables itself permanently (HTTP 409) once an
+   owner exists, even if the secret is forgotten — deletion is
+   defence in depth.
