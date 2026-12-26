@@ -8,7 +8,7 @@ import "./customer/app.css";
 import "./shared/portal.css";
 
 // Routing: /vendor = Vendor Portal, /nexus = Nexus Super Admin, else customer.
-// (SPA fallback on Cloudflare Pages serves index.html for these paths.)
+// (Workers static-assets SPA fallback in wrangler.toml serves index.html.)
 const path = window.location.pathname;
 const App = path.startsWith("/vendor") ? VendorApp
   : path.startsWith("/nexus") ? NexusApp
