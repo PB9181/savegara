@@ -10,7 +10,7 @@ The prototype remains the blueprint; this codebase is built feature by
 feature against it and tested end to end (Vendor / Customer / Nexus)
 before any traffic moves.
 
-**Status: customer app + API + Vendor Portal/Nexus + R2 photos + Plus manual-payment skeleton + Scratch/draw + Ask SaveGara rule-based chat built.**
+**Status: customer app + API + Vendor Portal/Nexus + R2 photos + Plus/scratch/chat + Batch A delivery, B reviews/alerts/community/cashback, C Nexus CRM/takeover/analytics/support, D vendor analytics/staff/API/Plus-promo/early-access + scratch-card/wheel animation, plus password change (customer/vendor/Nexus) and Nexus-issued one-time password reset tokens (migration 005; no email/SMS provider yet, sole-owner SETUP_TOKEN break-glass) built locally (26 Dec evening). Live app.savegara.com still runs the pre-Batch-A build until upload + Retry build + migrations 002-004. See docs/TOMORROW_REPORT_2026-12-27.md.**
 
 > ⚠️ Before Rewards work on live D1, run `database/migrations/001-rewards.sql` once in D1 Studio (paste → Run dropdown → Run all in sequence). Plus/chat use existing tables. Automatic eSewa/Khalti checkout, SMS/email and AI-model chat are NOT connected yet — Plus payment is manual transaction-ID verification in Nexus, chat is a rule-based live guide. React/TypeScript/Vite
 customer shell (Home/Deals search, categories, filters, deal
