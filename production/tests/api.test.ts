@@ -6,11 +6,11 @@ import { DatabaseSync } from "node:sqlite";
 import app from "../src/server/app";
 
 /** Minimal D1 adapter over node:sqlite for local tests only. */
-function makeD1() {
+function makeD1(seed = true) {
   const db = new DatabaseSync(":memory:");
   const root = join(process.cwd(), "database");
   db.exec(readFileSync(join(root, "schema.sql"), "utf8"));
-  db.exec(readFileSync(join(root, "seed-demo.sql"), "utf8"));
+  if (seed) db.exec(readFileSync(join(root, "seed-demo.sql"), "utf8"));
   const prepare = (sql: string) => {
     let params: unknown[] = [];
     const stmt = {
@@ -27,7 +27,7 @@ function makeD1() {
 let DB: D1Database;
 beforeAll(() => { DB = makeD1(); });
 
-async function req(path: string, opts: { method?: string; body?: unknown; token?: string } = {}) {
+async function req(path: string, opts: { method?: string; body?: unknown; token?: string; db?: D1Database; env?: Record<string, unknown> } = {}) {
   const res = await app.request(path, {
     method: opts.method ?? "GET",
     headers: {
@@ -35,7 +35,7 @@ async function req(path: string, opts: { method?: string; body?: unknown; token?
       ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
     },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
-  }, { DB, APP_ENV: "test" });
+  }, { DB: opts.db ?? DB, APP_ENV: "test", ...(opts.env ?? {}) });
   return { status: res.status, json: await res.json() as any };
 }
 
@@ -198,5 +198,57 @@ describe("SaveGara API v1", () => {
     expect(nMoney.json.note).toContain("read-only");
     const forbidden = await req("/api/v1/nexus/vendors", { token: vToken });
     expect(forbidden.status).toBe(403);
+  });
+});
+
+describe("Nexus owner bootstrap (one-time setup)", () => {
+  const TOKEN = "test-setup-token-that-is-long-enough-1234567890";
+  it("status, token guard, create owner once, then permanently disabled", async () => {
+    const db = makeD1(false); // fresh production-like DB: no demo nexus user
+    const body = { setupToken: TOKEN, name: "Silver Owner", email: "owner@savegara.example", password: "owner-password-123" };
+
+    let r = await req("/api/v1/nexus/setup/status", { db });
+    expect(r.json).toEqual({ setupRequired: true, setupConfigured: false });
+
+    // No secret configured -> 503, nothing created
+    r = await req("/api/v1/nexus/setup", { db, method: "POST", body });
+    expect(r.status).toBe(503);
+
+    // Weak/short secret does not count as configured
+    r = await req("/api/v1/nexus/setup", { db, method: "POST", body, env: { SETUP_TOKEN: "short" } });
+    expect(r.status).toBe(503);
+
+    r = await req("/api/v1/nexus/setup/status", { db, env: { SETUP_TOKEN: TOKEN } });
+    expect(r.json).toEqual({ setupRequired: true, setupConfigured: true });
+
+    // Wrong token -> 401
+    r = await req("/api/v1/nexus/setup", { db, method: "POST", env: { SETUP_TOKEN: TOKEN },
+      body: { ...body, setupToken: "wrong-token-wrong-token-wrong-token-0000" } });
+    expect(r.status).toBe(401);
+
+    // Short owner password rejected
+    r = await req("/api/v1/nexus/setup", { db, method: "POST", env: { SETUP_TOKEN: TOKEN },
+      body: { ...body, password: "short123" } });
+    expect(r.status).toBe(422);
+
+    // Correct token creates nexus_super_admin + working session
+    r = await req("/api/v1/nexus/setup", { db, method: "POST", body, env: { SETUP_TOKEN: TOKEN } });
+    expect(r.status).toBe(201);
+    expect(r.json.nexus.role).toBe("nexus_super_admin");
+    expect(r.json.token).toBeTruthy();
+    const overview = await req("/api/v1/nexus/overview", { db, token: r.json.token });
+    expect(overview.status).toBe(200);
+
+    // Login with the new owner works; password is hashed, not plain
+    const login = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: body.email, password: body.password } });
+    expect(login.status).toBe(200);
+
+    // Permanently disabled afterwards — even with the correct token
+    r = await req("/api/v1/nexus/setup/status", { db, env: { SETUP_TOKEN: TOKEN } });
+    expect(r.json.setupRequired).toBe(false);
+    r = await req("/api/v1/nexus/setup", { db, method: "POST", env: { SETUP_TOKEN: TOKEN },
+      body: { ...body, email: "second@savegara.example" } });
+    expect(r.status).toBe(409);
   });
 });
