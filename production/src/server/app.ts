@@ -283,6 +283,10 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
   // can decline, and one active claim per deal caps misuse. (Gating a
   // NPR 3,500 pay-at-venue deal on OTP dead-ended customers while no SMS
   // provider is connected in production.)
+  // Plus member-only deals / member price (active subscription checked live).
+  const member = deal.plus_member_only || deal.member_price_paisa ? await activePlus(c.env.DB, userId) : null;
+  if (deal.plus_member_only && !member)
+    return c.json({ error: "plus_required", message: "This is a SaveGara Plus member-only deal — join Plus in Rewards to claim it. Normal deals need no subscription." }, 403);
   const needsVerified = deal.payment_mode !== "pay_at_venue";
   if (needsVerified && !user.mobile_verified_at)
     return c.json({ error: "verification_required", message: "Verify your mobile first for token/prepay deals" }, 403);
@@ -302,7 +306,8 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     deal.id, userId);
   if (active) return c.json({ error: "conflict", message: "You already have an active claim for this deal" }, 409);
 
-  const totalPaisa = deal.deal_price_paisa * partySize;
+  const unitPaisa = member && deal.member_price_paisa ? deal.member_price_paisa : deal.deal_price_paisa;
+  const totalPaisa = unitPaisa * partySize;
   const commissionBps = deal.commission_rate_bps ?? 1000; // 10% default
   const prepaidPaisa = deal.payment_mode === "full_prepay" ? totalPaisa
     : deal.payment_mode === "token" ? Math.min(deal.token_amount_paisa ?? 50_000, totalPaisa) : 0;
@@ -861,5 +866,478 @@ app.post("/api/v1/nexus/vendors/:id/approve", requireKind("nexus"), async (c) =>
   await activity(c.env.DB, "nexus", s.nexusUserId!, "vendor_approved", "vendor", vendor.id, vendor.business_name);
   return c.json({ ok: true, vendor: { id: vendor.id, status: "active" } });
 });
+
+// ---------------------------------------------------------------- Plus / rewards / chat
+// Manual-payment skeleton: customer pays eSewa/Khalti/FonePay/bank outside
+// the app, submits the transaction ID, Nexus verifies by hand. Automatic
+// checkout needs merchant approval + API keys and is NOT connected yet.
+// Scratch/draw tables come from database/migrations/001-rewards.sql — run it
+// once in D1 (Studio → Run all in sequence) before using Rewards.
+const PLUS_DEFAULTS = { monthlyPaisa: 29_900, yearlyPaisa: 249_900 }; // NPR 299 / 2,499, owner-editable via site_settings
+
+async function siteSetting(db: D1Database, key: string): Promise<any | null> {
+  const row = await first<any>(db, "SELECT value_json FROM site_settings WHERE key = ?", key).catch(() => null);
+  try { return row ? JSON.parse(row.value_json) : null; } catch { return null; }
+}
+async function plusPrices(db: D1Database) {
+  const s = await siteSetting(db, "plus_prices");
+  return {
+    monthlyPaisa: Number.isInteger(s?.monthlyPaisa) ? s.monthlyPaisa : PLUS_DEFAULTS.monthlyPaisa,
+    yearlyPaisa: Number.isInteger(s?.yearlyPaisa) ? s.yearlyPaisa : PLUS_DEFAULTS.yearlyPaisa,
+  };
+}
+async function activePlus(db: D1Database, userId: string) {
+  return first<any>(db,
+    `SELECT * FROM plus_subscriptions WHERE user_id = ? AND status = 'active'
+     AND (expires_at IS NULL OR expires_at > ?) ORDER BY expires_at DESC`, userId, nowIso());
+}
+async function plusCardCode(sub: any): Promise<string> {
+  // Rotating show-&-save code: changes every 5 minutes, derived from the
+  // subscription id (unguessable UUID) — vendor-side verify endpoint is next.
+  const window = Math.floor(Date.now() / 300_000);
+  const hash = await sha256Hex(`plus:${sub.id}:${window}`);
+  return `SGP-${hash.slice(0, 8).toUpperCase()}`;
+}
+function mapPlus(sub: any) {
+  return sub ? {
+    id: sub.id, plan: sub.plan, pricePaisa: sub.price_paisa, status: sub.status,
+    startsAt: sub.starts_at, expiresAt: sub.expires_at, createdAt: sub.created_at,
+  } : null;
+}
+
+app.get("/api/v1/plus/plans", async (c) => {
+  const prices = await plusPrices(c.env.DB);
+  const payment = await siteSetting(c.env.DB, "payment_details");
+  return c.json({
+    plans: [
+      { plan: "monthly", pricePaisa: prices.monthlyPaisa, days: 30, label: "Monthly" },
+      { plan: "yearly", pricePaisa: prices.yearlyPaisa, days: 365, label: "Yearly (best value)" },
+    ],
+    perks: ["Early access to new/flash deals", "Member-only deals & member prices",
+      "Show-&-save member card", "Extra lucky-draw entries", "No subscription needed for normal deals"],
+    payment: {
+      mode: "manual",
+      methods: ["esewa", "khalti", "fonepay", "bank"],
+      detailsPublished: !!payment,
+      details: payment ?? null,
+      note: payment
+        ? "Pay with eSewa/Khalti/FonePay/bank, then submit your transaction ID — Nexus verifies and activates Plus. No auto-charge."
+        : "Payment IDs are not published yet. Do not pay anyone claiming to be SaveGara — Plus activates only after Nexus verifies a transaction ID submitted here.",
+    },
+  });
+});
+
+app.get("/api/v1/plus/me", requireKind("customer"), async (c) => {
+  const userId = c.get("session")!.userId!;
+  const active = await activePlus(c.env.DB, userId);
+  const latest = active ?? await first<any>(c.env.DB,
+    "SELECT * FROM plus_subscriptions WHERE user_id = ? ORDER BY created_at DESC", userId);
+  return c.json({
+    plus: mapPlus(latest), isMember: !!active,
+    cardCode: active ? await plusCardCode(active) : null,
+    cardNote: active ? "Show-&-save code rotates every 5 minutes." : undefined,
+  });
+});
+
+const plusSubscribe = z.object({
+  plan: z.enum(["monthly", "yearly"]),
+  provider: z.enum(["esewa", "khalti", "fonepay", "bank"]),
+  transactionRef: z.string().trim().min(4).max(80),
+});
+app.post("/api/v1/plus/subscribe", requireKind("customer"), async (c) => {
+  const input = await body(c, plusSubscribe);
+  if (isResponse(input)) return input;
+  const userId = c.get("session")!.userId!;
+  if (await activePlus(c.env.DB, userId))
+    return c.json({ error: "conflict", message: "You already have active SaveGara Plus" }, 409);
+  const pending = await first<any>(c.env.DB,
+    "SELECT id FROM plus_subscriptions WHERE user_id = ? AND status = 'pending_payment'", userId);
+  if (pending)
+    return c.json({ error: "conflict", message: "A Plus payment is already waiting for Nexus verification" }, 409);
+  const dupe = await first<any>(c.env.DB,
+    "SELECT id FROM payments WHERE provider = ? AND transaction_ref = ? AND status != 'rejected'",
+    input.provider, input.transactionRef);
+  if (dupe)
+    return c.json({ error: "conflict", message: "That transaction ID was already submitted" }, 409);
+  const prices = await plusPrices(c.env.DB);
+  const pricePaisa = input.plan === "monthly" ? prices.monthlyPaisa : prices.yearlyPaisa;
+  const subId = newId("plus"), now = nowIso();
+  await run(c.env.DB,
+    `INSERT INTO plus_subscriptions (id, user_id, plan, price_paisa, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'pending_payment', ?, ?)`, subId, userId, input.plan, pricePaisa, now, now);
+  await run(c.env.DB,
+    `INSERT INTO payments (id, user_id, subscription_id, provider, amount_paisa, transaction_ref, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending_verification', ?, ?)`,
+    newId("paym"), userId, subId, input.provider, pricePaisa, input.transactionRef, now, now);
+  const user = await first<any>(c.env.DB, "SELECT name FROM users WHERE id = ?", userId);
+  await notify(c.env.DB, "nexus", "nexus", "plus_payment_pending",
+    `Plus payment to verify: ${user?.name ?? "customer"}`,
+    `${input.plan} · NPR ${Math.round(pricePaisa / 100)} via ${input.provider} · txn ${input.transactionRef}`,
+    "plus_subscription", subId);
+  await activity(c.env.DB, "customer", userId, "plus_subscribe_pending", "plus_subscription", subId,
+    `${input.plan} Plus payment submitted via ${input.provider}`);
+  return c.json({
+    ok: true, status: "pending_payment",
+    message: "Payment submitted. Nexus verifies the transaction ID by hand, then Plus activates — you will get an in-app notification. No auto-charge.",
+    subscription: { id: subId, plan: input.plan, pricePaisa, status: "pending_payment" },
+  }, 201);
+});
+
+// Nexus: verify/reject Plus manual payments (audited)
+app.get("/api/v1/nexus/plus/pending", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT s.*, u.name AS user_name, u.mobile, u.email,
+            p.provider, p.transaction_ref, p.id AS payment_id
+     FROM plus_subscriptions s JOIN users u ON u.id = s.user_id
+     LEFT JOIN payments p ON p.subscription_id = s.id AND p.status = 'pending_verification'
+     WHERE s.status = 'pending_payment' ORDER BY s.created_at`);
+  const active = await first<any>(c.env.DB,
+    "SELECT COUNT(*) n FROM plus_subscriptions WHERE status='active' AND (expires_at IS NULL OR expires_at > ?)", nowIso());
+  return c.json({
+    pending: rows.map((r) => ({
+      id: r.id, plan: r.plan, pricePaisa: r.price_paisa, status: r.status, createdAt: r.created_at,
+      customerName: r.user_name, mobile: r.mobile, email: r.email,
+      provider: r.provider, transactionRef: r.transaction_ref,
+    })),
+    activeMembers: active?.n ?? 0,
+    note: "Verify the transaction ID in your eSewa/Khalti/FonePay/bank statement before approving. Automatic checkout is not connected yet.",
+  });
+});
+
+app.post("/api/v1/nexus/plus/:id/verify", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({ approve: z.boolean() }));
+  if (isResponse(input)) return input;
+  const s = c.get("session")!;
+  const sub = await first<any>(c.env.DB, "SELECT * FROM plus_subscriptions WHERE id = ?", c.req.param("id"));
+  if (!sub) return c.json({ error: "not_found", message: "Subscription not found" }, 404);
+  if (sub.status !== "pending_payment")
+    return c.json({ error: "conflict", message: `Subscription is ${sub.status}, not pending` }, 409);
+  const now = nowIso();
+  if (input.approve) {
+    const days = sub.plan === "yearly" ? 365 : sub.plan === "trial" ? 7 : 30;
+    const expires = new Date(Date.now() + days * 86_400_000).toISOString();
+    await run(c.env.DB,
+      "UPDATE plus_subscriptions SET status='active', starts_at=?, expires_at=?, updated_at=? WHERE id=?",
+      now, expires, now, sub.id);
+    await run(c.env.DB,
+      "UPDATE payments SET status='verified', verified_by=?, verified_at=?, updated_at=? WHERE subscription_id=? AND status='pending_verification'",
+      s.nexusUserId, now, now, sub.id);
+    await notify(c.env.DB, "customer", sub.user_id, "plus_activated", "SaveGara Plus is active 🎉",
+      `Member until ${expires.slice(0, 10)}. Early/member deals and your show-&-save card are in Rewards.`,
+      "plus_subscription", sub.id);
+    await activity(c.env.DB, "nexus", s.nexusUserId!, "plus_verified", "plus_subscription", sub.id,
+      `Plus ${sub.plan} activated until ${expires.slice(0, 10)}`);
+  } else {
+    await run(c.env.DB,
+      "UPDATE plus_subscriptions SET status='cancelled', updated_at=? WHERE id=?", now, sub.id);
+    await run(c.env.DB,
+      "UPDATE payments SET status='rejected', verified_by=?, verified_at=?, updated_at=? WHERE subscription_id=? AND status='pending_verification'",
+      s.nexusUserId, now, now, sub.id);
+    await notify(c.env.DB, "customer", sub.user_id, "plus_payment_rejected",
+      "Plus payment could not be verified",
+      "We could not match that transaction ID. Check it and submit again, or talk to a person in Ask SaveGara.",
+      "plus_subscription", sub.id);
+    await activity(c.env.DB, "nexus", s.nexusUserId!, "plus_rejected", "plus_subscription", sub.id, "Plus payment rejected");
+  }
+  await run(c.env.DB,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, vendor_visible, created_at)
+     VALUES (?, 'nexus', ?, ?, 'plus_subscription', ?, NULL, 0, ?)`,
+    newId("aud"), s.nexusUserId, input.approve ? "plus_verify" : "plus_reject", sub.id, now);
+  const updated = await first<any>(c.env.DB, "SELECT * FROM plus_subscriptions WHERE id = ?", sub.id);
+  return c.json({ ok: true, subscription: mapPlus(updated) });
+});
+
+// ---------------------------------------------------------- scratch & draw
+/** Nepal calendar date (Asia/Kathmandu, UTC+5:45) — one scratch per day. */
+function kathmanduDate(d = new Date()): string {
+  return new Date(d.getTime() + (5 * 60 + 45) * 60_000).toISOString().slice(0, 10);
+}
+async function currentDraw(db: D1Database) {
+  return first<any>(db,
+    `SELECT * FROM lucky_draws WHERE status = 'open' AND (ends_at IS NULL OR ends_at > ?)
+     ORDER BY created_at DESC`, nowIso()).catch(() => null);
+}
+function mapDraw(d: any, myEntries?: number) {
+  return d ? {
+    id: d.id, title: d.title, prizeDescription: d.prize_description, status: d.status,
+    endsAt: d.ends_at, winnerUserId: d.winner_user_id ?? undefined,
+    drawnAt: d.drawn_at ?? undefined, ...(myEntries != null ? { myEntries } : {}),
+  } : null;
+}
+async function awardPoints(db: D1Database, userId: string, points: number, reason: string, entityId: string) {
+  await run(db, "UPDATE users SET points_balance = points_balance + ?, updated_at = ? WHERE id = ?",
+    points, nowIso(), userId);
+  await run(db,
+    `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
+     VALUES (?, ?, ?, ?, 'rewards', ?, ?)`, newId("pts"), userId, points, reason, entityId, nowIso());
+}
+
+app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
+  const userId = c.get("session")!.userId!;
+  const user = await first<any>(c.env.DB, "SELECT points_balance FROM users WHERE id = ?", userId);
+  const today = await first<any>(c.env.DB,
+    "SELECT * FROM scratch_plays WHERE user_id = ? AND play_date = ?", userId, kathmanduDate()).catch(() => null);
+  const draw = await currentDraw(c.env.DB);
+  const entries = draw
+    ? (await first<any>(c.env.DB, "SELECT COUNT(*) n FROM draw_entries WHERE draw_id=? AND user_id=?", draw.id, userId).catch(() => null))?.n ?? 0
+    : 0;
+  const active = await activePlus(c.env.DB, userId);
+  return c.json({
+    pointsBalance: user?.points_balance ?? 0,
+    scratch: { playedToday: !!today, today: today ? {
+      prizeKind: today.prize_kind, pointsAwarded: today.points_awarded,
+      drawEntriesAwarded: today.draw_entries_awarded } : null,
+      note: "One free scratch per day (Nepal time). Prizes are points / lucky-draw entries — vendor-funded prizes appear only with real sponsors." },
+    draw: mapDraw(draw, entries),
+    plus: { isMember: !!active, expiresAt: active?.expires_at ?? null },
+  });
+});
+
+app.post("/api/v1/rewards/scratch", requireKind("customer"), async (c) => {
+  const userId = c.get("session")!.userId!;
+  const today = kathmanduDate();
+  const existing = await first<any>(c.env.DB,
+    "SELECT * FROM scratch_plays WHERE user_id = ? AND play_date = ?", userId, today).catch(() => null);
+  if (existing)
+    return c.json({ error: "already_played", message: "You already scratched today — come back tomorrow (Nepal time).",
+      today: { prizeKind: existing.prize_kind, pointsAwarded: existing.points_awarded,
+        drawEntriesAwarded: existing.draw_entries_awarded } }, 409);
+  // Weighted, honest odds: 45% 5pts, 25% 10pts, 10% 25pts, 15% draw entry, 5% better luck.
+  const roll = crypto.getRandomValues(new Uint32Array(1))[0] % 100;
+  let prizeKind = "points", points = 5, drawEntries = 0;
+  if (roll >= 95) { prizeKind = "none"; points = 0; }
+  else if (roll >= 80) { prizeKind = "draw_entry"; points = 0; drawEntries = 1; }
+  else if (roll >= 70) points = 25;
+  else if (roll >= 45) points = 10;
+  const draw = prizeKind === "draw_entry" ? await currentDraw(c.env.DB) : null;
+  if (prizeKind === "draw_entry" && !draw) { prizeKind = "points"; points = 10; drawEntries = 0; }
+  const playId = newId("scr"), now = nowIso();
+  try {
+    await run(c.env.DB,
+      `INSERT INTO scratch_plays (id, user_id, play_date, prize_kind, points_awarded, draw_entries_awarded, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`, playId, userId, today, prizeKind, points, drawEntries, now);
+  } catch {
+    return c.json({ error: "already_played", message: "You already scratched today — come back tomorrow (Nepal time)." }, 409);
+  }
+  if (points > 0) await awardPoints(c.env.DB, userId, points, "scratch_win", playId);
+  if (drawEntries > 0 && draw)
+    await run(c.env.DB,
+      "INSERT INTO draw_entries (id, draw_id, user_id, source, created_at) VALUES (?, ?, ?, 'scratch', ?)",
+      newId("ent"), draw.id, userId, now);
+  await activity(c.env.DB, "customer", userId, "scratch_played", "scratch_play", playId,
+    prizeKind === "points" ? `Won ${points} points` : prizeKind === "draw_entry" ? "Won a lucky-draw entry" : "No prize today");
+  const user = await first<any>(c.env.DB, "SELECT points_balance FROM users WHERE id = ?", userId);
+  return c.json({
+    ok: true, prizeKind, pointsAwarded: points, drawEntriesAwarded: drawEntries,
+    pointsBalance: user?.points_balance ?? 0,
+    message: prizeKind === "points" ? `🎉 You won ${points} points!`
+      : prizeKind === "draw_entry" ? "🎉 You won a lucky-draw entry!"
+      : "Better luck tomorrow — one free scratch every day.",
+  }, 201);
+});
+
+app.post("/api/v1/rewards/draw/enter", requireKind("customer"), async (c) => {
+  const userId = c.get("session")!.userId!;
+  const draw = await currentDraw(c.env.DB);
+  if (!draw)
+    return c.json({ error: "no_open_draw", message: "No lucky draw is open right now. Scratch daily for points and entries when a draw opens." }, 404);
+  const free = await first<any>(c.env.DB,
+    "SELECT id FROM draw_entries WHERE draw_id=? AND user_id=? AND source='free'", draw.id, userId);
+  if (free)
+    return c.json({ error: "already_entered", message: "Your free entry is already in. Scratch daily or join Plus for extra entries." }, 409);
+  await run(c.env.DB,
+    "INSERT INTO draw_entries (id, draw_id, user_id, source, created_at) VALUES (?, ?, ?, 'free', ?)",
+    newId("ent"), draw.id, userId, nowIso());
+  const mine = await first<any>(c.env.DB,
+    "SELECT COUNT(*) n FROM draw_entries WHERE draw_id=? AND user_id=?", draw.id, userId);
+  await activity(c.env.DB, "customer", userId, "draw_entered", "lucky_draw", draw.id, draw.title);
+  return c.json({ ok: true, draw: mapDraw(draw, mine?.n ?? 1),
+    message: "You're in 🎟️ Winner is drawn by Nexus and notified in-app." }, 201);
+});
+
+// Nexus: create draw + draw winner (audited, one winner only)
+app.get("/api/v1/nexus/rewards", requireKind("nexus"), async (c) => {
+  const draws = await all<any>(c.env.DB,
+    `SELECT d.*, (SELECT COUNT(*) FROM draw_entries e WHERE e.draw_id=d.id) entries,
+            (SELECT name FROM users u WHERE u.id=d.winner_user_id) winner_name
+     FROM lucky_draws d ORDER BY d.created_at DESC LIMIT 20`).catch(() => []);
+  const scratchToday = await first<any>(c.env.DB,
+    "SELECT COUNT(*) n FROM scratch_plays WHERE play_date = ?", kathmanduDate()).catch(() => null);
+  return c.json({
+    draws: draws.map((d) => ({ ...mapDraw(d), entries: d.entries, winnerName: d.winner_name ?? undefined })),
+    scratchPlaysToday: scratchToday?.n ?? 0,
+    note: "Draw a winner only after the draw ends. Winner selection is random over real entries and audited; notify the winner in-app (automatic) and arrange the real prize yourself.",
+  });
+});
+
+app.post("/api/v1/nexus/draws", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    title: z.string().trim().min(3).max(160),
+    prizeDescription: z.string().trim().min(3).max(500),
+    endsAt: z.string().datetime().optional(),
+  }));
+  if (isResponse(input)) return input;
+  const id = newId("draw"), now = nowIso();
+  await run(c.env.DB,
+    `INSERT INTO lucky_draws (id, title, prize_description, status, starts_at, ends_at, created_at)
+     VALUES (?, ?, ?, 'open', ?, ?, ?)`,
+    id, input.title, input.prizeDescription, now, input.endsAt ?? null, now);
+  await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId!, "draw_created", "lucky_draw", id, input.title);
+  return c.json({ ok: true, draw: { id, title: input.title, prizeDescription: input.prizeDescription,
+    status: "open", endsAt: input.endsAt ?? null } }, 201);
+});
+
+app.post("/api/v1/nexus/draws/:id/draw-winner", requireKind("nexus"), async (c) => {
+  const s = c.get("session")!;
+  const draw = await first<any>(c.env.DB, "SELECT * FROM lucky_draws WHERE id = ?", c.req.param("id")).catch(() => null);
+  if (!draw) return c.json({ error: "not_found", message: "Draw not found" }, 404);
+  if (draw.status === "drawn" || draw.winner_entry_id)
+    return c.json({ error: "conflict", message: "Winner already drawn for this draw" }, 409);
+  const entries = await all<any>(c.env.DB,
+    "SELECT e.id, e.user_id, u.name FROM draw_entries e JOIN users u ON u.id = e.user_id WHERE e.draw_id = ?", draw.id);
+  if (!entries.length)
+    return c.json({ error: "no_entries", message: "No entries yet — nobody to draw" }, 409);
+  const pick = entries[crypto.getRandomValues(new Uint32Array(1))[0] % entries.length];
+  const now = nowIso();
+  await run(c.env.DB,
+    "UPDATE lucky_draws SET status='drawn', winner_entry_id=?, winner_user_id=?, drawn_at=?, drawn_by=? WHERE id=? AND winner_entry_id IS NULL",
+    pick.id, pick.user_id, now, s.nexusUserId, draw.id);
+  await notify(c.env.DB, "customer", pick.user_id, "draw_won", "🎉 You won the lucky draw!",
+    `${draw.title} — ${draw.prize_description}. SaveGara will contact you to arrange your prize.`,
+    "lucky_draw", draw.id);
+  await run(c.env.DB,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, vendor_visible, created_at)
+     VALUES (?, 'nexus', ?, 'draw_winner', 'lucky_draw', ?, NULL, 0, ?)`,
+    newId("aud"), s.nexusUserId, draw.id, now);
+  await activity(c.env.DB, "nexus", s.nexusUserId!, "draw_winner", "lucky_draw", draw.id,
+    `Winner drawn from ${entries.length} entries`);
+  return c.json({ ok: true, entries: entries.length,
+    winner: { userId: pick.user_id, name: pick.name, entryId: pick.id },
+    message: "Winner drawn and notified in-app. Arrange the real prize with the winner." });
+});
+
+// ---------------------------------------------------------- Ask SaveGara chat
+// Rule-based live guide (no AI model in production yet): answers only from
+// live deals / the signed-in customer's wallet, Plus and rewards. It never
+// invents deals, prices or prizes. English + Roman Nepali keywords.
+const CHAT_QUICK = ["Cheapest deals", "Sasto deal chha?", "How do I claim?",
+  "My wallet / code", "SaveGara Plus kati?", "Scratch & Win", "Talk to a person"];
+function chatDealCard(r: any) {
+  const d = mapDeal(r);
+  return { id: d.id, title: d.title, vendorName: d.vendorName, area: d.area, city: d.city,
+    normalPricePaisa: d.normalPricePaisa, dealPricePaisa: d.dealPricePaisa,
+    quantityLeft: d.quantityLeft, paymentMode: d.paymentMode, photoUrl: d.photoUrl,
+    expiresAt: d.expiresAt };
+}
+async function liveDeals(db: D1Database, where = "", params: unknown[] = [], order = "d.quantity_claimed DESC, d.created_at DESC", limit = 3) {
+  return all<any>(db,
+    `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+     AND (d.expires_at IS NULL OR d.expires_at > ?) ${where} ORDER BY ${order} LIMIT ?`,
+    nowIso(), ...params, limit);
+}
+
+app.post("/api/v1/chat", async (c) => {
+  const input = await body(c, z.object({ message: z.string().trim().min(1).max(500) }));
+  if (isResponse(input)) return input;
+  const msg = input.message.toLowerCase();
+  const has = (...words: string[]) => words.some((w) => msg.includes(w));
+  const session = c.get("session");
+  const userId = session?.kind === "customer" ? session.userId : undefined;
+  const reply = (text: string, deals: any[] = []) =>
+    c.json({ reply: text, deals, quickPrompts: CHAT_QUICK, source: "live-guide" });
+  const npr = (p: number) => `NPR ${Math.round(p / 100).toLocaleString("en-IN")}`;
+
+  if (has("talk to a person", "human", "manche", "support", "complaint", "problem", "help me"))
+    return reply("Tap “Talk to a person” below and tell us the problem — it creates a support ticket for Nexus with this chat. For a dishonoured deal, mention your claim code: Purchase Guarantee means token refund or free rebook.");
+  if (has("wallet", "my code", "mero code", "claim code", "entitled", "booked")) {
+    if (!userId) return reply("Sign in first (Profile tab), then your codes live in Wallet. Grab a deal and the code appears there instantly — show it at the venue.");
+    const claims = await all<any>(c.env.DB,
+      `SELECT cl.*, d.title AS deal_title, v.business_name AS vendor_name FROM claims cl
+       JOIN deals d ON d.id=cl.deal_id JOIN vendors v ON v.id=cl.vendor_id
+       WHERE cl.user_id=? AND cl.status IN ('issued','pending_acceptance') ORDER BY cl.created_at DESC LIMIT 5`, userId);
+    if (!claims.length) return reply("Your Wallet has no active claims yet. Grab any deal — pay-at-venue deals need only your free account — and your code appears in Wallet.");
+    const lines = claims.map((cl) => `• ${cl.deal_title} (${cl.vendor_name}) — code ${cl.claim_code}, ${cl.status === "issued" ? "accepted, you're entitled" : "waiting vendor acceptance"}, balance due ${npr(cl.balance_due_paisa)}`);
+    return reply(`Your active claims:\n${lines.join("\n")}\nShow the code at the venue; the vendor redeems it in their portal.`);
+  }
+  if (has("plus", "membership", "subscribe", "kati parcha member")) {
+    const prices = await plusPrices(c.env.DB);
+    let status = "";
+    if (userId) {
+      const active = await activePlus(c.env.DB, userId);
+      status = active ? ` You are a member until ${String(active.expires_at).slice(0, 10)} 🎉` : " You are not a member yet.";
+    }
+    return reply(`SaveGara Plus is ${npr(prices.monthlyPaisa)}/month or ${npr(prices.yearlyPaisa)}/year — early access, member-only deals, member prices and a show-&-save card.${status} Normal deals never need a subscription. Join in Rewards: pay by eSewa/Khalti/FonePay/bank, submit the transaction ID, Nexus verifies and activates (no auto-charge).`);
+  }
+  if (has("scratch", "lucky", "draw", "prize", "points", "reward")) {
+    let mine = "";
+    if (userId) {
+      const u = await first<any>(c.env.DB, "SELECT points_balance FROM users WHERE id=?", userId);
+      const today = await first<any>(c.env.DB,
+        "SELECT id FROM scratch_plays WHERE user_id=? AND play_date=?", userId, kathmanduDate()).catch(() => null);
+      mine = ` You have ${u?.points_balance ?? 0} points${today ? " and already scratched today" : " and today's scratch is waiting"}.`;
+    }
+    const draw = await currentDraw(c.env.DB);
+    return reply(`Scratch & Win is free once a day in Rewards — win points or a lucky-draw entry.${mine} ${draw ? `Open draw: “${draw.title}” (${draw.prize_description}). Enter free in Rewards.` : "No lucky draw is open right now; scratch still earns points."} Prizes are only real when sponsors are live — no fake prizes.`);
+  }
+  if (has("how do i claim", "kasari", "how to", "grab", "book garne", "claim garne"))
+    return reply("Kasari claim garne: 1) Tap a deal, pick a time slot if shown. 2) Grab deal — create a free account (Nepal 98… or +46…). 3) Your code appears in Wallet instantly; quantity left goes down and the vendor is notified in real time. 4) Show the code at the venue and pay the balance there (pay-at-venue), or your token/prepay is held by SaveGara and released to the vendor only when they redeem your code.");
+  if (has("vendor", "sell", "business", "list my", "join as"))
+    return reply("Vendors: open Vendor Portal (/vendor), register, tick the contract sections, and Nexus approves you. Then publish offers with photo, prices, quantity, terms and redemption method. Pay-at-venue deals carry no commission; token/prepay money passes through SaveGara first and is released on redemption — nobody chases commission afterwards.");
+  if (has("refund", "guarantee", "dishonour", "cancel", "no-show", "no show"))
+    return reply("Purchase Guarantee: if a vendor dishonours your deal, SaveGara refunds your token or rebooks you free. Cancel rules are on each deal. Talk to a person below with your claim code and Nexus will handle it.");
+  if (has("otp", "verify", "verification", "sms", "code aayena"))
+    return reply("Mobile OTP: pay-at-venue deals can be claimed with just your free account. Token/prepay deals need a verified mobile — the SMS provider is not connected yet, so those claims open once it is. We never ask for your password or OTP in chat.");
+  if (has("pay", "esewa", "khalti", "fonepay", "payment", "token"))
+    return reply("Payment: pay-at-venue = pay the venue, no commission. Token/full-prepay = money passes through SaveGara first (eSewa/Khalti/FonePay/bank transaction ID, verified by Nexus), vendor is paid after redeeming your code. Automatic checkout starts after merchant approval — until then verification is manual and honest.");
+  if (has("delivery", "pathao", "indrive", "rider"))
+    return reply("Delivery deals show a partner (Pathao/inDrive/business rider) and fee estimate on the deal when the vendor offers it. Most spa/dental/stay deals are visit-only — check “How to redeem” on the deal.");
+  if (has("cheapest", "sasto", "sabai bhanda sasto", "lowest"))
+    { const rows = await liveDeals(c.env.DB, "", [], "d.deal_price_paisa ASC");
+      return rows.length ? reply(`Sabai bhanda sasto live deals ahile: ${rows.map((r) => `${r.title} ${npr(r.deal_price_paisa)}`).join(" · ")}. Tap one to grab.`, rows.map(chatDealCard))
+        : reply("Ahile kunai deal live chhaina — real vendors are onboarding. Check back soon."); }
+  if (has("ending", "last minute", "today", "aaja", "tonight", "chhito"))
+    { const rows = await liveDeals(c.env.DB, "", [], "d.expires_at ASC");
+      return rows.length ? reply(`Aaja / ending-soon live deals: ${rows.map((r) => `${r.title} (${Math.max(0, (r.quantity_total ?? 0) - r.quantity_claimed)} left)`).join(" · ")}.`, rows.map(chatDealCard))
+        : reply("No live deals right now — first real deals are being listed in Kathmandu Valley."); }
+  // Keyword/category search over live deals only.
+  const stop = new Set(["deal", "deals", "chha", "cha", "kati", "price", "offer", "offers", "the", "for", "near", "me", "please", "want", "need", "show", "any", "what", "sasto"]);
+  const tokens = msg.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length >= 3 && !stop.has(t)).slice(0, 4);
+  if (tokens.length) {
+    const where = `AND (${tokens.map(() => "(d.title LIKE ? OR d.description LIKE ? OR v.business_name LIKE ? OR cat.slug LIKE ? OR cat.name LIKE ?)").join(" OR ")})`;
+    const params = tokens.flatMap((t) => Array(5).fill(`%${t}%`));
+    const rows = await liveDeals(c.env.DB, where, params);
+    if (rows.length)
+      return reply(`Live deals matching “${input.message}”: ${rows.map((r) => `${r.title} — ${npr(r.deal_price_paisa)} (was ${npr(r.normal_price_paisa)}), ${Math.max(0, (r.quantity_total ?? 0) - r.quantity_claimed)} left`).join(" · ")}. Tap to view & claim.`, rows.map(chatDealCard));
+    const any = await liveDeals(c.env.DB);
+    return reply(any.length
+      ? `“${input.message}” ko live deal ahile chhaina. Here is what is live instead — I only show real deals, never invented ones.`
+      : "Ahile kunai deal live chhaina — real vendors are onboarding in Kathmandu Valley. Try Scratch & Win in Rewards meanwhile.", any.map(chatDealCard));
+  }
+  const rows = await liveDeals(c.env.DB);
+  return reply(rows.length
+    ? `Namaste! I answer from live SaveGara data. Ahile live: ${rows.map((r) => `${r.title} ${npr(r.deal_price_paisa)}`).join(" · ")}. Ask me “cheapest”, “kasari claim garne”, “Plus kati?” or tap a deal.`
+    : "Namaste! No deals are live yet — real vendors are onboarding. Ask me about Plus, Scratch & Win, or how claiming works.", rows.map(chatDealCard));
+});
+
+app.post("/api/v1/chat/escalate", async (c) => {
+  const input = await body(c, z.object({
+    message: z.string().trim().min(3).max(2000),
+    transcript: z.string().max(8000).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const session = c.get("session");
+  const id = newId("tkt"), now = nowIso();
+  await run(c.env.DB,
+    `INSERT INTO support_tickets (id, user_id, source, subject, body, transcript, status, created_at, updated_at)
+     VALUES (?, ?, 'chatbot', ?, ?, ?, 'open', ?, ?)`,
+    id, session?.kind === "customer" ? session.userId : null,
+    input.message.slice(0, 120), input.message, input.transcript ?? null, now, now);
+  await notify(c.env.DB, "nexus", "nexus", "support_ticket", "New support ticket (Ask SaveGara)",
+    input.message.slice(0, 200), "support_ticket", id);
+  await activity(c.env.DB, "customer", session?.userId ?? null, "support_escalated", "support_ticket", id, "Chatbot escalation");
+  return c.json({ ok: true, ticketId: id,
+    message: "Ticket created for Nexus with this chat attached. We reply in-app; include your claim code if it is about a deal." }, 201);
+});
+
 
 export default app;
