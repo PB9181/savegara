@@ -21,7 +21,13 @@ run_worker_first = ["/api/*", "/media/*"]
 
 [vars]
 APP_ENV = "production"
-APP_BASE_URL = "https://savegara.com"
+# Public origin used in emailed password-reset links. app.savegara.com
+# until the main domain cutover, then change to https://savegara.com.
+APP_BASE_URL = "https://app.savegara.com"
+# Resend sender (domain must be verified in Resend; see
+# docs/EMAIL_PASSWORD_RESET.md). The API key is a secret, set in
+# Cloudflare: wrangler secret put RESEND_API_KEY — never in this file.
+EMAIL_FROM = "SaveGara <no-reply@savegara.com>"
 
 [[d1_databases]]
 binding = "DB"

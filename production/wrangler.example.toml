@@ -20,7 +20,10 @@ bucket_name = "savegara-media"
 
 [vars]
 APP_ENV = "production"
-APP_BASE_URL = "https://savegara.com"
+# Public origin for emailed password-reset links (app subdomain until cutover)
+APP_BASE_URL = "https://app.savegara.com"
+# Resend sender; RESEND_API_KEY is a Cloudflare secret, never in this file.
+EMAIL_FROM = "SaveGara <no-reply@savegara.com>"
 
 # Custom domains are attached in the Cloudflare dashboard:
 #   savegara.com        -> Pages (customer PWA / coming-soon until cutover)
