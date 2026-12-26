@@ -51,8 +51,18 @@ const DEAL_SELECT = `
   LEFT JOIN categories cat ON cat.id = d.category_id
   LEFT JOIN vendor_branches b ON b.vendor_id = d.vendor_id AND b.is_primary = 1`;
 
+function photoUrlFrom(r: any): string | undefined {
+  try {
+    const keys = JSON.parse(r.photo_keys_json ?? "[]");
+    const first = Array.isArray(keys) ? keys[0] : undefined;
+    // Today: https image URL. Later: R2 object key -> served via /media/<key>.
+    return typeof first === "string" && first.startsWith("https://") ? first : undefined;
+  } catch { return undefined; }
+}
+
 function mapDeal(r: any) {
   const total = r.quantity_total ?? 0;
+  const photoUrl = photoUrlFrom(r);
   return {
     id: r.id, title: r.title, description: r.description ?? undefined,
     vendorId: r.vendor_id, vendorName: r.vendor_name,
@@ -66,6 +76,7 @@ function mapDeal(r: any) {
     tokenAmountPaisa: r.token_amount_paisa ?? undefined,
     terms: r.terms_inclusions ?? undefined, redemptionMethod: r.redemption_method ?? undefined,
     cancellationPolicy: r.cancellation_policy ?? undefined,
+    photoUrl, imageUrl: photoUrl,
     plusOnly: !!r.plus_member_only, earlyAccess: (r.plus_early_access_minutes ?? 0) > 0,
     deliveryAvailable: r.delivery_mode !== "visit", bookable: !!r.bookable,
     status: r.status, createdAt: r.created_at,
@@ -421,6 +432,7 @@ const offerCreate = z.object({
   termsInclusions: z.string().trim().min(3).max(2000),
   redemptionMethod: z.string().trim().min(3).max(1000),
   expiresAt: z.string().datetime().optional(),
+  photoUrl: z.string().trim().max(2048).url().refine((u) => u.startsWith("https://"), "Photo URL must start with https://").optional().or(z.literal("")),
   publish: z.boolean().default(false),
 });
 
@@ -440,15 +452,15 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
   await run(c.env.DB,
     `INSERT INTO deals (id, vendor_id, category_id, title, description, status, paused_reason,
        normal_price_paisa, deal_price_paisa, quantity_total, payment_mode, token_amount_paisa,
-       terms_inclusions, redemption_method, expires_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       terms_inclusions, redemption_method, expires_at, photo_keys_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, s.vendorId, category?.id ?? null, input.title, input.description ?? null, status, pausedReason,
     input.normalPricePaisa, input.dealPricePaisa, input.quantityTotal, input.paymentMode,
     input.tokenAmountPaisa ?? null, input.termsInclusions, input.redemptionMethod,
-    input.expiresAt ?? null, now, now);
+    input.expiresAt ?? null, input.photoUrl ? JSON.stringify([input.photoUrl]) : null, now, now);
   await activity(c.env.DB, "vendor", s.vendorId!, status === "live" ? "deal_published" : "deal_created",
     "deal", id, input.title);
-  return c.json({ offer: { id, title: input.title, status, pausedReason } }, 201);
+  return c.json({ offer: { id, title: input.title, status, pausedReason, photoUrl: input.photoUrl || undefined } }, 201);
 });
 
 app.get("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
@@ -515,11 +527,13 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
   const category = input.categorySlug ? await first<any>(c.env.DB, "SELECT id FROM categories WHERE slug=?", input.categorySlug) : null;
   await run(c.env.DB, `UPDATE deals SET title=?, description=?, category_id=COALESCE(?,category_id), status=?, paused_reason=?,
     normal_price_paisa=?, deal_price_paisa=?, quantity_total=?, payment_mode=?, token_amount_paisa=?,
-    terms_inclusions=?, redemption_method=?, expires_at=?, updated_at=? WHERE id=?`,
+    terms_inclusions=?, redemption_method=?, expires_at=?, photo_keys_json=?, updated_at=? WHERE id=?`,
     input.title ?? deal.title, input.description ?? deal.description, category?.id ?? null, status, pausedReason,
     normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
     input.tokenAmountPaisa ?? deal.token_amount_paisa, input.termsInclusions ?? deal.terms_inclusions,
-    input.redemptionMethod ?? deal.redemption_method, input.expiresAt ?? deal.expires_at, nowIso(), deal.id);
+    input.redemptionMethod ?? deal.redemption_method, input.expiresAt ?? deal.expires_at,
+    input.photoUrl === undefined ? deal.photo_keys_json : (input.photoUrl ? JSON.stringify([input.photoUrl]) : null),
+    nowIso(), deal.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "deal_updated", "deal", deal.id, input.title ?? deal.title);
   return c.json({ offer: { id: deal.id, status, pausedReason } });
 });
