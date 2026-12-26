@@ -1,10 +1,8 @@
 # SaveGara production test deployment — Cloudflare Workers + static assets.
 # One Worker serves the built SPA (customer / Vendor Portal / Nexus) and the
 # /api/v1/* Hono API. No secrets or account IDs in this file: provider keys
-# are set with `wrangler secret put <NAME>`, and the D1/R2 bindings are added
-# here once those resources exist (see wrangler.example.toml). Until the DB
-# binding exists, API routes that need the database return an error and the
-# customer app shows its honest empty fallback; the SPA itself serves fine.
+# are set with `wrangler secret put <NAME>`. D1 binding below matches
+# `c.env.DB` in src/server. R2 binding added once that bucket exists.
 
 name = "savegara-app-test"
 main = "src/server/index.ts"
@@ -23,3 +21,8 @@ run_worker_first = ["/api/*"]
 [vars]
 APP_ENV = "production"
 APP_BASE_URL = "https://savegara.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "savegara-db"
+database_id = "2d4a6403-ec53-471f-93af-2cbab21cbe6a"
