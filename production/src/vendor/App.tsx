@@ -1,0 +1,290 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, post, patch, npr, toPaisa, when, type VendorMe, type Offer, type Order, type Notification } from "../shared/portal-api";
+import { CATEGORIES } from "../shared/api";
+
+type Tab = "today" | "offers" | "sales" | "money" | "business";
+const CONTRACT_SECTIONS = [
+  "Vendor agreement — you run your offers; SaveGara governs the platform.",
+  "Deal terms — prices, quantity, slots and expiry you publish are honoured.",
+  "Refund / token — token and prepay rules, no-show and cancellation as published.",
+  "Commission / payout — commission only where money passes through SaveGara first; pay-at-venue has no commission to chase.",
+  "Privacy / data — customer contact stays in-app; use it only to fulfil the booking.",
+  "Price-proof — normal price is genuine; no fake discounts.",
+  "Honour claims — accepted customers are entitled; dishonour triggers the Purchase Guarantee.",
+];
+
+export default function App() {
+  const [me, setMe] = useState<VendorMe | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [tab, setTab] = useState<Tab>("today");
+  const loadMe = useCallback(async () => {
+    try { setMe(await api<VendorMe>("/vendor/me")); } catch { setMe(null); } finally { setChecked(true); }
+  }, []);
+  useEffect(() => { loadMe(); }, [loadMe]);
+
+  if (!checked) return <main className="pt-shell"><p className="pt-muted">Loading Vendor Portal…</p></main>;
+  if (!me) return <Auth onDone={loadMe} />;
+
+  return (
+    <main className="pt-shell">
+      <header className="pt-header">
+        <a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a>
+        <div className="pt-flex">
+          <span className={`pt-badge ${me.vendor.status === "active" ? "" : "warn"}`}>{me.vendor.businessName} · {me.vendor.status.replace("_", " ")}</span>
+          <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setMe(null); }}>Sign out</button>
+        </div>
+      </header>
+      {me.vendor.status !== "active" && <p className="pt-alert" role="status">Pending Nexus approval — you can prepare offers now; they go live after approval. Contract {me.vendor.contractSigned ? "signed ✓" : "not signed yet"}.</p>}
+      <nav className="pt-tabs" aria-label="Vendor Portal">
+        {(["today", "offers", "sales", "money", "business"] as Tab[]).map((t) => (
+          <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+            {{ today: "Today bookings", offers: "Offers", sales: "Sales", money: "Money", business: "Business" }[t]}
+          </button>
+        ))}
+      </nav>
+      {tab === "today" && <Today />}
+      {tab === "offers" && <Offers />}
+      {tab === "sales" && <Sales />}
+      {tab === "money" && <Money />}
+      {tab === "business" && <Business me={me} reload={loadMe} />}
+    </main>
+  );
+}
+
+function Auth({ onDone }: { onDone: () => void }) {
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [f, setF] = useState({ businessName: "", ownerName: "", email: "", mobile: "", password: "", category: "spa", area: "", signerName: "" });
+  const [ticked, setTicked] = useState<boolean[]>(CONTRACT_SECTIONS.map(() => false));
+  const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    try {
+      if (mode === "login") await post("/vendor/auth/login", { email: f.email, password: f.password });
+      else {
+        if (!ticked.every(Boolean)) throw new Error("Tick all seven contract sections to register.");
+        await post("/vendor/auth/signup", { ...f, city: "Kathmandu Valley", contractAccepted: true });
+      }
+      onDone();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+  return (
+    <main className="pt-shell"><div className="pt-auth">
+      <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a></header>
+      <section className="pt-card">
+        <h1>{mode === "login" ? "Vendor login" : "Join as a vendor"}</h1>
+        <p className="pt-muted">Vendors operate. The platform governs. No upfront fee; commission only where money passes through SaveGara first.</p>
+        {error && <p className="pt-error" role="alert">{error}</p>}
+        <form className="pt-form" onSubmit={submit}>
+          {mode === "register" && <>
+            <label>Business name<input required value={f.businessName} onChange={set("businessName")} placeholder="Thamel Spa and Sauna" /></label>
+            <div className="pt-row">
+              <label>Owner name<input required value={f.ownerName} onChange={set("ownerName")} /></label>
+              <label>Mobile (98… or +46…)<input required value={f.mobile} onChange={set("mobile")} /></label>
+            </div>
+            <div className="pt-row">
+              <label>Category<select value={f.category} onChange={set("category")}>{CATEGORIES.filter((c) => c.slug !== "all").map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></label>
+              <label>Area<input value={f.area} onChange={set("area")} placeholder="Thamel" /></label>
+            </div>
+          </>}
+          <label>Email<input required type="email" value={f.email} onChange={set("email")} /></label>
+          <label>Password<input required type="password" value={f.password} onChange={set("password")} /></label>
+          {mode === "register" && <>
+            <h2>Vendor contract</h2>
+            <p className="pt-muted">Draft for Nepal lawyer review. Tick every section and type the signer name — acceptance is recorded with version, hash and date.</p>
+            {CONTRACT_SECTIONS.map((s, i) => (
+              <label key={s} className="pt-check"><input type="checkbox" checked={ticked[i]} onChange={() => setTicked(ticked.map((v, j) => j === i ? !v : v))} /><span>{s}</span></label>
+            ))}
+            <label>Signer name<input required value={f.signerName} onChange={set("signerName")} /></label>
+          </>}
+          <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create vendor account"}</button>
+        </form>
+        <p><button className="pt-btn-ghost" onClick={() => setMode(mode === "login" ? "register" : "login")}>
+          {mode === "login" ? "New vendor? Join SaveGara" : "Already registered? Sign in"}</button></p>
+      </section>
+    </div></main>
+  );
+}
+
+function useLoad<T>(path: string, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null); const [error, setError] = useState("");
+  const reload = useCallback(async () => {
+    try { setData(await api<T>(path)); setError(""); } catch (e: any) { setError(e.message); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, ...deps]);
+  useEffect(() => { reload(); }, [reload]);
+  return { data, error, reload };
+}
+
+function Today() {
+  const orders = useLoad<{ orders: Order[] }>("/vendor/orders");
+  const notes = useLoad<{ notifications: Notification[]; unread: number }>("/notifications");
+  const [code, setCode] = useState(""); const [msg, setMsg] = useState(""); const [error, setError] = useState("");
+  async function redeem(e: React.FormEvent) {
+    e.preventDefault(); setMsg(""); setError("");
+    try {
+      const r = await post<any>("/vendor/orders/redeem", { claimCode: code.trim() });
+      setMsg(`Redeemed ✓ ${r.claim.claimCode} — payout ${r.claim.payoutStatus}.`); setCode("");
+      orders.reload(); notes.reload();
+    } catch (err: any) { setError(err.message); }
+  }
+  const list = orders.data?.orders ?? [];
+  const today = list.filter((o) => new Date(o.createdAt).toDateString() === new Date().toDateString());
+  return <>
+    <section className="pt-card"><h2>Redeem customer code</h2>
+      <p className="pt-muted">Customer shows their Wallet code at the counter. Redeeming releases held token/prepay money to you.</p>
+      {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
+      <form className="pt-form" onSubmit={redeem}>
+        <label>Claim code<input required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="SG-XXXXXX" /></label>
+        <button className="pt-btn-accent">Verify &amp; redeem</button>
+      </form>
+    </section>
+    <section className="pt-card"><h2>Today bookings ({today.length})</h2>
+      {orders.error && <p className="pt-error">{orders.error}</p>}
+      {!list.length ? <p className="pt-empty">No bookings yet. When a customer claims, you get an in-app notification here in real time — customer, deal, code and balance due.</p> :
+        <div className="pt-list">{list.map((o) => (
+          <article className="pt-item" key={o.id}><div className="pt-flex"><strong>{o.dealTitle}</strong><span className={`pt-badge ${o.status === "redeemed" ? "" : "warn"}`}>{o.status}</span></div>
+            <p className="pt-muted">{o.customerName} · party {o.partySize} · code {o.claimCode} · {when(o.createdAt)}<br />
+            {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus}</p></article>
+        ))}</div>}
+    </section>
+    <section className="pt-card"><h2>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</h2>
+      {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n) => (
+        <article className="pt-item" key={n.id}><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
+      </div> : <p className="pt-empty">No notifications yet.</p>}
+    </section>
+  </>;
+}
+
+const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "" };
+
+function Offers() {
+  const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
+  const [f, setF] = useState(emptyOffer); const [editing, setEditing] = useState<string | null>(null);
+  const [error, setError] = useState(""); const [msg, setMsg] = useState("");
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  function edit(o: Offer) {
+    setEditing(o.id);
+    setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
+      normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
+      quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "" });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  async function save(publish: boolean) {
+    setError(""); setMsg("");
+    const body = { title: f.title, categorySlug: f.categorySlug, description: f.description || undefined,
+      normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(f.deal),
+      quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
+      tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
+      termsInclusions: f.terms, redemptionMethod: f.redemption,
+      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, publish };
+    try {
+      const r = editing ? await patch<any>(`/vendor/offers/${editing}`, body) : await post<any>("/vendor/offers", body);
+      setMsg(`Saved — status ${r.offer.status}${r.offer.pausedReason ? `: ${r.offer.pausedReason}` : ""}`);
+      setF(emptyOffer); setEditing(null); offers.reload();
+    } catch (err: any) { setError(err.message); }
+  }
+  return <>
+    <section className="pt-card"><h2>{editing ? "Edit offer" : "Create offer"}</h2>
+      <p className="pt-muted">Essentials first. Terms/inclusions and redemption method are required to go live — a paused offer always says why.</p>
+      {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
+      <form className="pt-form" onSubmit={(e) => e.preventDefault()}>
+        <label>Title<input required value={f.title} onChange={set("title")} placeholder="Post-trekking massage in Thamel" /></label>
+        <div className="pt-row">
+          <label>Category<select value={f.categorySlug} onChange={set("categorySlug")}>{CATEGORIES.filter((c) => c.slug !== "all").map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></label>
+          <label>Quantity total<input required type="number" min="1" value={f.quantity} onChange={set("quantity")} /></label>
+        </div>
+        <div className="pt-row">
+          <label>Normal price (NPR)<input required type="number" min="1" value={f.normal} onChange={set("normal")} /></label>
+          <label>Deal price (NPR)<input required type="number" min="1" value={f.deal} onChange={set("deal")} /></label>
+        </div>
+        <div className="pt-row">
+          <label>Payment mode<select value={f.paymentMode} onChange={set("paymentMode")}>
+            <option value="pay_at_venue">Pay at venue — no commission</option>
+            <option value="token">Token via SaveGara</option>
+            <option value="full_prepay">Full prepay via SaveGara</option></select></label>
+          {f.paymentMode === "token" && <label>Token amount (NPR)<input type="number" min="1" value={f.token} onChange={set("token")} /></label>}
+        </div>
+        <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
+        <label>Terms / inclusions (required)<textarea required rows={3} value={f.terms} onChange={set("terms")} placeholder="60-minute massage, towel and tea included. One per customer." /></label>
+        <label>Redemption method (required)<textarea required rows={2} value={f.redemption} onChange={set("redemption")} placeholder="Show Wallet code at reception; we verify and redeem it." /></label>
+        <label>Expires<input type="datetime-local" value={f.expires} onChange={set("expires")} /></label>
+        <div className="pt-flex">
+          <button className="pt-btn" onClick={() => save(true)}>Save &amp; go live</button>
+          <button className="pt-btn-ghost" onClick={() => save(false)}>Save paused/draft</button>
+          {editing && <button className="pt-btn-ghost" onClick={() => { setEditing(null); setF(emptyOffer); }}>Cancel edit</button>}
+        </div>
+      </form>
+    </section>
+    <section className="pt-card"><h2>My offers</h2>
+      {offers.error && <p className="pt-error">{offers.error}</p>}
+      {offers.data?.offers.length ? <div className="pt-list">{offers.data.offers.map((o) => (
+        <article className="pt-item" key={o.id}>
+          <div className="pt-flex"><strong>{o.title}</strong><span className={`pt-badge ${o.status === "live" ? "" : "warn"}`}>{o.status}</span></div>
+          <p className="pt-muted"><s>{npr(o.normalPricePaisa)}</s> <strong>{npr(o.dealPricePaisa)}</strong> · {o.quantityLeft}/{o.quantityTotal} left · {o.paymentMode.replaceAll("_", " ")}</p>
+          {o.status !== "live" && <p className="pt-alert">Not live yet — {o.pausedReason ?? "paused"}. <button className="pt-btn-ghost" onClick={() => edit(o)}>Fix</button></p>}
+          <button className="pt-btn-ghost" onClick={() => edit(o)}>Edit</button>
+        </article>))}</div>
+        : <p className="pt-empty">No offers yet — create your first above.</p>}
+    </section>
+  </>;
+}
+
+function Sales() {
+  const { data, error } = useLoad<any>("/vendor/sales");
+  return <section className="pt-card"><h2>Sales intelligence</h2>
+    {error && <p className="pt-error">{error}</p>}
+    {data && <>
+      <div className="pt-grid">
+        <div className="pt-kpi"><b>{npr(data.totalSalesPaisa)}</b><span>Total sales (redeemed)</span></div>
+        <div className="pt-kpi"><b>{data.redeemedCount}</b><span>Redeemed orders</span></div>
+        <div className="pt-kpi"><b>{npr(data.averageOrderPaisa)}</b><span>Average order</span></div>
+      </div>
+      <p className="pt-muted">{data.note} Peak/off-peak heatmaps and forecasts land once real redemption volume exists — no invented charts.</p>
+      {data.byOffer?.length ? <table className="pt-table"><thead><tr><th>Offer</th><th>Redeemed</th><th>Sales</th></tr></thead>
+        <tbody>{data.byOffer.map((o: any) => <tr key={o.title}><td>{o.title}</td><td>{o.count}</td><td>{npr(o.totalPaisa)}</td></tr>)}</tbody></table> : null}
+    </>}
+  </section>;
+}
+
+function Money() {
+  const { data, error } = useLoad<any>("/vendor/money");
+  return <section className="pt-card"><h2>Money</h2>
+    {error && <p className="pt-error">{error}</p>}
+    {data && <>
+      <div className="pt-grid">{data.byPayoutStatus.length ? data.byPayoutStatus.map((r: any) => (
+        <div className="pt-kpi" key={r.status}><b>{npr(r.totalPaisa)}</b><span>{r.status.replaceAll("_", " ")} · {r.count} claim(s)</span></div>
+      )) : <p className="pt-empty">No payout activity yet. Held → released on redemption → paid out by Nexus.</p>}</div>
+      <p className="pt-muted">{data.note}</p>
+      {data.ledger.length ? <table className="pt-table"><thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Note</th></tr></thead>
+        <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td><td>{l.kind}</td><td>{npr(l.amountPaisa)}</td><td>{l.note}</td></tr>)}</tbody></table> : null}
+    </>}
+  </section>;
+}
+
+function Business({ me, reload }: { me: VendorMe; reload: () => void }) {
+  const [f, setF] = useState({ businessName: me.vendor.businessName, category: me.vendor.category ?? "", mobile: me.vendor.mobile ?? "", description: me.vendor.description ?? "" });
+  const [msg, setMsg] = useState(""); const [error, setError] = useState("");
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); setMsg(""); setError("");
+    try { await patch("/vendor/business", f); setMsg("Business profile saved ✓"); reload(); }
+    catch (err: any) { setError(err.message); }
+  }
+  return <section className="pt-card"><h2>Business</h2>
+    <p className="pt-muted">Status: <span className="pt-badge">{me.vendor.status.replace("_", " ")}</span> · Role: {me.role} ·
+      Contract: {me.vendor.contractSigned ? "signed ✓" : "not signed"} · Email: {me.vendor.email}</p>
+    {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
+    <form className="pt-form" onSubmit={save}>
+      <label>Business name<input required value={f.businessName} onChange={set("businessName")} /></label>
+      <div className="pt-row">
+        <label>Category<input value={f.category} onChange={set("category")} /></label>
+        <label>Mobile<input value={f.mobile} onChange={set("mobile")} /></label>
+      </div>
+      <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
+      <button className="pt-btn">Save business profile</button>
+    </form>
+    <p className="pt-muted">Branches, hours, documents, staff/API and payout details land in the next portal step. Payout details are never shown in plain text.</p>
+  </section>;
+}
