@@ -156,7 +156,7 @@ function Today() {
   </>;
 }
 
-const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "" };
+const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "" };
 
 function Offers() {
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
@@ -168,7 +168,7 @@ function Offers() {
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
       quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
-      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "" });
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function save(publish: boolean) {
@@ -178,7 +178,7 @@ function Offers() {
       quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
-      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, publish };
+      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, photoUrl: f.photoUrl.trim(), publish };
     try {
       const r = editing ? await patch<any>(`/vendor/offers/${editing}`, body) : await post<any>("/vendor/offers", body);
       setMsg(`Saved — status ${r.offer.status}${r.offer.pausedReason ? `: ${r.offer.pausedReason}` : ""}`);
@@ -206,6 +206,9 @@ function Offers() {
             <option value="full_prepay">Full prepay via SaveGara</option></select></label>
           {f.paymentMode === "token" && <label>Token amount (NPR)<input type="number" min="1" value={f.token} onChange={set("token")} /></label>}
         </div>
+        <label>Photo URL (https, optional)<input type="url" value={f.photoUrl} onChange={set("photoUrl")} placeholder="https://…/massage.jpg" /></label>
+        <p className="pt-muted">Paste a direct https image link for now. Direct photo upload from phone comes with the R2 media bucket — no bucket is connected yet, so there is no file picker yet.</p>
+        {f.photoUrl.trim().startsWith("https://") && <img src={f.photoUrl.trim()} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />}
         <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
         <label>Terms / inclusions (required)<textarea required rows={3} value={f.terms} onChange={set("terms")} placeholder="60-minute massage, towel and tea included. One per customer." /></label>
         <label>Redemption method (required)<textarea required rows={2} value={f.redemption} onChange={set("redemption")} placeholder="Show Wallet code at reception; we verify and redeem it." /></label>
@@ -222,6 +225,7 @@ function Offers() {
       {offers.data?.offers.length ? <div className="pt-list">{offers.data.offers.map((o) => (
         <article className="pt-item" key={o.id}>
           <div className="pt-flex"><strong>{o.title}</strong><span className={`pt-badge ${o.status === "live" ? "" : "warn"}`}>{o.status}</span></div>
+          {(o.photoUrl || o.imageUrl) && <img src={o.photoUrl || o.imageUrl} alt="" style={{ width: "100%", maxHeight: 160, objectFit: "cover", borderRadius: 12 }} />}
           <p className="pt-muted"><s>{npr(o.normalPricePaisa)}</s> <strong>{npr(o.dealPricePaisa)}</strong> · {o.quantityLeft}/{o.quantityTotal} left · {o.paymentMode.replaceAll("_", " ")}</p>
           {o.status !== "live" && <p className="pt-alert">Not live yet — {o.pausedReason ?? "paused"}. <button className="pt-btn-ghost" onClick={() => edit(o)}>Fix</button></p>}
           <button className="pt-btn-ghost" onClick={() => edit(o)}>Edit</button>
