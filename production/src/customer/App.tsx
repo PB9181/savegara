@@ -9,7 +9,6 @@ import {
 } from "../shared/api";
 
 type Tab = "home" | "deals" | "rewards" | "wallet" | "profile";
-type Surface = "customer" | "vendor" | "nexus";
 
 const QUICK_FILTERS = [
   { id: "trending", label: "Trending" },
@@ -19,7 +18,8 @@ const QUICK_FILTERS = [
 ] as const;
 
 export default function App() {
-  const [surface, setSurface] = useState<Surface>("customer");
+  const goVendor = () => { window.location.href = "/vendor"; };
+  const goNexus = () => { window.location.href = "/nexus"; };
   const [tab, setTab] = useState<Tab>("home");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -42,29 +42,6 @@ export default function App() {
 
   const deals = useMemo(() => result?.deals ?? [], [result]);
 
-  if (surface !== "customer") {
-    return (
-      <main className="sg-shell">
-        <header className="sg-header">
-          <button className="sg-logo" onClick={() => setSurface("customer")}>
-            <span className="sg-logo-mark">S</span> SaveGara
-          </button>
-        </header>
-        <section className="sg-panel">
-          <h1>{surface === "vendor" ? "Vendor Portal" : "Nexus Super Admin"}</h1>
-          <p>
-            {surface === "vendor"
-              ? "Vendors operate their own business here: Today bookings, offers, sales peak/off-peak, money and staff/API. Full portal lands in the next production step — this is the entry placeholder, no fake data."
-              : "Nexus governs by exception: onboarding approval, CRM, money/payout queue, trust, API monitoring, audit and secure vendor takeover. Full Nexus lands in the next production step — this is the entry placeholder, no fake data."}
-          </p>
-          <button className="sg-btn-primary" onClick={() => setSurface("customer")}>
-            Back to customer app
-          </button>
-        </section>
-      </main>
-    );
-  }
-
   return (
     <main className="sg-shell">
       <header className="sg-header">
@@ -72,8 +49,8 @@ export default function App() {
           <span className="sg-logo-mark">S</span> SaveGara
         </button>
         <nav className="sg-header-links">
-          <button onClick={() => setSurface("vendor")}>Vendor Portal</button>
-          <button onClick={() => setSurface("nexus")}>Nexus Admin</button>
+          <button onClick={goVendor}>Vendor Portal</button>
+          <button onClick={goNexus}>Nexus Admin</button>
           <button onClick={() => setTab("profile")}>Profile</button>
         </nav>
       </header>
@@ -164,7 +141,7 @@ export default function App() {
                 </p>
                 <button
                   className="sg-btn-primary"
-                  onClick={() => setSurface("vendor")}
+                  onClick={goVendor}
                 >
                   Join as Vendor
                 </button>
@@ -250,10 +227,10 @@ export default function App() {
             screen is an honest placeholder — nothing is saved.
           </p>
           <div className="sg-row">
-            <button className="sg-btn-primary" onClick={() => setSurface("vendor")}>
+            <button className="sg-btn-primary" onClick={goVendor}>
               Vendor Portal
             </button>
-            <button className="sg-btn-ghost" onClick={() => setSurface("nexus")}>
+            <button className="sg-btn-ghost" onClick={goNexus}>
               Nexus Admin
             </button>
           </div>
@@ -263,7 +240,7 @@ export default function App() {
       <footer className="sg-footer">
         <p>© SaveGara · savegara.com · Kathmandu Valley first</p>
         <nav>
-          <button onClick={() => setSurface("vendor")}>Sell on SaveGara</button>
+          <button onClick={goVendor}>Sell on SaveGara</button>
           <button onClick={() => setTab("profile")}>Help &amp; privacy</button>
         </nav>
       </footer>
