@@ -1,0 +1,30 @@
+# Cloudflare Workers config TEMPLATE. Copy to wrangler.toml and fill in
+# account-specific IDs locally / in Cloudflare. No secrets in this file:
+# provider keys are set with `wrangler secret put <NAME>`.
+
+name = "savegara-api"
+main = "src/server/index.ts"
+compatibility_date = "2026-12-25"
+workers_dev = true
+
+# D1 database (create with: wrangler d1 create savegara)
+[[d1_databases]]
+binding = "DB"
+database_name = "savegara"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# R2 bucket for photos/video/documents (wrangler r2 bucket create savegara-media)
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "savegara-media"
+
+[vars]
+APP_ENV = "production"
+APP_BASE_URL = "https://savegara.com"
+
+# Custom domains are attached in the Cloudflare dashboard:
+#   savegara.com        -> Pages (customer PWA / coming-soon until cutover)
+#   app.savegara.com    -> Pages (customer PWA)
+#   vendor.savegara.com -> Pages (Vendor Portal)   [planned]
+#   nexus.savegara.com  -> Pages (Nexus Admin)     [planned]
+#   api.savegara.com    -> this Worker             [planned]
