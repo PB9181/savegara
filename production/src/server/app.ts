@@ -934,6 +934,414 @@ app.post("/api/v1/nexus/vendors/:id/approve", requireKind("nexus"), async (c) =>
   return c.json({ ok: true, vendor: { id: vendor.id, status: "active" } });
 });
 
+
+// ---------------------------------------------------------------- password change / reset
+// No email/SMS provider is connected yet, so there is deliberately NO
+// "reset link by email" flow and nothing here pretends to send one.
+// - Signed in: change password with current password (all three kinds).
+// - Forgot vendor/customer/Nexus-team: a Nexus Super Admin verifies identity
+//   out of band, issues a one-time token (shown once in Nexus, SHA-256 hash
+//   only in D1, 30-minute expiry, single use, max 5 attempts), and gives it
+//   to the account holder through a trusted channel.
+// - Forgot sole Nexus owner: break-glass with a temporarily re-added
+//   SETUP_TOKEN Cloudflare secret (only someone with Cloudflare access can
+//   set it), then delete the secret again.
+// Reset/change revokes other sessions; reset revokes all sessions and does
+// not auto sign in. Tokens/passwords are never logged or stored plain.
+// Requires database/migrations/005-password-reset.sql on live D1 for tokens.
+type PasswordKind = "customer" | "vendor" | "nexus";
+interface PasswordAccount {
+  kind: PasswordKind; id: string; vendorId?: string; name: string;
+  email?: string | null; mobile?: string | null; role?: string;
+  businessName?: string; passwordHash: string | null;
+}
+const RESET_TOKEN_MINUTES = 30;
+const RESET_MAX_ATTEMPTS = 5;
+
+function noStore(c: AppContext) { c.header("Cache-Control", "no-store"); }
+function passwordMinLength(kind: PasswordKind) { return kind === "nexus" ? 12 : 8; }
+
+async function passwordAccountById(db: D1Database, kind: PasswordKind, id: string): Promise<PasswordAccount | null> {
+  if (kind === "customer") {
+    const u = await first<any>(db, "SELECT * FROM users WHERE id=? AND status='active' AND deleted_at IS NULL", id);
+    return u ? { kind, id: u.id, name: u.name, email: u.email, mobile: u.mobile, passwordHash: u.password_hash } : null;
+  }
+  if (kind === "vendor") {
+    const st = await first<any>(db,
+      `SELECT vs.*, v.business_name FROM vendor_staff vs JOIN vendors v ON v.id=vs.vendor_id
+       WHERE vs.id=? AND vs.status='active' AND v.deleted_at IS NULL`, id);
+    return st ? { kind, id: st.id, vendorId: st.vendor_id, name: st.name, email: st.email,
+      role: st.role, businessName: st.business_name, passwordHash: st.password_hash } : null;
+  }
+  const n = await first<any>(db, "SELECT * FROM nexus_users WHERE id=? AND status='active'", id);
+  return n ? { kind, id: n.id, name: n.name, email: n.email, role: n.role, passwordHash: n.password_hash } : null;
+}
+
+async function passwordAccountByIdentifier(db: D1Database, kind: PasswordKind, identifier: string): Promise<PasswordAccount | null> {
+  const ident = identifier.trim();
+  if (kind === "customer") {
+    const u = await first<any>(db,
+      "SELECT * FROM users WHERE (mobile=? OR email=?) AND status='active' AND deleted_at IS NULL",
+      ident.replace(/[\s-]/g, ""), ident.toLowerCase());
+    return u ? passwordAccountById(db, kind, u.id) : null;
+  }
+  if (kind === "vendor") {
+    const st = await first<any>(db,
+      `SELECT vs.id FROM vendor_staff vs JOIN vendors v ON v.id=vs.vendor_id
+       WHERE vs.email=? AND vs.status='active' AND v.deleted_at IS NULL ORDER BY vs.created_at`, ident.toLowerCase());
+    return st ? passwordAccountById(db, kind, st.id) : null;
+  }
+  const n = await first<any>(db, "SELECT id FROM nexus_users WHERE email=? AND status='active'", ident.toLowerCase());
+  return n ? passwordAccountById(db, kind, n.id) : null;
+}
+
+function identifierMatches(account: PasswordAccount, identifier: string): boolean {
+  const ident = identifier.trim();
+  if (account.kind === "customer")
+    return ident.replace(/[\s-]/g, "") === (account.mobile ?? "") || ident.toLowerCase() === (account.email ?? "");
+  return ident.toLowerCase() === (account.email ?? "");
+}
+
+/** 20 Crockford-base32 chars = 100 bits, grouped for reading over the phone. */
+function newResetToken(): string {
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const bytes = new Uint8Array(20);
+  crypto.getRandomValues(bytes);
+  const raw = [...bytes].map((b) => alphabet[b % 32]).join("");
+  return `SGPR-${raw.slice(0, 5)}-${raw.slice(5, 10)}-${raw.slice(10, 15)}-${raw.slice(15)}`;
+}
+function normaliseResetToken(token: string): string {
+  const raw = token.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^SGPR/, "");
+  return `SGPR-${raw}`;
+}
+
+async function resetTableReady(db: D1Database): Promise<boolean> {
+  try {
+    const row = await first<any>(db,
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='password_reset_tokens'");
+    return !!row;
+  } catch { return false; }
+}
+function migrationRequired(c: AppContext) {
+  return c.json({ error: "migration_required",
+    message: "Password reset tokens need migration 005-password-reset.sql run once in D1 Studio (Run all in sequence)." }, 503);
+}
+
+async function revokeAccountSessions(db: D1Database, account: PasswordAccount, exceptSessionId?: string): Promise<number> {
+  const column = account.kind === "customer" ? "user_id" : account.kind === "vendor" ? "vendor_staff_id" : "nexus_user_id";
+  const res: any = await run(db,
+    `UPDATE sessions SET revoked_at=? WHERE ${column}=? AND revoked_at IS NULL AND (? IS NULL OR id<>?)`,
+    nowIso(), account.id, exceptSessionId ?? null, exceptSessionId ?? null);
+  return res?.meta?.changes ?? 0;
+}
+async function invalidateResetTokens(db: D1Database, account: PasswordAccount, exceptId?: string) {
+  try {
+    await run(db,
+      `UPDATE password_reset_tokens SET invalidated_at=?
+       WHERE account_kind=? AND account_id=? AND used_at IS NULL AND invalidated_at IS NULL
+         AND (? IS NULL OR id<>?)`,
+      nowIso(), account.kind, account.id, exceptId ?? null, exceptId ?? null);
+  } catch { /* migration 005 not run yet: password change must still work */ }
+}
+async function setAccountPassword(db: D1Database, account: PasswordAccount, newPassword: string) {
+  const table = account.kind === "customer" ? "users" : account.kind === "vendor" ? "vendor_staff" : "nexus_users";
+  await run(db, `UPDATE ${table} SET password_hash=?, updated_at=? WHERE id=?`,
+    await hashPassword(newPassword), nowIso(), account.id);
+}
+async function passwordAudit(db: D1Database, actorKind: string, actorId: string, action: string,
+  account: PasswordAccount, reason: string | null, details?: unknown) {
+  await run(db,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, reason, details_json, vendor_visible, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId("aud"), actorKind, actorId, action,
+    account.kind === "customer" ? "user" : account.kind === "vendor" ? "vendor_staff" : "nexus_user",
+    account.id, account.vendorId ?? null, reason,
+    details ? JSON.stringify(details) : null,
+    account.kind === "vendor" ? 1 : 0, nowIso());
+}
+async function notifyPassword(db: D1Database, account: PasswordAccount, title: string, body: string) {
+  if (account.kind === "customer") await notify(db, "customer", account.id, "password_security", title, body, "user", account.id);
+  else if (account.kind === "vendor") await notify(db, "vendor", account.vendorId!, "password_security", title, body, "vendor", account.vendorId);
+  else await notify(db, "nexus", "nexus", "password_security", title, body, "nexus_user", account.id);
+}
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8).max(128),
+});
+app.post("/api/v1/auth/password/change", async (c) => {
+  noStore(c);
+  const s = c.get("session");
+  if (!s) return c.json({ error: "unauthorized", message: "Sign in required" }, 401);
+  const input = await body(c, changePasswordSchema);
+  if (isResponse(input)) return input;
+  const accountId = s.kind === "customer" ? s.userId! : s.kind === "vendor" ? s.vendorStaffId! : s.nexusUserId!;
+  const account = await passwordAccountById(c.env.DB, s.kind, accountId);
+  if (!account) return c.json({ error: "not_found", message: "Account not found" }, 404);
+  if (s.kind === "vendor") {
+    // A Nexus takeover session acts as the vendor owner: it must never be
+    // able to change the vendor's password, even if it knew the current one.
+    const takeover = await first<any>(c.env.DB,
+      "SELECT id FROM takeover_sessions WHERE session_id=? AND ended_at IS NULL", s.sessionId).catch(() => null);
+    if (takeover) return c.json({ error: "forbidden", message: "Password cannot be changed during Nexus takeover" }, 403);
+  }
+  if (input.newPassword.length < passwordMinLength(s.kind))
+    return c.json({ error: "validation", message: `New password must be ${passwordMinLength(s.kind)}+ characters` }, 422);
+  if (!(await verifyPassword(input.currentPassword, account.passwordHash)))
+    return c.json({ error: "unauthorized", message: "Current password is wrong" }, 401);
+  if (await verifyPassword(input.newPassword, account.passwordHash))
+    return c.json({ error: "validation", message: "New password must be different from the current password" }, 422);
+  await setAccountPassword(c.env.DB, account, input.newPassword);
+  const revoked = await revokeAccountSessions(c.env.DB, account, s.sessionId);
+  await invalidateResetTokens(c.env.DB, account);
+  await passwordAudit(c.env.DB, s.kind, account.id, "password_changed", account, null, { otherSessionsRevoked: revoked });
+  await notifyPassword(c.env.DB, account, "Your SaveGara password was changed",
+    "If this was not you, contact SaveGara support immediately. Other signed-in sessions were signed out.");
+  await activity(c.env.DB, s.kind, account.id, "password_changed",
+    account.kind === "vendor" ? "vendor" : "user", account.vendorId ?? account.id, "Password changed");
+  return c.json({ ok: true, otherSessionsRevoked: revoked,
+    message: "Password changed ✓ Other signed-in sessions were signed out." });
+});
+
+const resetRequestSchema = z.object({
+  kind: z.enum(["customer", "vendor"]),
+  identifier: z.string().trim().min(3).max(160),
+  contactNote: z.string().trim().max(500).optional(),
+});
+app.post("/api/v1/auth/password-reset/request", async (c) => {
+  noStore(c);
+  const input = await body(c, resetRequestSchema);
+  if (isResponse(input)) return input;
+  const account = await passwordAccountByIdentifier(c.env.DB, input.kind, input.identifier);
+  if (account) {
+    const subject = `Password reset request (${input.kind})`;
+    const recent = await first<any>(c.env.DB,
+      `SELECT id FROM support_tickets WHERE subject=? AND status IN ('open','in_progress')
+         AND ((? IS NOT NULL AND user_id=?) OR (? IS NOT NULL AND vendor_id=?))
+         AND created_at > ? ORDER BY created_at DESC`,
+      subject,
+      input.kind === "customer" ? account.id : null, account.id,
+      input.kind === "vendor" ? account.vendorId : null, account.vendorId ?? null,
+      new Date(Date.now() - 24 * 3600_000).toISOString());
+    if (!recent) {
+      const ticketId = newId("tkt");
+      const now = nowIso();
+      await run(c.env.DB,
+        `INSERT INTO support_tickets (id, user_id, vendor_id, source, subject, body, status, created_at, updated_at)
+         VALUES (?, ?, ?, 'in_app', ?, ?, 'open', ?, ?)`,
+        ticketId,
+        input.kind === "customer" ? account.id : null,
+        input.kind === "vendor" ? account.vendorId : null,
+        subject,
+        `Identifier entered: ${input.identifier}\nHow Nexus can reach / verify them: ${input.contactNote || "not provided"}\n` +
+        "No email/SMS provider is connected, so no reset email was sent. Nexus: verify identity out of band " +
+        "(never ask for their current password), then issue a one-time reset token from CRM/Customers and give it " +
+        "through a trusted channel. It expires in 30 minutes.",
+        now, now);
+      await notify(c.env.DB, "nexus", "nexus", "password_reset_request",
+        `Password reset requested (${input.kind})`,
+        "Verify identity out of band, then issue a one-time token. No email was sent — provider not connected.",
+        "support_ticket", ticketId);
+    }
+  }
+  // Same answer whether or not the account exists: no account enumeration.
+  return c.json({ ok: true,
+    message: "If that account exists, your request was recorded for Nexus. No reset email/SMS was sent — " +
+      "that provider is not connected yet. Nexus must verify your identity and give you a one-time reset token " +
+      "(valid 30 minutes). Never share your current password with anyone." }, 202);
+});
+
+const resetRedeemSchema = z.object({
+  kind: z.enum(["customer", "vendor", "nexus"]),
+  identifier: z.string().trim().min(3).max(160),
+  token: z.string().trim().min(10).max(80),
+  newPassword: z.string().min(8).max(128),
+});
+app.post("/api/v1/auth/password-reset/redeem", async (c) => {
+  noStore(c);
+  const input = await body(c, resetRedeemSchema);
+  if (isResponse(input)) return input;
+  if (input.newPassword.length < passwordMinLength(input.kind))
+    return c.json({ error: "validation", message: `New password must be ${passwordMinLength(input.kind)}+ characters` }, 422);
+  if (!(await resetTableReady(c.env.DB))) return migrationRequired(c);
+  const invalid = () => c.json({ error: "invalid_or_expired_token",
+    message: "Reset token is invalid, expired or already used. Ask Nexus for a new one." }, 400);
+  const tokenHash = await sha256Hex(normaliseResetToken(input.token));
+  const row = await first<any>(c.env.DB, "SELECT * FROM password_reset_tokens WHERE token_hash=?", tokenHash);
+  if (!row) {
+    // Wrong token for a real account burns one attempt on its live token.
+    const account = await passwordAccountByIdentifier(c.env.DB, input.kind, input.identifier);
+    if (account) {
+      const live = await first<any>(c.env.DB,
+        `SELECT id, attempts FROM password_reset_tokens WHERE account_kind=? AND account_id=?
+           AND used_at IS NULL AND invalidated_at IS NULL AND expires_at>? ORDER BY created_at DESC`,
+        account.kind, account.id, nowIso());
+      if (live) {
+        const attempts = (live.attempts ?? 0) + 1;
+        await run(c.env.DB,
+          "UPDATE password_reset_tokens SET attempts=?, invalidated_at=? WHERE id=?",
+          attempts, attempts >= RESET_MAX_ATTEMPTS ? nowIso() : null, live.id);
+      }
+    }
+    return invalid();
+  }
+  const account = row.account_kind === input.kind
+    ? await passwordAccountById(c.env.DB, input.kind, row.account_id) : null;
+  if (!account || !identifierMatches(account, input.identifier) ||
+      row.used_at || row.invalidated_at || row.expires_at <= nowIso() ||
+      (row.attempts ?? 0) >= RESET_MAX_ATTEMPTS) {
+    if (account && !row.used_at && !row.invalidated_at) {
+      const attempts = (row.attempts ?? 0) + 1;
+      await run(c.env.DB, "UPDATE password_reset_tokens SET attempts=?, invalidated_at=? WHERE id=?",
+        attempts, attempts >= RESET_MAX_ATTEMPTS ? nowIso() : null, row.id);
+    }
+    return invalid();
+  }
+  if (await verifyPassword(input.newPassword, account.passwordHash))
+    return c.json({ error: "validation", message: "New password must be different from the old password" }, 422);
+  // Atomic single-use consume: only one concurrent redeem can win.
+  const consumed: any = await run(c.env.DB,
+    `UPDATE password_reset_tokens SET used_at=? WHERE id=? AND token_hash=?
+       AND used_at IS NULL AND invalidated_at IS NULL AND expires_at>? AND attempts<?`,
+    nowIso(), row.id, tokenHash, nowIso(), RESET_MAX_ATTEMPTS);
+  if ((consumed?.meta?.changes ?? 0) !== 1) return invalid();
+  await setAccountPassword(c.env.DB, account, input.newPassword);
+  const revoked = await revokeAccountSessions(c.env.DB, account);
+  await invalidateResetTokens(c.env.DB, account, row.id);
+  await passwordAudit(c.env.DB, account.kind, account.id, "password_reset_redeemed", account, null,
+    { method: "nexus_one_time_token", sessionsRevoked: revoked });
+  await notifyPassword(c.env.DB, account, "Your SaveGara password was reset",
+    "Sign in with your new password. If this was not you, contact SaveGara support immediately.");
+  await activity(c.env.DB, account.kind, account.id, "password_reset",
+    account.kind === "vendor" ? "vendor" : "user", account.vendorId ?? account.id, "Password reset with one-time token");
+  return c.json({ ok: true, sessionsRevoked: revoked,
+    message: "Password reset ✓ Sign in with your new password. All previous sessions were signed out." });
+});
+
+async function issueResetToken(c: AppContext, account: PasswordAccount, reason: string) {
+  noStore(c);
+  if (!(await resetTableReady(c.env.DB))) return migrationRequired(c);
+  const latest = await first<any>(c.env.DB,
+    `SELECT created_at FROM password_reset_tokens WHERE account_kind=? AND account_id=?
+     ORDER BY created_at DESC`, account.kind, account.id);
+  if (latest && Date.now() - Date.parse(latest.created_at) < 60_000)
+    return c.json({ error: "rate_limited", message: "A reset token was just issued for this account. Wait 60 seconds before issuing another." }, 429);
+  await invalidateResetTokens(c.env.DB, account);
+  const plain = newResetToken();
+  const expiresAt = new Date(Date.now() + RESET_TOKEN_MINUTES * 60_000).toISOString();
+  await run(c.env.DB,
+    `INSERT INTO password_reset_tokens
+       (id, account_kind, account_id, vendor_id, token_hash, created_by_nexus_id, reason, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId("prt"), account.kind, account.id, account.vendorId ?? null,
+    await sha256Hex(normaliseResetToken(plain)), c.get("session")!.nexusUserId, reason, expiresAt, nowIso());
+  await passwordAudit(c.env.DB, "nexus", c.get("session")!.nexusUserId!, "password_reset_token_issued", account, reason,
+    { expiresAt, method: "nexus_one_time_token" });
+  await notifyPassword(c.env.DB, account, "A password reset token was issued for your account",
+    `Nexus issued a one-time reset token (valid ${RESET_TOKEN_MINUTES} minutes) after an identity check. ` +
+    "If you did not ask for this, contact SaveGara support and do not use any token anyone gives you.");
+  await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId!, "password_reset_token_issued",
+    account.kind === "vendor" ? "vendor" : "user", account.vendorId ?? account.id,
+    `Reset token issued (${account.kind})`);
+  return c.json({ ok: true, resetToken: plain, expiresAt, expiresInMinutes: RESET_TOKEN_MINUTES,
+    account: { kind: account.kind, id: account.id, name: account.name, email: account.email ?? null,
+      mobile: account.mobile ?? null, vendorId: account.vendorId ?? null,
+      businessName: account.businessName ?? null, role: account.role ?? null },
+    warning: "Shown once only — it cannot be shown again. Give it only to the identity-verified account holder " +
+      "through a trusted channel. It expires in 30 minutes and works once." }, 201);
+}
+const issueTokenSchema = z.object({
+  reason: z.string().trim().min(5).max(500),
+  identityVerified: z.literal(true, { message: "Confirm you verified their identity out of band" }),
+  staffId: z.string().trim().min(1).max(128).optional(),
+});
+function superAdminOnly(c: AppContext) {
+  return c.get("session")!.nexusRole === "nexus_super_admin"
+    ? null
+    : c.json({ error: "forbidden", message: "Nexus Super Admin only" }, 403);
+}
+app.post("/api/v1/nexus/vendors/:id/password-reset-token", requireKind("nexus"), async (c) => {
+  const denied = superAdminOnly(c); if (denied) return denied;
+  const input = await body(c, issueTokenSchema);
+  if (isResponse(input)) return input;
+  const vendorId = c.req.param("id")!;
+  let staffId = input.staffId;
+  if (!staffId) {
+    const owner = await first<any>(c.env.DB,
+      "SELECT id FROM vendor_staff WHERE vendor_id=? AND role='owner' AND status='active' ORDER BY created_at", vendorId);
+    staffId = owner?.id;
+  }
+  const account = staffId ? await passwordAccountById(c.env.DB, "vendor", staffId) : null;
+  if (!account || account.vendorId !== vendorId)
+    return c.json({ error: "not_found", message: "Vendor staff account not found" }, 404);
+  return issueResetToken(c, account, input.reason);
+});
+app.post("/api/v1/nexus/customers/:id/password-reset-token", requireKind("nexus"), async (c) => {
+  const denied = superAdminOnly(c); if (denied) return denied;
+  const input = await body(c, issueTokenSchema);
+  if (isResponse(input)) return input;
+  const account = await passwordAccountById(c.env.DB, "customer", c.req.param("id")!);
+  if (!account) return c.json({ error: "not_found", message: "Customer not found" }, 404);
+  return issueResetToken(c, account, input.reason);
+});
+app.post("/api/v1/nexus/users/:id/password-reset-token", requireKind("nexus"), async (c) => {
+  const denied = superAdminOnly(c); if (denied) return denied;
+  const input = await body(c, issueTokenSchema);
+  if (isResponse(input)) return input;
+  if (c.req.param("id") === c.get("session")!.nexusUserId)
+    return c.json({ error: "forbidden",
+      message: "You cannot issue a reset token for yourself. Change your password while signed in, ask another Super Admin, or use break-glass if locked out." }, 403);
+  const account = await passwordAccountById(c.env.DB, "nexus", c.req.param("id")!);
+  if (!account) return c.json({ error: "not_found", message: "Nexus user not found" }, 404);
+  return issueResetToken(c, account, input.reason);
+});
+app.get("/api/v1/nexus/me", requireKind("nexus"), async (c) => {
+  const account = await passwordAccountById(c.env.DB, "nexus", c.get("session")!.nexusUserId!);
+  if (!account) return c.json({ error: "not_found" }, 404);
+  return c.json({ nexus: { id: account.id, name: account.name, email: account.email, role: account.role } });
+});
+app.get("/api/v1/nexus/users", requireKind("nexus"), async (c) => {
+  const denied = superAdminOnly(c); if (denied) return denied;
+  const rows = await all<any>(c.env.DB,
+    "SELECT id, name, email, role, status, created_at FROM nexus_users ORDER BY created_at");
+  return c.json({ users: rows.map((u) => ({ id: u.id, name: u.name, email: u.email,
+    role: u.role, status: u.status, createdAt: u.created_at })) });
+});
+
+/** Sole-owner break-glass: only while a strong SETUP_TOKEN secret is
+ *  (re-)added in Cloudflare — i.e. only by someone with Cloudflare access.
+ *  Delete the secret again immediately after use. */
+app.post("/api/v1/nexus/auth/password-reset/break-glass", async (c) => {
+  noStore(c);
+  const input = await body(c, z.object({
+    email: emailSchema,
+    setupToken: z.string().min(1).max(512),
+    newPassword: z.string().min(12).max(128),
+  }));
+  if (isResponse(input)) return input;
+  if (typeof c.env.SETUP_TOKEN !== "string" || c.env.SETUP_TOKEN.length < 32)
+    return c.json({ error: "setup_not_configured",
+      message: "Break-glass is off: SETUP_TOKEN secret (32+ characters) is not configured in Cloudflare. " +
+        "Re-add it temporarily in Cloudflare Settings → Variables and Secrets, redeploy, reset, then delete it again." }, 503);
+  const [given, expected] = await Promise.all([sha256Hex(input.setupToken), sha256Hex(c.env.SETUP_TOKEN)]);
+  const account = await passwordAccountByIdentifier(c.env.DB, "nexus", input.email);
+  if (!timingSafeEqual(given, expected) || !account || account.role !== "nexus_super_admin")
+    return c.json({ error: "unauthorized", message: "Wrong email or setup token" }, 401);
+  if (await verifyPassword(input.newPassword, account.passwordHash))
+    return c.json({ error: "validation", message: "New password must be different from the old password" }, 422);
+  await setAccountPassword(c.env.DB, account, input.newPassword);
+  const revoked = await revokeAccountSessions(c.env.DB, account);
+  await invalidateResetTokens(c.env.DB, account);
+  await passwordAudit(c.env.DB, "system", "break_glass", "nexus_password_reset_break_glass", account,
+    "SETUP_TOKEN break-glass", { sessionsRevoked: revoked });
+  await notifyPassword(c.env.DB, account, "Nexus owner password reset (break-glass)",
+    "All Nexus sessions were signed out. Delete the SETUP_TOKEN secret in Cloudflare now.");
+  await activity(c.env.DB, "system", null, "nexus_password_reset_break_glass", "nexus_user", account.id,
+    "Nexus owner password reset via break-glass");
+  return c.json({ ok: true, sessionsRevoked: revoked,
+    message: "Nexus password reset ✓ Sign in with your new password, then delete the SETUP_TOKEN secret in Cloudflare and redeploy." });
+});
+
 // ---------------------------------------------------------------- Plus / rewards / chat
 // Manual-payment skeleton: customer pays eSewa/Khalti/FonePay/bank outside
 // the app, submits the transaction ID, Nexus verifies by hand. Automatic
@@ -1733,11 +2141,13 @@ app.get("/api/v1/nexus/crm/vendors/:id", requireKind("nexus"), async (c) => {
     `SELECT COUNT(*) total, SUM(status='redeemed') redeemed, COALESCE(SUM(commission_paisa),0) commission,
             COALESCE(SUM(vendor_payable_paisa),0) payable FROM claims WHERE vendor_id=?`, id);
   const auditRows = await all<any>(c.env.DB, "SELECT * FROM audit_log WHERE vendor_id=? ORDER BY created_at DESC LIMIT 50", id);
+  const staff = await all<any>(c.env.DB,
+    "SELECT id, name, email, role, status FROM vendor_staff WHERE vendor_id=? ORDER BY role='owner' DESC, created_at", id);
   return c.json({ vendor: { id: vendor.id, businessName: vendor.business_name, ownerName: vendor.owner_name,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category, status: vendor.status, createdAt: vendor.created_at },
     crm: crm ? { stage: crm.stage, assignee: crm.assignee, followUpAt: crm.follow_up_at } : { stage: "lead" },
     notes: notes.map((n: any) => ({ id: n.id, author: n.author, body: n.body, createdAt: n.created_at })),
-    deals, claims, audit: auditRows.map(mapAudit) });
+    deals, claims, staff, audit: auditRows.map(mapAudit) });
 });
 function mapAudit(a: any) {
   return { id: a.id, actorKind: a.actor_kind, actorId: a.actor_id, action: a.action, entityKind: a.entity_kind,
@@ -1876,7 +2286,9 @@ app.post("/api/v1/nexus/api-keys/:id/revoke", requireKind("nexus"), async (c) =>
 // Support + guarantee + community moderation + reported reviews
 app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
   const tickets = await all<any>(c.env.DB,
-    `SELECT t.*, u.name AS customer_name FROM support_tickets t LEFT JOIN users u ON u.id=t.user_id
+    `SELECT t.*, u.name AS customer_name, v.business_name AS vendor_name
+     FROM support_tickets t LEFT JOIN users u ON u.id=t.user_id
+     LEFT JOIN vendors v ON v.id=t.vendor_id
      ORDER BY t.created_at DESC LIMIT 100`);
   const guarantees = await all<any>(c.env.DB,
     `SELECT g.*, cl.claim_code, d.title AS deal_title, u.name AS customer_name FROM guarantee_cases g
@@ -1889,7 +2301,8 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
     `SELECT r.*, u.name AS customer_name FROM reviews r JOIN users u ON u.id=r.user_id WHERE r.status='reported'`);
   const reports = await all<any>(c.env.DB, "SELECT * FROM deal_reports WHERE status='open' ORDER BY created_at DESC").catch(() => []);
   return c.json({ tickets: tickets.map((t) => ({ id: t.id, subject: t.subject, body: t.body, transcript: t.transcript,
-      status: t.status, source: t.source, customerName: t.customer_name, createdAt: t.created_at })),
+      status: t.status, source: t.source, customerName: t.customer_name, vendorName: t.vendor_name,
+      userId: t.user_id, vendorId: t.vendor_id, createdAt: t.created_at })),
     guarantees: guarantees.map((g) => ({ id: g.id, claimCode: g.claim_code, dealTitle: g.deal_title,
       customerName: g.customer_name, reason: g.reason, status: g.status, createdAt: g.created_at })),
     communityPending: community.map(mapCommunity),
