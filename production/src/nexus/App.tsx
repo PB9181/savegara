@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when, type Notification } from "../shared/portal-api";
 
-type Tab = "overview" | "vendors" | "money";
+type Tab = "overview" | "vendors" | "money" | "rewards";
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
@@ -22,14 +22,15 @@ export default function App() {
       </header>
       <p className="pt-muted">Vendors operate. The platform governs. Automation handles repetitive work. Nexus Admin handles exceptions.</p>
       <nav className="pt-tabs" aria-label="Nexus">
-        {(["overview", "vendors", "money"] as Tab[]).map((t) => (
+        {(["overview", "vendors", "money", "rewards"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ overview: "Overview", vendors: "Vendors / CRM", money: "Money / payouts" }[t]}
+            {{ overview: "Overview", vendors: "Vendors / CRM", money: "Money / payouts", rewards: "Plus & Rewards" }[t]}
           </button>))}
       </nav>
       {tab === "overview" && <Overview />}
       {tab === "vendors" && <Vendors />}
       {tab === "money" && <Money />}
+      {tab === "rewards" && <Rewards />}
     </main>
   );
 }
@@ -178,4 +179,78 @@ function Money() {
       <p className="pt-alert">{data.note}</p>
     </>}
   </section>;
+}
+
+function Rewards() {
+  const plus = useLoad<any>("/nexus/plus/pending");
+  const rewards = useLoad<any>("/nexus/rewards");
+  const [msg, setMsg] = useState("");
+  const [title, setTitle] = useState("");
+  const [prize, setPrize] = useState("");
+  const [endsAt, setEndsAt] = useState("");
+  const [busy, setBusy] = useState("");
+  async function act(key: string, fn: () => Promise<string>) {
+    setBusy(key); setMsg("");
+    try { setMsg(await fn()); plus.reload(); rewards.reload(); }
+    catch (e: any) { setMsg(e.message); } finally { setBusy(""); }
+  }
+  return <>
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
+    <section className="pt-card"><h2>SaveGara Plus — payments to verify</h2>
+      {plus.error && <p className="pt-error">{plus.error}</p>}
+      {plus.data && <>
+        <p className="pt-muted">Active members: <strong>{plus.data.activeMembers}</strong>. {plus.data.note}</p>
+        {plus.data.pending.length ? <table className="pt-table"><thead><tr>
+          <th>Customer</th><th>Plan</th><th>Amount</th><th>Paid via</th><th>Transaction ID</th><th></th></tr></thead>
+          <tbody>{plus.data.pending.map((r: any) => <tr key={r.id}>
+            <td><strong>{r.customerName}</strong><br /><span className="pt-muted">{r.mobile}{r.email ? ` · ${r.email}` : ""}</span></td>
+            <td>{r.plan}</td><td>{npr(r.pricePaisa)}</td><td>{r.provider}</td><td>{r.transactionRef}</td>
+            <td><div className="pt-flex">
+              <button className="pt-btn" disabled={busy === r.id}
+                onClick={() => act(r.id, async () => {
+                  await post(`/nexus/plus/${r.id}/verify`, { approve: true });
+                  return `Plus activated for ${r.customerName} ✓ — customer notified, action audited.`;
+                })}>Verify &amp; activate</button>
+              <button className="pt-btn-ghost" disabled={busy === r.id}
+                onClick={() => act(r.id, async () => {
+                  await post(`/nexus/plus/${r.id}/verify`, { approve: false });
+                  return `Rejected ${r.customerName}'s payment — customer notified to re-check the transaction ID.`;
+                })}>Reject</button>
+            </div></td>
+          </tr>)}</tbody></table>
+          : <p className="pt-empty">No Plus payments waiting. Customers submit eSewa/Khalti/FonePay/bank transaction IDs in Rewards; they appear here for manual verification.</p>}
+      </>}
+    </section>
+    <section className="pt-card"><h2>Lucky draws &amp; Scratch</h2>
+      {rewards.error && <p className="pt-error">{rewards.error} — if this mentions a missing table, run database/migrations/001-rewards.sql once in D1 Studio (Run all in sequence).</p>}
+      {rewards.data && <>
+        <p className="pt-muted">Scratch plays today: <strong>{rewards.data.scratchPlaysToday}</strong>. {rewards.data.note}</p>
+        {rewards.data.draws.length ? <table className="pt-table"><thead><tr>
+          <th>Draw</th><th>Prize</th><th>Status</th><th>Entries</th><th>Winner</th><th></th></tr></thead>
+          <tbody>{rewards.data.draws.map((d: any) => <tr key={d.id}>
+            <td><strong>{d.title}</strong>{d.endsAt ? <><br /><span className="pt-muted">ends {when(d.endsAt)}</span></> : null}</td>
+            <td>{d.prizeDescription}</td><td>{d.status}</td><td>{d.entries}</td>
+            <td>{d.winnerName ?? "—"}</td>
+            <td>{d.status !== "drawn" && <button className="pt-btn" disabled={busy === d.id}
+              onClick={() => act(d.id, async () => {
+                const r: any = await post(`/nexus/draws/${d.id}/draw-winner`, {});
+                return `Winner: ${r.winner.name} (from ${r.entries} entries) 🎉 — notified in-app. Arrange the real prize.`;
+              })}>Draw winner</button>}</td>
+          </tr>)}</tbody></table>
+          : <p className="pt-empty">No draws yet — create the first real sponsored draw below.</p>}
+      </>}
+      <form className="pt-form" onSubmit={(e) => { e.preventDefault();
+        void act("create", async () => {
+          await post("/nexus/draws", { title, prizeDescription: prize,
+            ...(endsAt ? { endsAt: new Date(endsAt).toISOString() } : {}) });
+          setTitle(""); setPrize(""); setEndsAt("");
+          return "Lucky draw created and open ✓ — customers enter free in Rewards.";
+        }); }}>
+        <label>New draw title<input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Kathmandu Launch Draw" /></label>
+        <label>Real prize (only what you will actually give)<input required value={prize} onChange={(e) => setPrize(e.target.value)} placeholder="e.g. Free spa session at Thamel Spa" /></label>
+        <label>Ends (optional)<input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
+        <button className="pt-btn" disabled={busy === "create"}>{busy === "create" ? "Creating…" : "Create open draw"}</button>
+      </form>
+    </section>
+  </>;
 }
