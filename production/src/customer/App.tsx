@@ -289,8 +289,8 @@ function DealCard({
   return (
     <article className="sg-deal-card">
       <div className="sg-deal-media">
-        {deal.imageUrl ? (
-          <img src={deal.imageUrl} alt="" loading="lazy" />
+        {(deal.photoUrl || deal.imageUrl) ? (
+          <img src={deal.photoUrl || deal.imageUrl} alt={deal.title} loading="lazy" />
         ) : (
           <span className="sg-deal-media-fallback" aria-hidden>
             🎟️
@@ -343,6 +343,7 @@ function DealDetail({ deal, onClose }: { deal: Deal; onClose: () => void }) {
         <button className="sg-sheet-close" onClick={onClose} aria-label="Close">
           ✕
         </button>
+        {(deal.photoUrl || deal.imageUrl) && <img src={deal.photoUrl || deal.imageUrl} alt={deal.title} style={{ width: "100%", maxHeight: 280, objectFit: "cover", borderRadius: 16, marginBottom: 12 }} />}
         <h2>{deal.title}</h2>
         <p className="sg-muted">
           {deal.vendorName} · {deal.area}, {deal.city}
