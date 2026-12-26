@@ -24,6 +24,28 @@ function makeD1(seed = true) {
   return { prepare, batch: async (stmts: any[]) => Promise.all(stmts.map((s) => s.run())) } as unknown as D1Database;
 }
 
+/** Minimal in-memory R2 adapter for local tests only. */
+function makeR2() {
+  const objects = new Map<string, { bytes: Uint8Array; contentType?: string }>();
+  return {
+    objects,
+    async put(key: string, value: any, opts?: any) {
+      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+      objects.set(key, { bytes, contentType: opts?.httpMetadata?.contentType });
+      return { key, size: bytes.length };
+    },
+    async get(key: string) {
+      const o = objects.get(key);
+      if (!o) return null;
+      return {
+        body: o.bytes, size: o.bytes.length, httpEtag: `"${key}-${o.bytes.length}"`,
+        httpMetadata: { contentType: o.contentType },
+      };
+    },
+    async delete(key: string) { objects.delete(key); },
+  } as unknown as R2Bucket & { objects: Map<string, any> };
+}
+
 let DB: D1Database;
 beforeAll(() => { DB = makeD1(); });
 
@@ -320,5 +342,92 @@ describe("Nexus owner bootstrap (one-time setup)", () => {
     r = await req("/api/v1/nexus/setup", { db, method: "POST", env: { SETUP_TOKEN: TOKEN },
       body: { ...body, email: "second@savegara.example" } });
     expect(r.status).toBe(409);
+  });
+});
+
+describe("R2 direct offer photo upload", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const WEBP = new Uint8Array([...Buffer.from("RIFF"), 4, 0, 0, 0, ...Buffer.from("WEBP"), 1, 2]);
+
+  async function upload(db: D1Database, media: any, token: string, offerId: string,
+                        bytes: Uint8Array, name = "spa.jpg", type = "image/jpeg") {
+    const form = new FormData();
+    form.append("photo", new File([bytes as any], name, { type }));
+    const res = await app.request(`/api/v1/vendor/offers/${offerId}/photo`, {
+      method: "POST", headers: { authorization: `Bearer ${token}` }, body: form,
+    }, { DB: db, APP_ENV: "test", ...(media ? { MEDIA: media } : {}) });
+    return { status: res.status, json: await res.json() as any };
+  }
+
+  it("upload -> stored in R2 -> customer deals + /media serve it; guards hold", async () => {
+    const db = makeD1(); const media = makeR2();
+    const vendor = await req("/api/v1/vendor/auth/login", {
+      db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" },
+    });
+    const vToken = vendor.json.token;
+    const offer = await req("/api/v1/vendor/offers", {
+      db, method: "POST", token: vToken,
+      body: { title: "Photo Massage", normalPricePaisa: 450000, dealPricePaisa: 350000,
+        quantityTotal: 10, paymentMode: "pay_at_venue", publish: true,
+        termsInclusions: "60 minutes included", redemptionMethod: "Show code." },
+    });
+    const offerId = offer.json.offer.id;
+
+    // No MEDIA binding -> honest 503
+    expect((await upload(db, null, vToken, offerId, PNG, "a.png", "image/png")).status).toBe(503);
+    // Fake image (bad magic bytes, lying content-type) -> 422, nothing stored
+    const fake = await upload(db, media, vToken, offerId, new TextEncoder().encode("not an image"));
+    expect(fake.status).toBe(422); expect(media.objects.size).toBe(0);
+    // Over 5 MB -> 413
+    const big = new Uint8Array(5 * 1024 * 1024 + 1); big.set(PNG);
+    expect((await upload(db, media, vToken, offerId, big, "big.png", "image/png")).status).toBe(413);
+    // Another vendor's offer -> 403
+    const other = await req("/api/v1/vendor/auth/signup", { db, method: "POST", body: {
+      businessName: "Other Spa", ownerName: "Other Owner", email: "other@test.local", mobile: "9844444444",
+      password: "password123", contractAccepted: true, signerName: "Other Owner" } });
+    expect((await upload(db, media, other.json.token, offerId, PNG, "a.png", "image/png")).status).toBe(403);
+
+    // Real PNG (declared jpeg on purpose: sniffed type wins)
+    const up = await upload(db, media, vToken, offerId, PNG, "spa.jpg", "image/jpeg");
+    expect(up.status).toBe(201);
+    expect(up.json.photoUrl).toMatch(new RegExp(`^/media/offers/[^/]+/${offerId}/[0-9a-f-]+\\.png$`));
+    expect(media.objects.size).toBe(1);
+
+    // Customer deals list resolves the R2 key to the /media URL
+    const deals = await req("/api/v1/deals", { db });
+    const shown = deals.json.deals.find((d: any) => d.id === offerId);
+    expect(shown.photoUrl).toBe(up.json.photoUrl);
+    expect(shown.imageUrl).toBe(up.json.photoUrl);
+
+    // /media serves exact bytes with sniffed type + immutable cache
+    const served = await app.request(up.json.photoUrl, {}, { DB: db, APP_ENV: "test", MEDIA: media });
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("image/png");
+    expect(served.headers.get("cache-control")).toContain("immutable");
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(PNG);
+    // ETag revalidation + traversal/unknown keys refused
+    const etag = served.headers.get("etag")!;
+    const cached = await app.request(up.json.photoUrl,
+      { headers: { "if-none-match": etag } }, { DB: db, APP_ENV: "test", MEDIA: media });
+    expect(cached.status).toBe(304);
+    for (const bad of ["/media/../secret", "/media/offers/x/y/z.gif", "/media/offers/x/y/missing.png"]) {
+      const r = await app.request(bad, {}, { DB: db, APP_ENV: "test", MEDIA: media });
+      expect(r.status).toBe(404);
+    }
+
+    // Replace with WebP: old object deleted; edit-form PATCH round-trips /media URL
+    const up2 = await upload(db, media, vToken, offerId, WEBP, "spa.webp", "image/webp");
+    expect(up2.status).toBe(201); expect(up2.json.photoUrl).toMatch(/\.webp$/);
+    expect(media.objects.size).toBe(1);
+    const patch = await req(`/api/v1/vendor/offers/${offerId}`, {
+      db, method: "PATCH", token: vToken, body: { photoUrl: up2.json.photoUrl, publish: true } });
+    expect(patch.status).toBe(200);
+    const deals2 = await req("/api/v1/deals", { db });
+    expect(deals2.json.deals.find((d: any) => d.id === offerId).photoUrl).toBe(up2.json.photoUrl);
+
+    // JPEG sniffing too
+    const up3 = await upload(db, media, vToken, offerId, JPEG, "spa.png", "image/png");
+    expect(up3.json.photoUrl).toMatch(/\.jpg$/);
   });
 });
