@@ -1,0 +1,164 @@
+import { describe, it, expect, beforeAll } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+// @ts-ignore node:sqlite is available in Node 22.5+/24
+import { DatabaseSync } from "node:sqlite";
+import app from "../src/server/app";
+
+/** Minimal D1 adapter over node:sqlite for local tests only. */
+function makeD1() {
+  const db = new DatabaseSync(":memory:");
+  const root = join(process.cwd(), "database");
+  db.exec(readFileSync(join(root, "schema.sql"), "utf8"));
+  db.exec(readFileSync(join(root, "seed-demo.sql"), "utf8"));
+  const prepare = (sql: string) => {
+    let params: unknown[] = [];
+    const stmt = {
+      bind(...p: unknown[]) { params = p; return stmt; },
+      async first() { return db.prepare(sql).get(...(params as any[])) ?? null; },
+      async all() { return { results: db.prepare(sql).all(...(params as any[])) }; },
+      async run() { const r = db.prepare(sql).run(...(params as any[])); return { meta: { changes: Number(r.changes) } }; },
+    };
+    return stmt;
+  };
+  return { prepare, batch: async (stmts: any[]) => Promise.all(stmts.map((s) => s.run())) } as unknown as D1Database;
+}
+
+let DB: D1Database;
+beforeAll(() => { DB = makeD1(); });
+
+async function req(path: string, opts: { method?: string; body?: unknown; token?: string } = {}) {
+  const res = await app.request(path, {
+    method: opts.method ?? "GET",
+    headers: {
+      "content-type": "application/json",
+      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+    },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  }, { DB, APP_ENV: "test" });
+  return { status: res.status, json: await res.json() as any };
+}
+
+describe("SaveGara API v1", () => {
+  it("health + categories + deals list/detail with demo seed", async () => {
+    expect((await req("/api/v1/health")).json.ok).toBe(true);
+    const cats = await req("/api/v1/categories");
+    expect(cats.json.categories.some((c: any) => c.slug === "spa")).toBe(true);
+    const deals = await req("/api/v1/deals?category=spa");
+    expect(deals.json.deals).toHaveLength(1);
+    expect(deals.json.deals[0].quantityLeft).toBe(20);
+    const detail = await req("/api/v1/deals/demo_deal");
+    expect(detail.json.deal.bookableSlots).toHaveLength(2);
+    expect(detail.json.deal.bookableSlots[0].capacityLeft).toBe(4);
+  });
+
+  it("validation rejects bad signup", async () => {
+    const res = await req("/api/v1/auth/customer/signup", {
+      method: "POST", body: { name: "X", mobile: "123", password: "short", consent: false },
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("customer signup → OTP test mode → verify → claim → vendor redeem → notifications", async () => {
+    const signup = await req("/api/v1/auth/customer/signup", {
+      method: "POST",
+      body: { name: "Test Customer", mobile: "+46701234567", password: "password123", consent: true },
+    });
+    expect(signup.status).toBe(201);
+    const token = signup.json.token;
+
+    // Unverified cannot claim token deal
+    const blocked = await req("/api/v1/claims", {
+      method: "POST", token, body: { dealId: "demo_deal", slotId: "demo_slot_1", partySize: 2 },
+    });
+    expect(blocked.status).toBe(403);
+
+    const otp = await req("/api/v1/auth/otp/send", {
+      method: "POST", token, body: { destination: "+46701234567", channel: "sms" },
+    });
+    expect(otp.json.testMode).toBe(true);
+    const wrong = await req("/api/v1/auth/otp/verify", {
+      method: "POST", token, body: { destination: "+46701234567", code: "000000" === otp.json.testCode ? "111111" : "000000" },
+    });
+    expect(wrong.status).toBe(400);
+    const verified = await req("/api/v1/auth/otp/verify", {
+      method: "POST", token, body: { destination: "+46701234567", code: otp.json.testCode },
+    });
+    expect(verified.json.ok).toBe(true);
+
+    const claim = await req("/api/v1/claims", {
+      method: "POST", token, body: { dealId: "demo_deal", slotId: "demo_slot_1", partySize: 2 },
+    });
+    expect(claim.status).toBe(201);
+    expect(claim.json.claim.claimCode).toMatch(/^SG-\d{6}$/);
+    expect(claim.json.claim.quantityLeft).toBe(18);
+    expect(claim.json.claim.commissionPaisa).toBe(29980); // 10% of 2×149900
+
+    // Duplicate active claim refused
+    const dup = await req("/api/v1/claims", {
+      method: "POST", token, body: { dealId: "demo_deal", slotId: "demo_slot_2", partySize: 1 },
+    });
+    expect(dup.status).toBe(409);
+
+    // Vendor login + notification + redeem
+    const vendor = await req("/api/v1/vendor/auth/login", {
+      method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" },
+    });
+    expect(vendor.status).toBe(200);
+    const vToken = vendor.json.token;
+    const notes = await req("/api/v1/notifications", { token: vToken });
+    expect(notes.json.notifications.some((n: any) => n.kind === "claim_new")).toBe(true);
+    const redeem = await req("/api/v1/vendor/orders/redeem", {
+      method: "POST", token: vToken, body: { claimCode: claim.json.claim.claimCode },
+    });
+    expect(redeem.json.claim.status).toBe("redeemed");
+    const again = await req("/api/v1/vendor/orders/redeem", {
+      method: "POST", token: vToken, body: { claimCode: claim.json.claim.claimCode },
+    });
+    expect(again.status).toBe(409);
+    const wallet = await req("/api/v1/claims", { token });
+    expect(wallet.json.claims[0].status).toBe("redeemed");
+  });
+
+  it("vendor register pending → Nexus overview + approve", async () => {
+    const reg = await req("/api/v1/vendor/auth/signup", {
+      method: "POST",
+      body: {
+        businessName: "New Dental", ownerName: "Owner", email: "dental@test.local",
+        mobile: "9822222222", password: "password123", category: "dental",
+        area: "Baneshwor", contractAccepted: true, signerName: "Owner",
+      },
+    });
+    expect(reg.status).toBe(201);
+    expect(reg.json.vendor.status).toBe("pending_approval");
+
+    const noContract = await req("/api/v1/vendor/auth/signup", {
+      method: "POST",
+      body: {
+        businessName: "No Contract", ownerName: "Owner", email: "nc@test.local",
+        mobile: "9833333333", password: "password123", contractAccepted: false, signerName: "Owner",
+      },
+    });
+    expect(noContract.status).toBe(422);
+
+    const nexus = await req("/api/v1/nexus/auth/login", {
+      method: "POST", body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" },
+    });
+    expect(nexus.status).toBe(200);
+    const overview = await req("/api/v1/nexus/overview", { token: nexus.json.token });
+    expect(overview.json.kpis.pendingVendors).toBeGreaterThanOrEqual(1);
+    expect(overview.json.exceptions.pendingVendorApprovals.some((v: any) => v.businessName === "New Dental")).toBe(true);
+    const approve = await req(`/api/v1/nexus/vendors/${reg.json.vendor.id}/approve`, {
+      method: "POST", token: nexus.json.token, body: {},
+    });
+    expect(approve.json.vendor.status).toBe("active");
+
+    // Nexus route forbidden for customer token
+    const cust = await req("/api/v1/auth/customer/login", {
+      method: "POST", body: { identifier: "9812345678", password: "demo-customer-password" },
+    });
+    expect(cust.status).toBe(200);
+    const forbidden = await req("/api/v1/nexus/overview", { token: cust.json.token });
+    expect(forbidden.status).toBe(403);
+  });
+});
