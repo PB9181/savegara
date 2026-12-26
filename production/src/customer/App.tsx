@@ -15,6 +15,7 @@ import {
   fetchDealDetail,
   fetchDeals,
   fetchMe,
+  fetchPasswordResetStatus,
   formatNpr,
   sendOtp,
   verifyOtp,
@@ -554,6 +555,12 @@ function ForgotPassword(props: {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
+  const [emailAvailable, setEmailAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetchPasswordResetStatus()
+      .then((r) => setEmailAvailable(!!r.emailResetAvailable))
+      .catch(() => setEmailAvailable(false));
+  }, []);
   async function request() {
     setError(""); setMsg(""); setBusy("request");
     try {
@@ -574,11 +581,20 @@ function ForgotPassword(props: {
   }
   return (
     <>
-      <p className="sg-muted">
-        No reset email/SMS can be sent yet — that provider is not connected.
-        Request help below, Nexus verifies your identity, then gives you a
-        one-time token (valid 30 minutes). Never tell anyone your current password.
-      </p>
+      {emailAvailable === false ? (
+        <p className="sg-muted">
+          Reset-link email is not switched on yet, so no email can be sent.
+          Request help below, Nexus verifies your identity, then gives you a
+          one-time token (valid 30 minutes). Never tell anyone your current password.
+        </p>
+      ) : (
+        <p className="sg-muted">
+          Enter your email (or mobile, if your account has an email on file)
+          and we will email you a reset link. It works once, expires in
+          30 minutes, and you set the new password yourself.
+          Never tell anyone your current password.
+        </p>
+      )}
       {msg && <p className="sg-ok" role="status">{msg}</p>}
       {error && <p className="sg-error" role="alert">{error}</p>}
       <label>Mobile or email
@@ -591,7 +607,7 @@ function ForgotPassword(props: {
       </label>
       <button className="sg-btn-ghost" disabled={!!busy || props.identifier.trim().length < 3}
         onClick={() => void request()}>
-        {busy === "request" ? "Sending…" : "Request reset help from Nexus"}
+        {busy === "request" ? "Sending…" : emailAvailable === false ? "Request reset help from Nexus" : "Email me a reset link"}
       </button>
       <h3>I have a one-time token from Nexus</h3>
       <label>One-time reset token
