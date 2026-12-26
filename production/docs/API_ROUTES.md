@@ -38,17 +38,38 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 👤 `POST /claims/:id/guarantee` — vendor dishonoured the deal
 - 👤 `POST /bill-uploads` — bill photo for vendor-funded points cashback
 
-## Payments / Plus / Rewards
-- 👤 `POST /payments` — submit transaction ID (eSewa/Khalti/FonePay/bank)
-- 👤 `GET /plus` · `POST /plus/subscribe` · `POST /plus/promo`
-- 👤 `GET /plus/card` — rotating QR member card
-- 👤 `POST /rewards/scratch` · `POST /rewards/draw/enter`
+## Payments / Plus / Rewards — LIVE (manual-payment skeleton)
+- 🌐 `GET /plus/plans` — NPR 299/mo · 2,499/yr (site_settings `plus_prices`
+  overrides), perks, manual payment note; payment IDs only if published in
+  site_settings `payment_details`, otherwise honestly "not published yet"
+- 👤 `GET /plus/me` — membership + rotating 5-min show-&-save card code
+- 👤 `POST /plus/subscribe` {plan, provider esewa/khalti/fonepay/bank,
+  transactionRef} — pending_payment + payment pending_verification; duplicate
+  pending/txn refused; NO auto-charge, automatic checkout not connected
+- 🛡️ `GET /nexus/plus/pending` · `POST /nexus/plus/:id/verify` {approve} —
+  manual verify/reject, activates 30/365 days, notify + audit
+- Plus enforced in claims: member-only deals 403 `plus_required` for
+  non-members; member price applied for active members
+- 👤 `GET /rewards/me` — points, scratch today, open draw + my entries, Plus
+- 👤 `POST /rewards/scratch` — once/day Asia/Kathmandu; weighted points /
+  draw entry / none; points ledger; 409 if already played
+- 👤 `POST /rewards/draw/enter` — one free entry per open draw
+- 🛡️ `GET /nexus/rewards` · `POST /nexus/draws` ·
+  `POST /nexus/draws/:id/draw-winner` — random over real entries, one winner,
+  winner notified in-app, audited
+- ⚠️ Rewards tables need `database/migrations/001-rewards.sql` run once on
+  live D1 (Studio → Run all in sequence; idempotent)
+- 👤 `POST /payments` — submit transaction ID (planned, token/prepay)
+- 👤 `POST /plus/promo` — promo/trial codes (planned)
 - 👤 `GET /alerts` · `POST /alerts` — keyword/category/vendor/price-watch
 - 👤 `GET /notifications` · `POST /notifications/:id/read`
 
-## Chatbot / support
-- 🌐 `POST /chat` — Ask SaveGara, grounded in live deals/account data
-- 👤 `POST /support/tickets` — human escalation with transcript
+## Chatbot / support — LIVE (rule-based live guide, no AI model yet)
+- 🌐/👤 `POST /chat` {message} — English + Roman Nepali rules grounded in
+  live deals (cheapest/ending/keyword search), signed-in wallet/Plus/rewards;
+  returns deal cards; never invents deals/prices/prizes
+- 🌐/👤 `POST /chat/escalate` {message, transcript} — support ticket
+  (source=chatbot) + Nexus notification
 
 ## Vendor auth + onboarding
 - 🌐 `POST /vendor/auth/signup` — business, owner, email/mobile, password,
