@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, post, patch, uploadOfferPhoto, npr, toPaisa, when, type VendorMe, type Offer, type Order, type Notification } from "../shared/portal-api";
 import { CATEGORIES } from "../shared/api";
 import { Analytics, BusinessExtras, DeliverySettings } from "./Extras";
+import { PortalChangePassword, PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
 
 type Tab = "today" | "offers" | "sales" | "money" | "business";
 const CONTRACT_SECTIONS = [
@@ -47,13 +48,14 @@ export default function App() {
       {tab === "offers" && <Offers />}
       {tab === "sales" && <Analytics />}
       {tab === "money" && <Money />}
-      {tab === "business" && <><Business me={me} reload={loadMe} /><DeliverySettings /><BusinessExtras /></>}
+      {tab === "business" && <><Business me={me} reload={loadMe} /><PortalChangePassword /><DeliverySettings /><BusinessExtras /></>}
     </main>
   );
 }
 
 function Auth({ onDone }: { onDone: () => void }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
+  const [notice, setNotice] = useState("");
   const [f, setF] = useState({ businessName: "", ownerName: "", email: "", mobile: "", password: "", category: "spa", area: "", signerName: "" });
   const [ticked, setTicked] = useState<boolean[]>(CONTRACT_SECTIONS.map(() => false));
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
@@ -73,10 +75,19 @@ function Auth({ onDone }: { onDone: () => void }) {
     <main className="pt-shell"><div className="pt-auth">
       <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a></header>
       <section className="pt-card">
-        <h1>{mode === "login" ? "Vendor login" : "Join as a vendor"}</h1>
+        <h1>{mode === "login" ? "Vendor login" : mode === "register" ? "Join as a vendor" : "Forgot vendor password"}</h1>
         <p className="pt-muted">Vendors operate. The platform governs. No upfront fee; commission only where money passes through SaveGara first.</p>
+        {notice && <p className="pt-ok" role="status">{notice}</p>}
         {error && <p className="pt-error" role="alert">{error}</p>}
-        <form className="pt-form" onSubmit={submit}>
+        {mode === "forgot" && <>
+          <PortalResetRequest kind="vendor" />
+          <PortalResetRedeem kind="vendor" onDone={(identifier) => {
+            setF({ ...f, email: identifier, password: "" });
+            setMode("login");
+            setNotice("Password reset ✓ Sign in with your new password.");
+          }} />
+        </>}
+        {mode !== "forgot" && <form className="pt-form" onSubmit={submit}>
           {mode === "register" && <>
             <label>Business name<input required value={f.businessName} onChange={set("businessName")} placeholder="Thamel Spa and Sauna" /></label>
             <div className="pt-row">
@@ -88,8 +99,8 @@ function Auth({ onDone }: { onDone: () => void }) {
               <label>Area<input value={f.area} onChange={set("area")} placeholder="Thamel" /></label>
             </div>
           </>}
-          <label>Email<input required type="email" value={f.email} onChange={set("email")} /></label>
-          <label>Password<input required type="password" value={f.password} onChange={set("password")} /></label>
+          <label>Email<input required type="email" autoComplete="username" value={f.email} onChange={set("email")} /></label>
+          <label>Password<input required type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={f.password} onChange={set("password")} /></label>
           {mode === "register" && <>
             <h2>Vendor contract</h2>
             <p className="pt-muted">Draft for Nepal lawyer review. Tick every section and type the signer name — acceptance is recorded with version, hash and date.</p>
@@ -99,9 +110,11 @@ function Auth({ onDone }: { onDone: () => void }) {
             <label>Signer name<input required value={f.signerName} onChange={set("signerName")} /></label>
           </>}
           <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create vendor account"}</button>
-        </form>
+        </form>}
         <p><button className="pt-btn-ghost" onClick={() => setMode(mode === "login" ? "register" : "login")}>
-          {mode === "login" ? "New vendor? Join SaveGara" : "Already registered? Sign in"}</button></p>
+          {mode === "login" ? "New vendor? Join SaveGara" : "Already registered? Sign in"}</button>
+        {mode === "login" && <button className="pt-btn-ghost" onClick={() => setMode("forgot")}>
+          Forgot password?</button>}</p>
       </section>
     </div></main>
   );
