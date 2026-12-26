@@ -34,3 +34,5 @@ button { font: inherit; cursor: pointer; }
 .pt-flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
 .pt-empty { text-align:center; padding:28px 16px; color:var(--sg-text-muted); }
 .pt-auth { max-width:560px; margin:28px auto; }
+
+.pt-heat{display:grid;grid-template-columns:repeat(12,1fr);gap:4px}.pt-heat div{background:#0a7a4b;color:#fff;border-radius:6px;text-align:center;font-size:11px;padding:6px 0}.pt-check{display:flex;gap:6px;align-items:center}

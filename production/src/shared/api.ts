@@ -34,6 +34,8 @@ export interface Deal {
   plusOnly?: boolean;
   earlyAccess?: boolean;
   deliveryAvailable?: boolean;
+  deliveryMode?: string;
+  delivery?: { areas?: string | null; prepMinutes?: number | null; freeThresholdPaisa?: number | null };
 }
 
 export interface Category {
@@ -142,6 +144,7 @@ export interface Claim {
   quantityLeft?: number | null;
   expiresAt?: string | null;
   createdAt?: string;
+  delivery?: { partner: string; feePaisa: number; status: string; address?: string };
 }
 
 export class ApiError extends Error {
@@ -221,10 +224,18 @@ export async function fetchDealDetail(id: string): Promise<Deal> {
   return data.deal;
 }
 
-export async function createClaim(dealId: string, slotId?: string): Promise<Claim> {
-  const data = await post<{ claim: Claim }>("/claims", { dealId, ...(slotId ? { slotId } : {}), partySize: 1 });
+export interface DeliveryChoice { fulfillment: "visit" | "delivery"; deliveryPartner?: string; deliveryDistanceKm?: number; deliveryAddress?: string; deliverySpeed?: string }
+export async function createClaim(dealId: string, slotId?: string, delivery?: DeliveryChoice): Promise<Claim> {
+  const data = await post<{ claim: Claim }>("/claims", { dealId, ...(slotId ? { slotId } : {}), partySize: 1, ...(delivery ?? {}) });
   return data.claim;
 }
+export async function deliveryQuote(dealId: string, distanceKm: number, partner = "cheapest", speed = "standard") {
+  return post<any>("/delivery/quote", { dealId, distanceKm, partner, speed, quantity: 1 });
+}
+export const apiGet = <T,>(path: string) => requestJson<T>(path);
+export const apiPost = <T,>(path: string, body: unknown) => post<T>(path, body);
+export const apiPatch = <T,>(path: string, body: unknown) => requestJson<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+export const apiDelete = <T,>(path: string) => requestJson<T>(path, { method: "DELETE" });
 
 export async function fetchClaims(): Promise<Claim[]> {
   const data = await requestJson<{ claims: Claim[] }>("/claims");
