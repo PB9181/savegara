@@ -10,7 +10,7 @@ The prototype remains the blueprint; this codebase is built feature by
 feature against it and tested end to end (Vendor / Customer / Nexus)
 before any traffic moves.
 
-**Status: customer app v1 + API v1 built.** React/TypeScript/Vite
+**Status: customer app v1 + API v1 + Vendor Portal/Nexus frontend v1 built.** React/TypeScript/Vite
 customer shell (Home/Deals search, categories, filters, deal
 card/detail, Rewards, Wallet, Profile tabs, Vendor Portal/Nexus entry
 placeholders, PWA manifest) plus a Hono Workers API
@@ -25,7 +25,15 @@ and Nexus login / overview (KPIs, pending approvals, activity feed) /
 vendor approve. Auth: PBKDF2 password hashing, server-side sessions
 stored as SHA-256 token hashes, httpOnly cookie + Bearer support.
 Zod validation on every input; D1 queries match
-`database/schema.sql`. Vendor Portal/Nexus frontends are next steps.
+`database/schema.sql`. Vendor Portal (`/vendor`: login/register with seven-section contract
+acceptance, Today bookings + claim-code redeem, Offers create/list/edit
+with plain-words paused reasons, Sales from real redemptions only,
+Money held/released/paid-out, Business profile) and Nexus Super Admin
+(`/nexus`: login, overview KPIs/activity/pending approvals with
+approve, Vendor CRM list, read-only money/payout queue) are wired to
+API v1 in the same always-light design; customer header/footer route
+to them. Honest placeholders: peak/off-peak charts, takeover,
+mark-paid-out and automatic payouts land later.
 No secrets are stored here, and nothing is deployed yet.
 
 Run locally: `npm install && npm run dev` (web) ·
