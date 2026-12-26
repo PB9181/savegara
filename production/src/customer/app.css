@@ -86,3 +86,5 @@ button { font: inherit; cursor: pointer; }
 .sg-why-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px}
 .sg-faq{border-top:1px solid #e5e7eb;padding:10px 0}
 .sg-faq summary{font-weight:700;cursor:pointer}
+
+.sg-ok { background: var(--sg-primary-soft); border: 1px solid var(--sg-primary); color: var(--sg-primary-dark); border-radius: var(--sg-radius-md); padding: 10px 12px; font-weight: 600; }

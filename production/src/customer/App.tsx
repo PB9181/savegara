@@ -4,8 +4,11 @@ import {
   CATEGORIES,
   createClaim,
   deliveryQuote,
+  changeCustomerPassword,
   customerLogin,
   customerLogout,
+  redeemPasswordReset,
+  requestPasswordReset,
   customerSignup,
   discountPct,
   fetchClaims,
@@ -321,6 +324,7 @@ export default function App() {
               {!user.mobileVerified && (
                 <OtpVerify user={user} onVerified={(u) => setUser(u)} />
               )}
+              <ChangePassword />
               <div className="sg-row">
                 <button className="sg-btn-primary" onClick={() => setTab("wallet")}>
                   My Wallet
@@ -448,7 +452,7 @@ function DealCard({
 }
 
 function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
-  const [mode, setMode] = useState<"signup" | "login">("signup");
+  const [mode, setMode] = useState<"signup" | "login" | "forgot">("signup");
   const [name, setName] = useState("");
   const [mobile, setMobile] = useState("");
   const [email, setEmail] = useState("");
@@ -456,6 +460,10 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [contactNote, setContactNote] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
 
   const submit = async () => {
     setError("");
@@ -485,7 +493,25 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
         <button className={mode === "login" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("login")}>
           I have an account
         </button>
+        <button className={mode === "forgot" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("forgot")}>
+          Forgot password
+        </button>
       </div>
+      {notice && <p className="sg-ok" role="status">{notice}</p>}
+      {mode === "forgot" ? (
+        <ForgotPassword
+          identifier={mobile} setIdentifier={setMobile}
+          contactNote={contactNote} setContactNote={setContactNote}
+          resetToken={resetToken} setResetToken={setResetToken}
+          newPassword={password} setNewPassword={setPassword}
+          confirmPassword={confirmPassword} setConfirmPassword={setConfirmPassword}
+          onReset={() => {
+            setResetToken(""); setPassword(""); setConfirmPassword("");
+            setMode("login");
+            setNotice("Password reset ✓ Sign in with your new password.");
+          }}
+        />
+      ) : (<>
       {mode === "signup" && (
         <label>Your name
           <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="e.g. Prakash" />
@@ -511,6 +537,123 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
       {error && <p className="sg-error" role="alert">{error}</p>}
       <button className="sg-btn-grab" disabled={busy} onClick={() => void submit()}>
         {busy ? "Please wait…" : mode === "signup" ? "Create account & continue" : "Sign in & continue"}
+      </button>
+      </>)}
+    </div>
+  );
+}
+
+function ForgotPassword(props: {
+  identifier: string; setIdentifier: (v: string) => void;
+  contactNote: string; setContactNote: (v: string) => void;
+  resetToken: string; setResetToken: (v: string) => void;
+  newPassword: string; setNewPassword: (v: string) => void;
+  confirmPassword: string; setConfirmPassword: (v: string) => void;
+  onReset: () => void;
+}) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  async function request() {
+    setError(""); setMsg(""); setBusy("request");
+    try {
+      const r = await requestPasswordReset(props.identifier.trim(), props.contactNote.trim() || undefined);
+      setMsg(r.message);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not send the request."); }
+    finally { setBusy(""); }
+  }
+  async function redeem() {
+    setError(""); setMsg("");
+    if (props.newPassword !== props.confirmPassword) { setError("New passwords do not match."); return; }
+    setBusy("redeem");
+    try {
+      await redeemPasswordReset(props.identifier.trim(), props.resetToken.trim(), props.newPassword);
+      props.onReset();
+    } catch (e) { setError(e instanceof Error ? e.message : "Reset token is invalid or expired."); }
+    finally { setBusy(""); }
+  }
+  return (
+    <>
+      <p className="sg-muted">
+        No reset email/SMS can be sent yet — that provider is not connected.
+        Request help below, Nexus verifies your identity, then gives you a
+        one-time token (valid 30 minutes). Never tell anyone your current password.
+      </p>
+      {msg && <p className="sg-ok" role="status">{msg}</p>}
+      {error && <p className="sg-error" role="alert">{error}</p>}
+      <label>Mobile or email
+        <input value={props.identifier} onChange={(e) => props.setIdentifier(e.target.value)}
+          autoComplete="username" placeholder="98XXXXXXXX or you@example.com" />
+      </label>
+      <label>How can Nexus reach / verify you? (phone or WhatsApp)
+        <input value={props.contactNote} maxLength={500}
+          onChange={(e) => props.setContactNote(e.target.value)} placeholder="e.g. Call +977 98…" />
+      </label>
+      <button className="sg-btn-ghost" disabled={!!busy || props.identifier.trim().length < 3}
+        onClick={() => void request()}>
+        {busy === "request" ? "Sending…" : "Request reset help from Nexus"}
+      </button>
+      <h3>I have a one-time token from Nexus</h3>
+      <label>One-time reset token
+        <input value={props.resetToken} onChange={(e) => props.setResetToken(e.target.value)}
+          autoComplete="off" autoCapitalize="characters" placeholder="SGPR-XXXXX-XXXXX-XXXXX-XXXXX" />
+      </label>
+      <label>New password (8+ characters)
+        <input type="password" value={props.newPassword} autoComplete="new-password"
+          onChange={(e) => props.setNewPassword(e.target.value)} />
+      </label>
+      <label>Confirm new password
+        <input type="password" value={props.confirmPassword} autoComplete="new-password"
+          onChange={(e) => props.setConfirmPassword(e.target.value)} />
+      </label>
+      <button className="sg-btn-grab" disabled={!!busy} onClick={() => void redeem()}>
+        {busy === "redeem" ? "Resetting…" : "Reset password"}
+      </button>
+    </>
+  );
+}
+
+function ChangePassword() {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  async function submit() {
+    setError(""); setMsg("");
+    if (next !== confirm) { setError("New passwords do not match."); return; }
+    setBusy(true);
+    try {
+      const r = await changeCustomerPassword(current, next);
+      setCurrent(""); setNext(""); setConfirm("");
+      setMsg(r.message);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not change password."); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="sg-form">
+      <h3>Change password</h3>
+      <p className="sg-muted">
+        You stay signed in here; every other session is signed out. Your
+        current password cannot be shown — it is stored only as a secure hash.
+      </p>
+      {msg && <p className="sg-ok" role="status">{msg}</p>}
+      {error && <p className="sg-error" role="alert">{error}</p>}
+      <label>Current password
+        <input type="password" value={current} autoComplete="current-password"
+          onChange={(e) => setCurrent(e.target.value)} />
+      </label>
+      <label>New password (8+ characters)
+        <input type="password" value={next} autoComplete="new-password"
+          onChange={(e) => setNext(e.target.value)} />
+      </label>
+      <label>Confirm new password
+        <input type="password" value={confirm} autoComplete="new-password"
+          onChange={(e) => setConfirm(e.target.value)} />
+      </label>
+      <button className="sg-btn-primary" disabled={busy} onClick={() => void submit()}>
+        {busy ? "Changing…" : "Change password"}
       </button>
     </div>
   );
