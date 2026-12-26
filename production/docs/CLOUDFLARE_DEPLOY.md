@@ -85,33 +85,27 @@ Nexus or approve vendors until the first owner is created:
    owner exists, even if the secret is forgotten — deletion is
    defence in depth.
 
-## Offer photos: URL now, R2 upload next
+## Offer photos: R2 direct upload (live)
 
-Why vendors cannot pick a photo file yet: no R2 bucket/binding is
-connected, and photos are never stored in D1 (database is for records,
-not image files). Interim, shipped: vendor create/edit offer has a
-**Photo URL (https)** field with preview; it is validated server-side
-(https only), stored in `deals.photo_keys_json` as a one-item JSON
-array, and shown on the customer deal card + detail sheet. Clearing
-the field removes the photo.
+Bucket `savegara-media` created 26 Dec 2026; `wrangler.toml` binds it
+as `MEDIA` and routes `/media/*` to the Worker
+(`run_worker_first = ["/api/*", "/media/*"]`). Photos are never stored
+in D1 (records only).
 
-R2 direct upload plan (next step, Silver creates bucket, Brew wires):
-
-1. Cloudflare dashboard -> R2 -> Create bucket `savegara-media`
-   (or `npx wrangler r2 bucket create savegara-media`).
-2. Add binding to `wrangler.toml` and redeploy:
-   ```toml
-   [[r2_buckets]]
-   binding = "MEDIA"
-   bucket_name = "savegara-media"
-   ```
-3. API: `POST /api/v1/vendor/offers/:id/photo` (vendor session,
-   multipart, image/jpeg|png|webp, max 5 MB, magic-byte check) ->
-   R2 key `vendors/<vendorId>/deals/<dealId>/<uuid>.<ext>`, stored in
-   `photo_keys_json`; `GET /media/<key>` streams from R2 with cache
-   headers (or public bucket + custom domain `media.savegara.com`
-   later). `mapDeal` then resolves R2 keys to `/media/...` URLs;
-   existing https URLs keep working.
-4. Vendor UI: file picker + phone camera capture, client resize to
-   max 1600px, progress + preview, replace/remove. Nexus moderation:
-   flag/remove photo, audit-logged.
+- Vendor create/edit offer: file picker (phone camera/gallery,
+  JPEG/PNG/WebP, max 5 MB) with preview; the offer saves first, then
+  the photo uploads. An https photo URL still works as an alternative.
+- `POST /api/v1/vendor/offers/:id/photo` — vendor session, own offer
+  only, multipart field `photo`. Server checks size (413 over 5 MB)
+  and sniffs magic bytes (422 if not really JPEG/PNG/WebP; declared
+  type/filename are ignored). Stored at
+  `offers/<vendorId>/<dealId>/<uuid>.<ext>`; `deals.photo_keys_json`
+  holds `r2:<key>` (https URLs keep working). Replacing a photo
+  deletes the old R2 object. No MEDIA binding -> honest 503.
+- `GET /media/<key>` — streams from R2 with the sniffed content type,
+  `cache-control: public, max-age=31536000, immutable`, ETag/304 and
+  `nosniff`. Only `offers/.../<uuid>.(jpg|png|webp)` keys are served.
+  Customer deal card + detail sheet show the photo.
+- Later: client resize to max 1600px, Nexus photo moderation
+  (flag/remove, audit-logged), or public bucket + custom domain
+  `media.savegara.com`.

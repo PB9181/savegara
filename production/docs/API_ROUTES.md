@@ -67,6 +67,9 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🏪 `PATCH /vendor/offers/:id` — full editor: prices (peak/off-peak/member),
   quantity, expiry, slots/capacity, branches, delivery, payment mode,
   terms/inclusions, redemption method, Plus flags
+- 🏪 `POST /vendor/offers/:id/photo` — direct photo upload to R2
+  (multipart `photo`, JPEG/PNG/WebP, max 5 MB, magic-byte checked);
+  served publicly at `GET /media/<key>` (immutable cache, ETag)
 - 🏪 `POST /vendor/offers/:id/publish|pause|resume|duplicate`
 - 🏪 `DELETE /vendor/offers/:id`
 - 🏪 `GET /vendor/orders` — claims by status/slot
