@@ -27,7 +27,8 @@ export interface Deal {
   reviewCount?: number;
   expiresAt?: string;
   paymentMode: PaymentMode;
-  bookableSlots?: { label: string; capacityLeft: number }[];
+  bookable?: boolean;
+  bookableSlots?: { id: string; label: string; capacityLeft: number }[];
   terms?: string;
   redemptionMethod?: string;
   plusOnly?: boolean;
@@ -113,4 +114,119 @@ export function discountPct(deal: Deal): number {
   return Math.round(
     ((deal.normalPricePaisa - deal.dealPricePaisa) / deal.normalPricePaisa) * 100,
   );
+}
+
+// ---------------------------------------------------------------- customer
+export interface Customer {
+  id: string;
+  name: string;
+  mobile: string;
+  email: string | null;
+  mobileVerified: boolean;
+  emailVerified?: boolean;
+  pointsBalance?: number;
+  referralCode?: string;
+}
+
+export interface Claim {
+  id: string;
+  claimCode: string;
+  status: string;
+  dealId: string;
+  dealTitle: string;
+  vendorName?: string;
+  partySize: number;
+  paymentMode: PaymentMode;
+  balanceDuePaisa: number;
+  prepaidDuePaisa?: number;
+  quantityLeft?: number | null;
+  expiresAt?: string | null;
+  createdAt?: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { accept: "application/json", "content-type": "application/json", ...(init?.headers ?? {}) },
+      credentials: "include",
+    });
+  } catch {
+    throw new ApiError(0, "Could not reach SaveGara. Check your connection and try again.");
+  }
+  const data = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok) {
+    const issue = data?.issues?.[0];
+    throw new ApiError(
+      res.status,
+      data?.message ?? (issue ? `${issue.path}: ${issue.message}` : `Request failed (${res.status})`),
+      data?.error,
+    );
+  }
+  return data as T;
+}
+
+const post = <T>(path: string, body: unknown) =>
+  requestJson<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+export async function fetchMe(): Promise<Customer | null> {
+  try {
+    const data = await requestJson<{ user: Customer }>("/me");
+    return data.user;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return null;
+    throw e;
+  }
+}
+
+export async function customerSignup(input: {
+  name: string; mobile: string; email?: string; password: string;
+}): Promise<Customer> {
+  const data = await post<{ user: Customer }>("/auth/customer/signup", { ...input, consent: true });
+  return data.user;
+}
+
+export async function customerLogin(identifier: string, password: string): Promise<Customer> {
+  const data = await post<{ user: Customer }>("/auth/customer/login", { identifier, password });
+  return data.user;
+}
+
+export async function customerLogout(): Promise<void> {
+  await post("/auth/logout", {}).catch(() => undefined);
+}
+
+export interface OtpSendResult { testMode?: boolean; testCode?: string; message?: string }
+
+export function sendOtp(destination: string): Promise<OtpSendResult> {
+  return post<OtpSendResult>("/auth/otp/send", { destination, channel: "sms" });
+}
+
+export function verifyOtp(destination: string, code: string): Promise<{ ok: boolean }> {
+  return post("/auth/otp/verify", { destination, code });
+}
+
+export async function fetchDealDetail(id: string): Promise<Deal> {
+  const data = await requestJson<{ deal: Deal }>(`/deals/${encodeURIComponent(id)}`);
+  return data.deal;
+}
+
+export async function createClaim(dealId: string, slotId?: string): Promise<Claim> {
+  const data = await post<{ claim: Claim }>("/claims", { dealId, ...(slotId ? { slotId } : {}), partySize: 1 });
+  return data.claim;
+}
+
+export async function fetchClaims(): Promise<Claim[]> {
+  const data = await requestJson<{ claims: Claim[] }>("/claims");
+  return data.claims ?? [];
 }
