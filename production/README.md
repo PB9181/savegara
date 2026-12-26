@@ -12,12 +12,15 @@ before any traffic moves.
 
 **Status: customer app v1 + API v1 + Vendor Portal/Nexus frontend v1 built.** React/TypeScript/Vite
 customer shell (Home/Deals search, categories, filters, deal
-card/detail, Rewards, Wallet, Profile tabs, Vendor Portal/Nexus entry
-placeholders, PWA manifest) plus a Hono Workers API
+card/detail with working Grab → signup/login → OTP when required →
+claim code, Rewards, real Wallet claims, Profile auth/verification,
+Vendor Portal/Nexus entry, PWA manifest) plus a Hono Workers API
 (`src/server/`) implementing: health, categories, deals list/detail
 with slots, customer signup/login + OTP test mode (code returned
 only outside production; production refuses until an SMS/email
-provider connects), claim create (verified-mobile gate, quantity/slot
+provider connects), claim create (verified-mobile gate for token/prepay only;
+pay-at-venue claimable by any registered account at any price,
+quantity/slot
 capacity, one-active-claim, money split) + Wallet, vendor
 register (contract acceptance required, pending Nexus approval) /
 login / offers / orders / claim-code redeem, in-app notifications,
@@ -34,7 +37,8 @@ approve, Vendor CRM list, read-only money/payout queue) are wired to
 API v1 in the same always-light design; customer header/footer route
 to them. Honest placeholders: peak/off-peak charts, takeover,
 mark-paid-out and automatic payouts land later.
-No secrets are stored here, and nothing is deployed yet.
+No secrets are stored here. Test deploy: savegara-app-test workers.dev
+with D1 savegara-db (26 Dec 2026); savegara.com still coming-soon.
 
 Run locally: `npm install && npm run dev` (web) ·
 `npm run dev:api` (Workers API, needs local D1) ·
