@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   all, first, run, notify, activity, newId, nowIso, slugify,
-  hashPassword, verifyPassword, sha256Hex, randomDigits, claimCode,
+  hashPassword, verifyPassword, sha256Hex, timingSafeEqual, randomDigits, claimCode,
   mobileSchema, emailSchema, passwordSchema, DEFAULT_CATEGORIES,
   type Env,
 } from "./lib";
@@ -627,6 +627,57 @@ app.post("/api/v1/notifications/:id/read", async (c) => {
 });
 
 // ---------------------------------------------------------------- Nexus
+/** One-time owner bootstrap. Enabled only while nexus_users is empty AND a
+ *  strong SETUP_TOKEN secret is configured in Cloudflare. The moment the
+ *  first owner exists this permanently disables itself (409), even if the
+ *  secret is left in place — delete the secret after setup anyway. */
+async function nexusSetupState(c: AppContext) {
+  const row = await first<any>(c.env.DB, "SELECT COUNT(*) n FROM nexus_users");
+  const setupRequired = (row?.n ?? 0) === 0;
+  const setupConfigured = typeof c.env.SETUP_TOKEN === "string" && c.env.SETUP_TOKEN.length >= 32;
+  return { setupRequired, setupConfigured };
+}
+
+app.get("/api/v1/nexus/setup/status", async (c) => c.json(await nexusSetupState(c)));
+
+app.post("/api/v1/nexus/setup", async (c) => {
+  const { setupRequired, setupConfigured } = await nexusSetupState(c);
+  if (!setupRequired)
+    return c.json({ error: "setup_disabled", message: "Nexus owner already exists — setup is permanently disabled" }, 409);
+  if (!setupConfigured)
+    return c.json({ error: "setup_not_configured", message: "SETUP_TOKEN secret (32+ characters) is not configured in Cloudflare" }, 503);
+  const input = await body(c, z.object({
+    setupToken: z.string().min(1).max(512),
+    name: z.string().trim().min(2).max(120),
+    email: emailSchema,
+    password: z.string().min(12).max(128),
+  }));
+  if (isResponse(input)) return input;
+  // Compare hashes so length/content do not leak through timing.
+  const [given, expected] = await Promise.all([sha256Hex(input.setupToken), sha256Hex(c.env.SETUP_TOKEN!)]);
+  if (!timingSafeEqual(given, expected))
+    return c.json({ error: "unauthorized", message: "Wrong setup token" }, 401);
+  const id = newId("nxs");
+  const now = nowIso();
+  // Atomic guard: insert only if still no owner (closes the race between
+  // two simultaneous setup attempts).
+  const inserted: any = await run(c.env.DB,
+    `INSERT INTO nexus_users (id, name, email, password_hash, role, status, created_at, updated_at)
+     SELECT ?, ?, ?, ?, 'nexus_super_admin', 'active', ?, ?
+     WHERE NOT EXISTS (SELECT 1 FROM nexus_users)`,
+    id, input.name, input.email, await hashPassword(input.password), now, now);
+  if ((inserted?.meta?.changes ?? 0) !== 1)
+    return c.json({ error: "setup_disabled", message: "Nexus owner already exists — setup is permanently disabled" }, 409);
+  await run(c.env.DB,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, vendor_visible, created_at)
+     VALUES (?, 'nexus', ?, 'nexus_owner_bootstrap', 'nexus_user', ?, NULL, 0, ?)`,
+    newId("aud"), id, id, now);
+  await activity(c.env.DB, "nexus", id, "nexus_owner_created", "nexus_user", id, "Nexus Super Admin owner created (one-time setup)");
+  const token = await createSession(c, { nexusUserId: id });
+  return c.json({ nexus: { id, name: input.name, email: input.email, role: "nexus_super_admin" }, token,
+    next: "Delete the SETUP_TOKEN secret in Cloudflare now — setup is disabled, but remove it anyway." }, 201);
+});
+
 app.post("/api/v1/nexus/auth/login", async (c) => {
   const input = await body(c, z.object({ email: emailSchema, password: z.string().min(1) }));
   if (isResponse(input)) return input;

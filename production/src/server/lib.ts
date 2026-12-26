@@ -5,6 +5,8 @@ export interface Env {
   MEDIA?: R2Bucket;
   APP_ENV?: string;
   APP_BASE_URL?: string;
+  /** One-time Nexus owner bootstrap secret. Cloudflare secret only, never committed. */
+  SETUP_TOKEN?: string;
 }
 
 export type SessionKind = "customer" | "vendor" | "nexus";
