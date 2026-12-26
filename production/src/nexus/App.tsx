@@ -35,6 +35,8 @@ export default function App() {
 }
 
 function Login({ onDone }: { onDone: () => void }) {
+  const [setup, setSetup] = useState<{ setupRequired: boolean; setupConfigured: boolean } | null>(null);
+  useEffect(() => { api<any>("/nexus/setup/status").then(setSetup).catch(() => setSetup(null)); }, []);
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
@@ -42,16 +44,53 @@ function Login({ onDone }: { onDone: () => void }) {
     try { await post("/nexus/auth/login", { email, password }); onDone(); }
     catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
+  if (setup?.setupRequired) return <Setup configured={setup.setupConfigured} onDone={onDone} />;
   return <main className="pt-shell"><div className="pt-auth">
     <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Nexus</a></header>
     <section className="pt-card"><h1>Nexus login</h1>
       <p className="pt-muted">Owner/team accounts only. Every sensitive action is audited and vendor-visible where it touches a vendor.</p>
       {error && <p className="pt-error" role="alert">{error}</p>}
       <form className="pt-form" onSubmit={submit}>
-        <label>Email<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-        <label>Password<input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label>Email<input required type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : "Sign in to Nexus"}</button>
       </form>
+    </section></div></main>;
+}
+
+/** One-time first-owner creation. Shown only while no Nexus owner exists;
+ *  the API permanently disables it after the first owner is created. */
+function Setup({ configured, onDone }: { configured: boolean; onDone: () => void }) {
+  const [name, setName] = useState(""); const [email, setEmail] = useState("");
+  const [password, setPassword] = useState(""); const [confirm, setConfirm] = useState("");
+  const [setupToken, setSetupToken] = useState("");
+  const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setError("");
+    if (password !== confirm) { setError("Passwords do not match"); return; }
+    setBusy(true);
+    try {
+      await post("/nexus/setup", { setupToken, name, email, password });
+      setSetupToken(""); setPassword(""); setConfirm("");
+      onDone();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+  return <main className="pt-shell"><div className="pt-auth">
+    <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Nexus</a></header>
+    <section className="pt-card"><h1>Create Nexus owner</h1>
+      <p className="pt-muted">One-time setup — no Nexus owner exists yet. This creates the Nexus Super Admin and then disables itself permanently.</p>
+      {!configured && <p className="pt-alert" role="alert">Setup token not configured yet. In Cloudflare: Workers &amp; Pages → savegara-app-test → Settings → Variables and Secrets → add secret <strong>SETUP_TOKEN</strong> (a long random value, 32+ characters), redeploy, then reload this page. Never put the value in GitHub or chat.</p>}
+      {error && <p className="pt-error" role="alert">{error}</p>}
+      <form className="pt-form" onSubmit={submit}>
+        <label>Your name<input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
+        <label>Email<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></label>
+        <label>New password (12+ characters)<input required type="password" minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></label>
+        <label>Confirm password<input required type="password" minLength={12} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" /></label>
+        <label>Setup token (the SETUP_TOKEN secret you set in Cloudflare)
+          <input required type="password" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} autoComplete="off" /></label>
+        <button className="pt-btn" disabled={busy || !configured}>{busy ? "Creating owner…" : "Create Nexus owner"}</button>
+      </form>
+      <p className="pt-muted">After this succeeds: delete the SETUP_TOKEN secret in Cloudflare. Setup stays disabled either way.</p>
     </section></div></main>;
 }
 
