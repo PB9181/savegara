@@ -26,10 +26,23 @@ testing passes and Silver approves.
 
 ## First-time setup (Brew does, Silver approves)
 
-1. Copy `wrangler.example.toml` to `wrangler.toml` (git-ignored),
-   fill in the D1 database ID after creating it.
-2. Create D1 database and R2 bucket in Silver's Cloudflare account.
-3. Apply `database/schema.sql` to D1 (local first, then remote).
+1. `wrangler.toml` is committed (no secrets in it) with the D1
+   binding `DB` -> `savegara-db`
+   (id `2d4a6403-ec53-471f-93af-2cbab21cbe6a`), matching
+   `c.env.DB` in `src/server`.
+2. D1 database `savegara-db` created 26 Dec 2026 in Silver's
+   Cloudflare account. R2 bucket still to create.
+3. Apply schema to remote D1 once (creates 29 tables; run from
+   `production/` with wrangler logged in to Silver's account):
+   `npx wrangler d1 execute savegara-db --remote --file=database/schema.sql`
+   or `npm run db:migrate:remote`. Verify:
+   `npx wrangler d1 execute savegara-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"`
+   Console alternative: Cloudflare dashboard -> Storage &
+   databases -> D1 -> savegara-db -> Console, paste the contents
+   of `database/schema.sql`, Execute. Do NOT run
+   `database/seed-demo.sql` on remote (local demo only).
+   Then redeploy the Worker (Retry build) so the DB binding
+   takes effect, and check `/api/v1/health` and `/api/v1/deals`.
 4. Set provider secrets with `wrangler secret put <NAME>` — never in
    git, never in chat. See `.env.example` for names.
 5. Deploy API to a workers.dev test URL; deploy Pages to a
@@ -39,9 +52,10 @@ testing passes and Silver approves.
 
 ## Rules
 
-- No secrets in this repo, ever. `.env` and `wrangler.toml` are
-  git-ignored; `.env.example` / `wrangler.example.toml` carry names
-  and placeholders only.
+- No secrets in this repo, ever. `.env` is git-ignored;
+  `wrangler.toml` is committed but contains only names/IDs
+  (database ID is an identifier, not a credential); provider
+  keys go in `wrangler secret put`.
 - Preview first, production second. No DNS change without Silver's
   explicit go-ahead.
 - Database changes ship as numbered migrations; back up/export before
