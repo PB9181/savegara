@@ -521,3 +521,85 @@ CREATE TABLE draw_entries (
   created_at  TEXT NOT NULL
 );
 CREATE INDEX idx_draw_entries ON draw_entries(draw_id, user_id);
+-- SaveGara migration 002: delivery settings + claim deliveries.
+-- Run ONCE on live D1 savegara-db: Studio -> paste -> Run dropdown ->
+-- "Run all in sequence". Safe to re-run (IF NOT EXISTS everywhere).
+CREATE TABLE IF NOT EXISTS vendor_delivery_settings (
+  vendor_id TEXT PRIMARY KEY REFERENCES vendors(id),
+  partners_json TEXT NOT NULL DEFAULT '["pathao","indrive","business_rider"]',
+  areas TEXT, prep_minutes INTEGER NOT NULL DEFAULT 30,
+  free_threshold_paisa INTEGER, base_fee_paisa INTEGER NOT NULL DEFAULT 8000,
+  included_km REAL NOT NULL DEFAULT 2, per_km_paisa INTEGER NOT NULL DEFAULT 2500,
+  peak_surcharge_paisa INTEGER NOT NULL DEFAULT 3000,
+  express_surcharge_paisa INTEGER NOT NULL DEFAULT 5000, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_deliveries (
+  id TEXT PRIMARY KEY, claim_id TEXT NOT NULL UNIQUE REFERENCES claims(id),
+  partner TEXT NOT NULL CHECK (partner IN ('pathao','indrive','business_rider')),
+  address TEXT NOT NULL, distance_km REAL NOT NULL,
+  speed TEXT NOT NULL DEFAULT 'standard' CHECK (speed IN ('standard','express')),
+  fee_paisa INTEGER NOT NULL, estimate_json TEXT,
+  status TEXT NOT NULL DEFAULT 'requested'
+    CHECK (status IN ('requested','accepted','dispatched','delivered','cancelled')),
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_claim_deliveries_status ON claim_deliveries(status, created_at);
+-- SaveGara migration 003: saved deals, alerts, community, bill cashback.
+-- Run ONCE in D1 Studio, Run all in sequence. Safe to re-run.
+CREATE TABLE IF NOT EXISTS saved_deals (
+  user_id TEXT NOT NULL REFERENCES users(id), deal_id TEXT NOT NULL REFERENCES deals(id),
+  target_price_paisa INTEGER, created_at TEXT NOT NULL, PRIMARY KEY (user_id, deal_id)
+);
+CREATE TABLE IF NOT EXISTS deal_alerts (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  keyword TEXT, category_slug TEXT, max_price_paisa INTEGER,
+  quiet_hours TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_user ON deal_alerts(user_id);
+CREATE TABLE IF NOT EXISTS community_deals (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL, vendor_name TEXT NOT NULL, area TEXT, category_slug TEXT,
+  normal_price_paisa INTEGER, deal_price_paisa INTEGER, details TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS community_votes (
+  community_deal_id TEXT NOT NULL REFERENCES community_deals(id),
+  user_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+  PRIMARY KEY (community_deal_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS deal_reports (
+  id TEXT PRIMARY KEY, deal_id TEXT REFERENCES deals(id),
+  community_deal_id TEXT REFERENCES community_deals(id),
+  user_id TEXT NOT NULL REFERENCES users(id), reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved','dismissed')),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bill_cashback_claims (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  vendor_id TEXT NOT NULL REFERENCES vendors(id), bill_ref TEXT NOT NULL,
+  bill_amount_paisa INTEGER NOT NULL, photo_url TEXT,
+  points_awarded INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  reviewed_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE (vendor_id, bill_ref)
+);
+CREATE INDEX IF NOT EXISTS idx_bill_cashback_vendor ON bill_cashback_claims(vendor_id, status);
+-- SaveGara migration 004: Nexus CRM + takeover audit sessions.
+-- Run ONCE in D1 Studio, Run all in sequence. Safe to re-run.
+CREATE TABLE IF NOT EXISTS vendor_crm (
+  vendor_id TEXT PRIMARY KEY REFERENCES vendors(id),
+  stage TEXT NOT NULL DEFAULT 'lead'
+    CHECK (stage IN ('lead','contacted','onboarded','active','at_risk','churned')),
+  assignee TEXT, follow_up_at TEXT, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crm_notes (
+  id TEXT PRIMARY KEY, vendor_id TEXT REFERENCES vendors(id), user_id TEXT REFERENCES users(id),
+  author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crm_notes_vendor ON crm_notes(vendor_id, created_at);
+CREATE TABLE IF NOT EXISTS takeover_sessions (
+  id TEXT PRIMARY KEY, nexus_user_id TEXT NOT NULL, vendor_id TEXT NOT NULL REFERENCES vendors(id),
+  session_id TEXT, reason TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_takeover_vendor ON takeover_sessions(vendor_id, started_at);
