@@ -84,3 +84,34 @@ Nexus or approve vendors until the first owner is created:
    endpoint also disables itself permanently (HTTP 409) once an
    owner exists, even if the secret is forgotten — deletion is
    defence in depth.
+
+## Offer photos: URL now, R2 upload next
+
+Why vendors cannot pick a photo file yet: no R2 bucket/binding is
+connected, and photos are never stored in D1 (database is for records,
+not image files). Interim, shipped: vendor create/edit offer has a
+**Photo URL (https)** field with preview; it is validated server-side
+(https only), stored in `deals.photo_keys_json` as a one-item JSON
+array, and shown on the customer deal card + detail sheet. Clearing
+the field removes the photo.
+
+R2 direct upload plan (next step, Silver creates bucket, Brew wires):
+
+1. Cloudflare dashboard -> R2 -> Create bucket `savegara-media`
+   (or `npx wrangler r2 bucket create savegara-media`).
+2. Add binding to `wrangler.toml` and redeploy:
+   ```toml
+   [[r2_buckets]]
+   binding = "MEDIA"
+   bucket_name = "savegara-media"
+   ```
+3. API: `POST /api/v1/vendor/offers/:id/photo` (vendor session,
+   multipart, image/jpeg|png|webp, max 5 MB, magic-byte check) ->
+   R2 key `vendors/<vendorId>/deals/<dealId>/<uuid>.<ext>`, stored in
+   `photo_keys_json`; `GET /media/<key>` streams from R2 with cache
+   headers (or public bucket + custom domain `media.savegara.com`
+   later). `mapDeal` then resolves R2 keys to `/media/...` URLs;
+   existing https URLs keep working.
+4. Vendor UI: file picker + phone camera capture, client resize to
+   max 1600px, progress + preview, replace/remove. Nexus moderation:
+   flag/remove photo, audit-logged.
