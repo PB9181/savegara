@@ -69,3 +69,20 @@ button { font: inherit; cursor: pointer; }
 .sg-chat-msg p { margin: 0; }
 .sg-chat-deal { display: block; width: 100%; text-align: left; margin-top: 8px; background: #fff; border: 1.5px solid var(--sg-primary); border-radius: var(--sg-radius-md); padding: 10px 12px; font: inherit; }
 .sg-chat input { font: inherit; padding: 12px 14px; border: 1.5px solid var(--sg-border); border-radius: var(--sg-radius-md); background: #fff; color: var(--sg-text); }
+
+/* Batch D rewards FX + landing */
+.sg-scratch-wrap{position:relative;max-width:520px;margin:12px auto}
+.sg-scratch-prize{height:180px;border-radius:18px;background:linear-gradient(135deg,#fff7ed,#fef3c7);border:2px dashed #f59e0b;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:16px}
+.sg-scratch-prize strong{font-size:28px;color:#14532d}
+.sg-scratch-prize.revealed{animation:sg-pop .45s ease}
+.sg-scratch-emoji{font-size:34px}
+.sg-scratch-canvas{position:absolute;inset:0;width:100%;height:180px;border-radius:18px;touch-action:none;cursor:pointer}
+@keyframes sg-pop{0%{transform:scale(.94)}60%{transform:scale(1.04)}100%{transform:scale(1)}}
+.sg-wheel-wrap{display:flex;flex-direction:column;align-items:center;gap:8px;margin:12px auto;text-align:center}
+.sg-wheel-pointer{font-size:24px;color:#b45309;line-height:1;z-index:2}
+.sg-wheel{position:relative;width:240px;height:240px;border-radius:50%;border:8px solid #14532d;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.sg-wheel-label{position:absolute;left:50%;top:50%;margin-left:-30px;width:60px;text-align:center;color:#fff;font-weight:700;font-size:12px;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+.sg-wheel-hub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:28px;border:4px solid #14532d}
+.sg-why-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px}
+.sg-faq{border-top:1px solid #e5e7eb;padding:10px 0}
+.sg-faq summary{font-weight:700;cursor:pointer}

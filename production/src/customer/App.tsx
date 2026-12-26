@@ -3,6 +3,7 @@ import {
   ApiError,
   CATEGORIES,
   createClaim,
+  deliveryQuote,
   customerLogin,
   customerLogout,
   customerSignup,
@@ -31,6 +32,9 @@ import {
   type Deal,
   type DealsResult,
 } from "../shared/api";
+import { Community, DealReviews, MyExtras, ReviewClaim } from "./Extras";
+import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
+import { apiDelete, apiPost } from "../shared/api";
 
 type Tab = "home" | "deals" | "rewards" | "wallet" | "profile";
 
@@ -211,14 +215,11 @@ export default function App() {
                     key={deal.id}
                     deal={deal}
                     saved={saved.has(deal.id)}
-                    onToggleSave={() =>
-                      setSaved((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(deal.id)) next.delete(deal.id);
-                        else next.add(deal.id);
-                        return next;
-                      })
-                    }
+                    onToggleSave={() => {
+                      const was = saved.has(deal.id);
+                      setSaved((prev) => { const next = new Set(prev); was ? next.delete(deal.id) : next.add(deal.id); return next; });
+                      if (user) void (was ? apiDelete(`/saved/${deal.id}`) : apiPost(`/saved/${deal.id}`, {})).catch(() => {});
+                    }}
                     onOpen={() => void openDeal(deal)}
                   />
                 ))}
@@ -247,6 +248,9 @@ export default function App() {
               See Plus &amp; Rewards
             </button>
           </section>
+          <Community user={user} onNeedAuth={() => setTab("profile")} />
+          <LandingInfo onVendor={goVendor} onPlus={() => setTab("rewards")}
+            onCategory={(slug) => { setCategory(slug); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
         </>
       )}
 
@@ -288,6 +292,8 @@ export default function App() {
                         ? `Pay ${formatNpr(cl.balanceDuePaisa)} at the venue`
                         : `Balance due ${formatNpr(cl.balanceDuePaisa)}`}
                     </p>
+                    {cl.delivery && <p className="sg-muted">🛵 Delivery {cl.delivery.status} · {cl.delivery.partner.replaceAll("_", " ")} · fee {formatNpr(cl.delivery.feePaisa)}</p>}
+                    <ReviewClaim claim={cl} />
                   </article>
                 ))
               )}
@@ -337,6 +343,7 @@ export default function App() {
               <AuthForm onDone={(u) => setUser(u)} />
             </>
           )}
+          {user && <MyExtras user={user} />}
           <div className="sg-row" style={{ marginTop: 16 }}>
             <button className="sg-btn-ghost" onClick={goVendor}>Vendor Portal</button>
             <button className="sg-btn-ghost" onClick={goNexus}>Nexus Admin</button>
@@ -599,6 +606,12 @@ function DealDetail({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [claim, setClaim] = useState<Claim | null>(null);
+  const [fulfillment, setFulfillment] = useState<"visit" | "delivery">(deal.deliveryMode === "delivery" ? "delivery" : "visit");
+  const [dPartner, setDPartner] = useState("cheapest");
+  const [dKm, setDKm] = useState("3");
+  const [dAddress, setDAddress] = useState("");
+  const [dSpeed, setDSpeed] = useState("standard");
+  const [quote, setQuote] = useState<any>(null);
 
   const slots = deal.bookableSlots ?? [];
   const needsSlot = slots.length > 0;
@@ -607,7 +620,8 @@ function DealDetail({
   const doClaim = async () => {
     setError(""); setBusy(true);
     try {
-      const cl = await createClaim(deal.id, slotId ?? undefined);
+      const cl = await createClaim(deal.id, slotId ?? undefined,
+        fulfillment === "delivery" ? { fulfillment, deliveryPartner: dPartner, deliveryDistanceKm: parseFloat(dKm) || undefined, deliveryAddress: dAddress, deliverySpeed: dSpeed } : { fulfillment });
       setClaim(cl);
       setStep("done");
       onClaimed();
@@ -719,8 +733,34 @@ function DealDetail({
                 </div>
               </>
             )}
+            {deal.deliveryAvailable && (
+              <div className="sg-form">
+                <h3>Visit or delivery?</h3>
+                <div className="sg-row">
+                  {deal.deliveryMode !== "delivery" && <button className={fulfillment === "visit" ? "sg-chip active" : "sg-chip"} onClick={() => setFulfillment("visit")}>Visit venue</button>}
+                  <button className={fulfillment === "delivery" ? "sg-chip active" : "sg-chip"} onClick={() => setFulfillment("delivery")}>🛵 Delivery</button>
+                </div>
+                {fulfillment === "delivery" && <>
+                  <label>Delivery address<input value={dAddress} onChange={(e) => setDAddress(e.target.value)} placeholder="Area, street, landmark" /></label>
+                  <div className="sg-row">
+                    <label>Distance (km)<input type="number" min="0.5" step="0.5" value={dKm} onChange={(e) => setDKm(e.target.value)} /></label>
+                    <label>Rider<select value={dPartner} onChange={(e) => setDPartner(e.target.value)}>
+                      <option value="cheapest">Cheapest</option><option value="pathao">Pathao</option>
+                      <option value="indrive">inDrive</option><option value="business_rider">Business rider</option></select></label>
+                    <label>Speed<select value={dSpeed} onChange={(e) => setDSpeed(e.target.value)}>
+                      <option value="standard">Standard</option><option value="express">Express</option></select></label>
+                  </div>
+                  <button className="sg-btn-primary" onClick={async () => {
+                    try { setQuote((await deliveryQuote(deal.id, parseFloat(dKm) || 1, dPartner, dSpeed)).quote); }
+                    catch (e) { setError(e instanceof Error ? e.message : "Quote failed"); }
+                  }}>Estimate delivery fee</button>
+                  {quote && <p className="sg-banner">{quote.partner.replaceAll("_", " ")} · {quote.feePaisa === 0 ? "FREE delivery" : formatNpr(quote.feePaisa)} · ~{quote.etaMinutes} min{quote.peak ? " · peak hour" : ""}<br /><span className="sg-muted">{quote.note}</span></p>}
+                </>}
+              </div>
+            )}
             {deal.terms && (<><h3>Terms / inclusions</h3><p>{deal.terms}</p></>)}
             {deal.redemptionMethod && (<><h3>How to redeem</h3><p>{deal.redemptionMethod}</p></>)}
+            <DealReviews dealId={deal.id} />
             <p className="sg-muted">
               Purchase Guarantee: if the vendor dishonours this deal, SaveGara
               refunds your token or rebooks you.
@@ -753,6 +793,10 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [scratched, setScratched] = useState(false);
+  const [scratchPrize, setScratchPrize] = useState<string | null>(null);
+  const [wheelSpin, setWheelSpin] = useState(false);
+  const [wheelDone, setWheelDone] = useState(false);
+  const [promo, setPromo] = useState("");
 
   const load = useCallback(async () => {
     try { setPlans(await fetchPlusPlans()); } catch { /* honest empty below */ }
@@ -787,6 +831,8 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
         <p className="sg-muted">One scratch per day (Nepal time). Win points or a lucky-draw entry.</p>
         {!user ? (
           <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to scratch free</button>
+        ) : scratchPrize ? (
+          <ScratchCard prizeLabel={scratchPrize} onRevealed={() => { void load(); }} />
         ) : rewards?.scratch.playedToday || scratched ? (
           <p>✅ Scratched today
             {rewards?.scratch.today ? ` — ${rewards.scratch.today.prizeKind === "points"
@@ -796,9 +842,12 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
         ) : (
           <button className="sg-btn-grab" disabled={busy === "scratch"}
             onClick={() => void act("scratch", async () => {
-              const r = await playScratch(); setScratched(true); return r.message;
+              const r: any = await playScratch(); setScratched(true);
+              setScratchPrize(r.prizeKind === "points" ? `+${r.pointsAwarded} points`
+                : r.prizeKind === "draw_entry" ? "Lucky draw entry 🍀" : "Better luck tomorrow");
+              return "Rub the card to reveal your prize 👆";
             })}>
-            {busy === "scratch" ? "Scratching…" : "🎟️ Scratch today's card"}
+            {busy === "scratch" ? "Preparing card…" : "🎟️ Get today's scratch card"}
           </button>
         )}
 
@@ -808,10 +857,16 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
             <p><strong>{rewards.draw.title}</strong> — {rewards.draw.prizeDescription}
               {rewards.draw.endsAt ? ` · ends ${rewards.draw.endsAt.slice(0, 10)}` : ""}
               {rewards.draw.myEntries != null ? ` · your entries: ${rewards.draw.myEntries}` : ""}</p>
+            <LuckyWheel spinning={wheelSpin} done={wheelDone} />
             {user ? (
-              <button className="sg-btn-primary" disabled={busy === "draw"}
-                onClick={() => void act("draw", async () => (await enterDraw()).message)}>
-                {busy === "draw" ? "Entering…" : "Enter free"}
+              <button className="sg-btn-primary" disabled={busy === "draw" || wheelSpin}
+                onClick={() => void act("draw", async () => {
+                  const r = await enterDraw();
+                  setWheelSpin(true);
+                  setTimeout(() => { setWheelSpin(false); setWheelDone(true); }, 3700);
+                  return r.message;
+                })}>
+                {busy === "draw" || wheelSpin ? "Spinning…" : "🎡 Enter free & spin"}
               </button>
             ) : (
               <button className="sg-btn-primary" onClick={onNeedAuth}>Sign in to enter free</button>
@@ -869,6 +924,12 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
               {busy === "plus" ? "Submitting…" : "Submit payment for verification"}
             </button>
             <p className="sg-muted">Manual verification by Nexus — no auto-charge, ever.</p>
+            <div className="sg-row">
+              <input value={promo} onChange={(e) => setPromo(e.target.value.toUpperCase())} placeholder="Promo code e.g. FOUNDING30" style={{ flex: 1 }} />
+              <button className="sg-btn-primary" disabled={promo.trim().length < 3}
+                onClick={() => void act("promo", async () => (await apiPost<any>("/plus/promo/redeem", { code: promo.trim() })).message)}>
+                Redeem promo</button>
+            </div>
           </div>
         )}
       </section>
