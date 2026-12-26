@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when, type Notification } from "../shared/portal-api";
 import { AccountSecurity, AnalyticsApi, Crm, Support } from "./Extras";
-import { PortalResetRedeem } from "../shared/PasswordForms";
+import { PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
 
 type Tab = "overview" | "vendors" | "crm" | "money" | "rewards" | "analytics" | "support" | "account";
 
@@ -67,9 +67,10 @@ function Login({ onDone }: { onDone: () => void }) {
       <p><button className="pt-btn-ghost" onClick={() => setForgot(!forgot)}>
         {forgot ? "Back to sign in" : "Forgot password?"}</button></p>
       {forgot && <>
-        <p className="pt-muted">No reset email can be sent yet — that provider is not connected.
-          Another Nexus Super Admin can issue you a one-time token (Account tab).
-          Sole owner locked out? Use break-glass below with a temporarily re-added
+        <PortalResetRequest kind="nexus" />
+        <p className="pt-muted">No access to that inbox? Another Nexus Super Admin can
+          issue you a one-time token (Account tab). Sole owner locked out with no
+          email access? Use break-glass below with a temporarily re-added
           SETUP_TOKEN secret in Cloudflare, then delete the secret again.</p>
         <PortalResetRedeem kind="nexus" minLength={12} onDone={(identifier) => {
           setEmail(identifier); setPassword(""); setForgot(false);

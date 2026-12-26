@@ -214,7 +214,8 @@ export function AccountSecurity() {
         <strong>{me.data.nexus.name}</strong> · {me.data.nexus.email} · {me.data.nexus.role.replaceAll("_", " ")}
       </p>}
       <p className="pt-muted">Current passwords can never be shown — only secure hashes are stored.
-        No email provider is connected, so there is no reset-by-email yet.</p>
+        Locked out? “Forgot password?” on the Nexus login emails a one-time reset link
+        (once Resend is configured — docs/EMAIL_PASSWORD_RESET.md); token issuance below is the fallback.</p>
     </section>
     <PortalChangePassword minLength={12} />
     <section className="pt-card"><h2>Nexus team password resets (Super Admin)</h2>
