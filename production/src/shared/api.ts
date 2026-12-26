@@ -230,3 +230,39 @@ export async function fetchClaims(): Promise<Claim[]> {
   const data = await requestJson<{ claims: Claim[] }>("/claims");
   return data.claims ?? [];
 }
+
+// ---------------------------------------------------------- Plus / rewards / chat
+export interface PlusPlan { plan: "monthly" | "yearly"; pricePaisa: number; days: number; label: string }
+export interface PlusPlans {
+  plans: PlusPlan[]; perks: string[];
+  payment: { mode: string; methods: string[]; detailsPublished: boolean; details: unknown; note: string };
+}
+export interface PlusMe {
+  plus: { id: string; plan: string; pricePaisa: number; status: string; expiresAt?: string | null } | null;
+  isMember: boolean; cardCode: string | null; cardNote?: string;
+}
+export interface RewardsMe {
+  pointsBalance: number;
+  scratch: { playedToday: boolean; today: { prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number } | null; note: string };
+  draw: { id: string; title: string; prizeDescription: string; status: string; endsAt?: string | null; myEntries?: number } | null;
+  plus: { isMember: boolean; expiresAt: string | null };
+}
+export const fetchPlusPlans = () => requestJson<PlusPlans>("/plus/plans");
+export const fetchPlusMe = () => requestJson<PlusMe>("/plus/me");
+export const subscribePlus = (plan: string, provider: string, transactionRef: string) =>
+  post<{ ok: boolean; status: string; message: string }>("/plus/subscribe", { plan, provider, transactionRef });
+export const fetchRewardsMe = () => requestJson<RewardsMe>("/rewards/me");
+export const playScratch = () =>
+  post<{ ok: boolean; prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number; pointsBalance: number; message: string }>("/rewards/scratch", {});
+export const enterDraw = () =>
+  post<{ ok: boolean; message: string; draw: RewardsMe["draw"] }>("/rewards/draw/enter", {});
+
+export interface ChatDeal {
+  id: string; title: string; vendorName: string; area: string; city: string;
+  normalPricePaisa: number; dealPricePaisa: number; quantityLeft: number;
+  paymentMode: PaymentMode; photoUrl?: string;
+}
+export interface ChatReply { reply: string; deals: ChatDeal[]; quickPrompts: string[]; source: string }
+export const askSaveGara = (message: string) => post<ChatReply>("/chat", { message });
+export const escalateChat = (message: string, transcript?: string) =>
+  post<{ ok: boolean; ticketId: string; message: string }>("/chat/escalate", { message, transcript });
