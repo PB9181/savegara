@@ -36,3 +36,5 @@ button { font: inherit; cursor: pointer; }
 .pt-auth { max-width:560px; margin:28px auto; }
 
 .pt-heat{display:grid;grid-template-columns:repeat(12,1fr);gap:4px}.pt-heat div{background:#0a7a4b;color:#fff;border-radius:6px;text-align:center;font-size:11px;padding:6px 0}.pt-check{display:flex;gap:6px;align-items:center}
+
+.pt-token { font-size:20px; font-weight:800; letter-spacing:1px; word-break:break-all; background:#fff; border:1.5px dashed var(--sg-primary); border-radius:var(--sg-radius-md); padding:12px; }

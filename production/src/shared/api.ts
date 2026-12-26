@@ -205,6 +205,21 @@ export async function customerLogin(identifier: string, password: string): Promi
   return data.user;
 }
 
+export function changeCustomerPassword(currentPassword: string, newPassword: string) {
+  return post<{ ok: boolean; message: string }>("/auth/password/change", { currentPassword, newPassword });
+}
+
+/** Forgot password: no email/SMS provider yet — Nexus verifies identity and
+ *  issues a one-time token. Requesting never reveals whether an account exists. */
+export function requestPasswordReset(identifier: string, contactNote?: string) {
+  return post<{ ok: boolean; message: string }>("/auth/password-reset/request",
+    { kind: "customer", identifier, contactNote: contactNote || undefined });
+}
+export function redeemPasswordReset(identifier: string, token: string, newPassword: string) {
+  return post<{ ok: boolean; message: string }>("/auth/password-reset/redeem",
+    { kind: "customer", identifier, token, newPassword });
+}
+
 export async function customerLogout(): Promise<void> {
   await post("/auth/logout", {}).catch(() => undefined);
 }
