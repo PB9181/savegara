@@ -179,6 +179,18 @@ describe("SaveGara API v1", () => {
       method: "PATCH", token: vToken, body: { publish: true, dealPricePaisa: 100 },
     });
     expect(live.json.offer.status).toBe("live");
+    const badPhoto = await req(`/api/v1/vendor/offers/${offerId}`, {
+      method: "PATCH", token: vToken, body: { photoUrl: "http://example.com/spa.jpg" },
+    });
+    expect(badPhoto.status).toBe(422);
+    const photo = await req(`/api/v1/vendor/offers/${offerId}`, {
+      method: "PATCH", token: vToken, body: { photoUrl: "https://example.com/spa.jpg", publish: true },
+    });
+    expect(photo.status).toBe(200);
+    const dealsWithPhoto = await req("/api/v1/deals");
+    const shown = dealsWithPhoto.json.deals.find((d: any) => d.id === offerId);
+    expect(shown.photoUrl).toBe("https://example.com/spa.jpg");
+    expect(shown.imageUrl).toBe("https://example.com/spa.jpg");
     const sales = await req("/api/v1/vendor/sales", { token: vToken });
     expect(sales.json.redeemedCount).toBeGreaterThanOrEqual(1);
     const money = await req("/api/v1/vendor/money", { token: vToken });
