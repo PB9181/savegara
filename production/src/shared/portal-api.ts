@@ -1,0 +1,32 @@
+/** Vendor Portal + Nexus API client (API v1). Cookie session, honest errors. */
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api/v1";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init, credentials: "include",
+      headers: { "content-type": "application/json", accept: "application/json", ...(init?.headers ?? {}) },
+    });
+  } catch {
+    throw new ApiError(0, "API not reachable yet — deploy the Workers API or run it locally. No data is invented here.");
+  }
+  const data = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok) throw new ApiError(res.status, data.message ?? data.error ?? `API ${res.status}`);
+  return data as T;
+}
+export const post = <T,>(path: string, body: unknown) => api<T>(path, { method: "POST", body: JSON.stringify(body) });
+export const patch = <T,>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+
+export interface VendorMe { vendor: { id: string; businessName: string; status: string; email: string; mobile: string; category?: string; description?: string; contractSigned: boolean }; role: string }
+export interface Offer { id: string; title: string; status: string; pausedReason?: string | null; category: string; normalPricePaisa: number; dealPricePaisa: number; quantityTotal: number; quantityLeft: number; paymentMode: string; terms?: string; redemptionMethod?: string; expiresAt?: string; description?: string }
+export interface Order { id: string; claimCode: string; status: string; dealTitle: string; customerName: string; partySize: number; paymentMode: string; amountPaidPaisa: number; balanceDuePaisa: number; vendorPayablePaisa: number; payoutStatus: string; createdAt: string; redeemedAt?: string }
+export interface Notification { id: string; kind: string; title: string; body?: string; read: boolean; createdAt: string }
+export const npr = (paisa: number) => `NPR ${Math.round((paisa ?? 0) / 100).toLocaleString("en-IN")}`;
+export const toPaisa = (nprValue: string) => Math.round(parseFloat(nprValue || "0") * 100);
+export const when = (iso?: string) => iso ? new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—";
