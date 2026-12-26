@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, post, patch, npr, toPaisa, when, type VendorMe, type Offer, type Order, type Notification } from "../shared/portal-api";
+import { api, post, patch, uploadOfferPhoto, npr, toPaisa, when, type VendorMe, type Offer, type Order, type Notification } from "../shared/portal-api";
 import { CATEGORIES } from "../shared/api";
 
 type Tab = "today" | "offers" | "sales" | "money" | "business";
@@ -162,8 +162,21 @@ function Offers() {
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
   const [f, setF] = useState(emptyOffer); const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState(""); const [msg, setMsg] = useState("");
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState(""); const [busy, setBusy] = useState(false);
+  function pickPhoto(file: File | null) {
+    setError("");
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    if (!file) { setPhotoFile(null); setPhotoPreview(""); return; }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Photo must be JPEG, PNG or WebP."); return;
+    }
+    if (file.size > 5 * 1024 * 1024) { setError("Photo is over 5 MB — choose a smaller photo."); return; }
+    setPhotoFile(file); setPhotoPreview(URL.createObjectURL(file));
+  }
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   function edit(o: Offer) {
+    pickPhoto(null);
     setEditing(o.id);
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
@@ -179,11 +192,19 @@ function Offers() {
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
       expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, photoUrl: f.photoUrl.trim(), publish };
+    setBusy(true);
     try {
       const r = editing ? await patch<any>(`/vendor/offers/${editing}`, body) : await post<any>("/vendor/offers", body);
-      setMsg(`Saved — status ${r.offer.status}${r.offer.pausedReason ? `: ${r.offer.pausedReason}` : ""}`);
-      setF(emptyOffer); setEditing(null); offers.reload();
-    } catch (err: any) { setError(err.message); }
+      let photoNote = "";
+      if (photoFile) {
+        // Offer saved first (upload needs its id), then photo goes to R2.
+        await uploadOfferPhoto(r.offer.id, photoFile);
+        photoNote = " Photo uploaded ✓";
+      }
+      setMsg(`Saved — status ${r.offer.status}${r.offer.pausedReason ? `: ${r.offer.pausedReason}` : ""}.${photoNote}`);
+      setF(emptyOffer); setEditing(null); pickPhoto(null); offers.reload();
+    } catch (err: any) { setError(err.message); offers.reload(); }
+    finally { setBusy(false); }
   }
   return <>
     <section className="pt-card"><h2>{editing ? "Edit offer" : "Create offer"}</h2>
@@ -206,17 +227,23 @@ function Offers() {
             <option value="full_prepay">Full prepay via SaveGara</option></select></label>
           {f.paymentMode === "token" && <label>Token amount (NPR)<input type="number" min="1" value={f.token} onChange={set("token")} /></label>}
         </div>
-        <label>Photo URL (https, optional)<input type="url" value={f.photoUrl} onChange={set("photoUrl")} placeholder="https://…/massage.jpg" /></label>
-        <p className="pt-muted">Paste a direct https image link for now. Direct photo upload from phone comes with the R2 media bucket — no bucket is connected yet, so there is no file picker yet.</p>
-        {f.photoUrl.trim().startsWith("https://") && <img src={f.photoUrl.trim()} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />}
+        <label>Offer photo (JPEG, PNG or WebP, max 5 MB)
+          <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+            onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)} /></label>
+        <p className="pt-muted">Pick a photo from your phone — it uploads when you save the offer and shows on the customer deal card. Or paste an https image link below instead.</p>
+        {photoPreview
+          ? <img src={photoPreview} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />
+          : (f.photoUrl.trim().startsWith("https://") || f.photoUrl.trim().startsWith("/media/")) &&
+            <img src={f.photoUrl.trim()} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />}
+        <label>…or photo URL (https, optional)<input type="url" value={f.photoUrl} onChange={set("photoUrl")} placeholder="https://…/massage.jpg" /></label>
         <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
         <label>Terms / inclusions (required)<textarea required rows={3} value={f.terms} onChange={set("terms")} placeholder="60-minute massage, towel and tea included. One per customer." /></label>
         <label>Redemption method (required)<textarea required rows={2} value={f.redemption} onChange={set("redemption")} placeholder="Show Wallet code at reception; we verify and redeem it." /></label>
         <label>Expires<input type="datetime-local" value={f.expires} onChange={set("expires")} /></label>
         <div className="pt-flex">
-          <button className="pt-btn" onClick={() => save(true)}>Save &amp; go live</button>
-          <button className="pt-btn-ghost" onClick={() => save(false)}>Save paused/draft</button>
-          {editing && <button className="pt-btn-ghost" onClick={() => { setEditing(null); setF(emptyOffer); }}>Cancel edit</button>}
+          <button className="pt-btn" disabled={busy} onClick={() => save(true)}>{busy ? "Saving…" : "Save & go live"}</button>
+          <button className="pt-btn-ghost" disabled={busy} onClick={() => save(false)}>Save paused/draft</button>
+          {editing && <button className="pt-btn-ghost" onClick={() => { setEditing(null); setF(emptyOffer); pickPhoto(null); }}>Cancel edit</button>}
         </div>
       </form>
     </section>
