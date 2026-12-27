@@ -362,6 +362,7 @@ export async function fetchCategories(): Promise<{ categories: ApiCategory[]; tr
 }
 export interface NearbyResult {
   deals: Deal[]; unlocatedDeals?: Deal[]; radiusKm: number; unlocatedLiveDeals: number; privacy: string;
+  centre?: { lat: number; lng: number; label?: string };
   pins: { dealId: string; title: string; lat?: number; lng?: number; distanceKm: number }[];
 }
 export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
