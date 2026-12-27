@@ -356,10 +356,13 @@ CREATE TABLE notifications (
   entity_kind   TEXT,
   entity_id     TEXT,
   read_at       TEXT,
+  dismissed_at  TEXT,                    -- informational notices only
   created_at    TEXT NOT NULL
 );
 CREATE INDEX idx_notifications_recipient
   ON notifications(recipient_kind, recipient_id, created_at);
+CREATE INDEX idx_notifications_visible
+  ON notifications(recipient_kind, recipient_id, dismissed_at, created_at);
 
 CREATE TABLE activity_events (
   id          TEXT PRIMARY KEY,
