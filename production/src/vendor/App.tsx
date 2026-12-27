@@ -3,7 +3,8 @@ import { api, post, patch, uploadOfferPhoto, npr, toPaisa, when, type VendorMe, 
 import { CATEGORIES } from "../shared/api";
 import { Analytics, BusinessExtras, DeliverySettings } from "./Extras";
 import { PortalChangePassword, PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
-import { CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_VERSION } from "../shared/vendor-contract";
+import { CONTRACT_SECTIONS, CONTRACT_VERSION } from "../shared/vendor-contract";
+import { ContractPanel } from "./ContractPanel";
 
 type Tab = "today" | "offers" | "sales" | "money" | "business";
 
@@ -94,15 +95,8 @@ function Auth({ onDone }: { onDone: () => void }) {
           </>}
           <label>Email<input required type="email" autoComplete="username" value={f.email} onChange={set("email")} /></label>
           <label>Password<input required type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={f.password} onChange={set("password")} /></label>
-          {mode === "register" && <>
-            <h2>Vendor agreement v{CONTRACT_VERSION}</h2>
-            <p className="pt-muted">Growth-first draft for Nepal lawyer review. Tick every section and type the signer name — acceptance is recorded with version, hash and date.</p>
-            <p className="pt-muted">{CONTRACT_SUMMARY_NP}</p>
-            {CONTRACT_SECTIONS.map((s, i) => (
-              <label key={s} className="pt-check"><input type="checkbox" checked={ticked[i]} onChange={() => setTicked(ticked.map((v, j) => j === i ? !v : v))} /><span>{s}</span></label>
-            ))}
-            <label>Signer name<input required value={f.signerName} onChange={set("signerName")} /></label>
-          </>}
+          {mode === "register" && <ContractPanel showSignForm ticked={ticked} setTicked={setTicked}
+            signer={f.signerName} setSigner={(v) => setF({ ...f, signerName: v })} />}
           <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create vendor account"}</button>
         </form>}
         <p><button className="pt-btn-ghost" onClick={() => setMode(mode === "login" ? "register" : "login")}>
@@ -311,10 +305,13 @@ function Business({ me, reload }: { me: VendorMe; reload: () => void }) {
   const [f, setF] = useState({ businessName: me.vendor.businessName, category: me.vendor.category ?? "", mobile: me.vendor.mobile ?? "", description: me.vendor.description ?? "" });
   const [msg, setMsg] = useState(""); const [error, setError] = useState("");
   const [signer, setSigner] = useState("");
+  const [ticked, setTicked] = useState<boolean[]>(CONTRACT_SECTIONS.map(() => false));
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   async function acceptContract(e: React.FormEvent) {
     e.preventDefault(); setError("");
-    try { await post("/vendor/contract/accept", { signerName: signer, contractAccepted: true }); setMsg("Vendor agreement accepted ✓"); reload(); }
+    if (!ticked.every(Boolean)) { setError("Tick all contract sections to sign."); return; }
+    try { const r = await post<any>("/vendor/contract/accept", { signerName: signer, contractAccepted: true });
+      setMsg(`Contract signed ✓ ${r.contractAcceptance?.signerName ?? signer} · v${r.contractVersion}`); reload(); }
     catch (err: any) { setError(err.message); }
   }
   async function save(e: React.FormEvent) {
@@ -335,13 +332,12 @@ function Business({ me, reload }: { me: VendorMe; reload: () => void }) {
       <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
       <button className="pt-btn">Save business profile</button>
     </form>
-    {!me.vendor.contractSigned && <form className="pt-form" onSubmit={acceptContract}>
-      <h3>Vendor agreement v{CONTRACT_VERSION}</h3>
-      <p className="pt-muted">{CONTRACT_SUMMARY_NP}</p>
-      <ul>{CONTRACT_SECTIONS.map((x) => <li key={x}>{x}</li>)}</ul>
-      <label>Signer name<input required value={signer} onChange={(e) => setSigner(e.target.value)} /></label>
-      <button className="pt-btn">Accept vendor agreement</button>
-    </form>}
-    <p className="pt-muted">Branches, hours, documents, staff/API and payout details land in the next portal step. Payout details are never shown in plain text.</p>
+    <form className="pt-form" onSubmit={acceptContract}>
+      <ContractPanel acceptance={me.vendor.contractAcceptance}
+        showSignForm={!me.vendor.contractSigned}
+        ticked={ticked} setTicked={setTicked} signer={signer} setSigner={setSigner} />
+      {!me.vendor.contractSigned && <button className="pt-btn">Sign contract digitally</button>}
+    </form>
+    <p className="pt-muted">Branches, staff/API and delivery settings are below. Hours, documents and payout details are not in the portal yet — Nexus collects payout details securely; never send them by chat.</p>
   </section>;
 }
