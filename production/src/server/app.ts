@@ -278,6 +278,24 @@ function storedPhotos(urls: string[]): string | null {
 function storedPhoto(photoUrl: string | undefined): string | null {
   return photoUrl ? storedPhotos([photoUrl]) : null;
 }
+function storedKeys(json: any): string[] {
+  try { const k = JSON.parse(json ?? "[]");
+    return Array.isArray(k) ? k.filter((x: any) => typeof x === "string") : []; }
+  catch { return []; }
+}
+/** Delete R2 objects for removed gallery photos — but never one another
+ *  deal still references (a duplicated offer shares the source photo keys,
+ *  so replacing the copy's picture must not break the original). */
+async function deleteUnreferencedPhotos(c: any, removedKeys: string[], exceptDealId: string) {
+  if (!c.env.MEDIA) return;
+  for (const stored of removedKeys) {
+    if (!stored.startsWith("r2:")) continue;
+    const ref = await first<any>(c.env.DB,
+      "SELECT id FROM deals WHERE id<>? AND deleted_at IS NULL AND photo_keys_json LIKE ? LIMIT 1",
+      exceptDealId, `%${JSON.stringify(stored).slice(1, -1)}%`).catch(() => null);
+    if (!ref) await c.env.MEDIA.delete(stored.slice(3)).catch(() => {});
+  }
+}
 
 function parseJson(v: any) { try { return v ? JSON.parse(v) : undefined; } catch { return undefined; } }
 function mapDeal(r: any) {
@@ -1098,7 +1116,9 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
   if (input.dealType) await run(c.env.DB, "UPDATE deals SET deal_type=? WHERE id=?", input.dealType, id);
   await activity(c.env.DB, "vendor", s.vendorId!, status === "live" ? "deal_published" : "deal_created",
     "deal", id, input.title);
-  return c.json({ offer: { id, title: input.title, status, pausedReason, photoUrl: input.photoUrl || undefined } }, 201);
+  const created = await first<any>(c.env.DB, `${DEAL_SELECT} WHERE d.id=?`, id);
+  return c.json({ offer: created ? { ...mapDeal(created), pausedReason }
+    : { id, title: input.title, status, pausedReason } }, 201);
 });
 
 app.get("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
@@ -1447,6 +1467,9 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
   else if (status === "live") pausedReason = null;
   else if (status === "paused") pausedReason = input.publish ? pausedReason : "Paused by vendor — edit and publish to go live";
   const category = input.categorySlug ? await first<any>(c.env.DB, "SELECT id FROM categories WHERE slug=?", input.categorySlug) : null;
+  const oldPhotoKeys = storedKeys(deal.photo_keys_json);
+  const newPhotoJson = input.photoUrls !== undefined ? storedPhotos(input.photoUrls)
+    : input.photoUrl === undefined ? deal.photo_keys_json : storedPhoto(input.photoUrl);
   await run(c.env.DB, `UPDATE deals SET title=?, description=?, category_id=COALESCE(?,category_id), status=?, paused_reason=?,
     normal_price_paisa=?, deal_price_paisa=?, quantity_total=?, payment_mode=?, token_amount_paisa=?,
     terms_inclusions=?, redemption_method=?, expires_at=?, photo_keys_json=?, delivery_mode=?, delivery_json=?,
@@ -1456,7 +1479,7 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
     input.tokenAmountPaisa ?? deal.token_amount_paisa, input.termsInclusions ?? deal.terms_inclusions,
     input.redemptionMethod ?? deal.redemption_method, input.expiresAt ?? deal.expires_at,
-    input.photoUrls !== undefined ? storedPhotos(input.photoUrls) : input.photoUrl === undefined ? deal.photo_keys_json : storedPhoto(input.photoUrl),
+    newPhotoJson,
     input.deliveryMode ?? deal.delivery_mode,
     JSON.stringify({ areas: input.deliveryAreas ?? parseJson(deal.delivery_json)?.areas ?? null,
       prepMinutes: input.deliveryPrepMinutes ?? parseJson(deal.delivery_json)?.prepMinutes ?? null,
@@ -1481,7 +1504,11 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
       price_proof_source=NULL, price_proof_evidence_url=NULL, price_proof_note=NULL, price_proof_by=NULL
       WHERE id=?`, deal.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "deal_updated", "deal", deal.id, input.title ?? deal.title);
-  return c.json({ offer: { id: deal.id, status, pausedReason } });
+  const removedKeys = oldPhotoKeys.filter((k) => !storedKeys(newPhotoJson).includes(k));
+  if (removedKeys.length) await deleteUnreferencedPhotos(c, removedKeys, deal.id);
+  const row = await first<any>(c.env.DB, `${DEAL_SELECT} WHERE d.id=?`, deal.id);
+  return c.json({ offer: row ? { ...mapDeal(row), pausedReason: row.paused_reason }
+    : { id: deal.id, status, pausedReason } });
 });
 
 // ------------------------------------------------------------ offer photos (R2)
@@ -1511,10 +1538,11 @@ app.post("/api/v1/vendor/offers/:id/photo", requireKind("vendor"), async (c) => 
     return c.json({ error: "forbidden", message: "This offer belongs to another vendor" }, 403);
   if (!c.env.MEDIA)
     return c.json({ error: "media_not_connected", message: "Photo storage (R2) is not connected yet — paste an https photo URL instead." }, 503);
-  let file: unknown;
+  let file: unknown; let position = "";
   try {
     const form = await c.req.formData();
     file = form.get("photo") ?? form.get("file");
+    position = String(form.get("position") ?? "");
   } catch { file = null; }
   if (!(file instanceof File) || file.size === 0)
     return c.json({ error: "validation", message: "Choose a photo file (JPEG, PNG or WebP, max 5 MB)" }, 422);
@@ -1533,13 +1561,13 @@ app.post("/api/v1/vendor/offers/:id/photo", requireKind("vendor"), async (c) => 
     httpMetadata: { contentType: sniffed.contentType, cacheControl: "public, max-age=31536000, immutable" },
     customMetadata: { vendorId: s.vendorId!, dealId: deal.id },
   });
-  // Append to the gallery (max 8). Existing tests/single-photo flow keep
-  // working: photoUrl is always the newest upload, photoUrls the full set.
+  // Append to the gallery (max 8), or prepend with position=front so the
+  // new picture becomes the cover customers see first.
   let existing: string[] = [];
   try { const prev = JSON.parse(deal.photo_keys_json ?? "[]"); if (Array.isArray(prev)) existing = prev.filter((k: any) => typeof k === "string"); } catch { /* ignore */ }
   if (existing.length >= MAX_PHOTOS)
     return c.json({ error: "validation", message: `Gallery is full (max ${MAX_PHOTOS} photos) — remove one first` }, 422);
-  const allKeys = [...existing, `r2:${key}`];
+  const allKeys = position === "front" ? [`r2:${key}`, ...existing] : [...existing, `r2:${key}`];
   await run(c.env.DB, "UPDATE deals SET photo_keys_json=?, updated_at=? WHERE id=?",
     JSON.stringify(allKeys), nowIso(), deal.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "deal_photo_uploaded", "deal", deal.id, deal.title);
@@ -4161,7 +4189,7 @@ app.delete("/api/v1/vendor/offers/:id/photo", requireKind("vendor"), async (c) =
   const left = keys.filter((k) => k !== stored);
   await run(c.env.DB, "UPDATE deals SET photo_keys_json=?, updated_at=? WHERE id=?",
     left.length ? JSON.stringify(left) : null, nowIso(), deal.id);
-  if (stored.startsWith("r2:") && c.env.MEDIA) await c.env.MEDIA.delete(stored.slice(3)).catch(() => {});
+  await deleteUnreferencedPhotos(c, [stored], deal.id);
   return c.json({ ok: true, photoUrls: photoUrlsFrom({ photo_keys_json: JSON.stringify(left) }) });
 });
 
