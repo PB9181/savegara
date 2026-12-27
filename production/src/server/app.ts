@@ -8,7 +8,7 @@ import {
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
 import { emailResetConfigured, sendPasswordResetEmail, sendEmail } from "./email";
-import { pdfResponse } from "./pdf";
+import { pdfResponse, buildInvoicePdf, invoicePdfResponse } from "./pdf";
 import { generateCopy } from "../shared/copywriter";
 import { encodePlusCode, formatNepalAddress, googleDirectionsUrl, isOutsideNepalPin } from "../shared/address";
 import { isGoogleShortMapLink, parseLocationInput } from "../shared/location-input";
@@ -5369,6 +5369,435 @@ app.post("/api/v1/nexus/refunds/:claimId/mark-refunded", requireKind("nexus"), a
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "refund_marked", "claim", claim.id, claim.vendor_id,
     `${input.method} ${input.reference}`);
   return c.json({ ok: true, payoutStatus: "refunded" });
+});
+
+
+// ---------------------------------------------------------------- Nexus invoicing (migration 017)
+// Nepal: standard VAT 13% (1300 bps) only when seller profile says
+// VAT-registered; PAN-only sellers must not charge VAT. Sequence resets
+// each Nepal fiscal year (Shrawan 1, approx. 16 July; confirm exact BS
+// calendar date with accountant/IRD before first live issue).
+const invoiceLineSchema = z.object({
+  description: z.string().trim().min(2).max(240),
+  category: z.string().trim().max(80).optional(),
+  quantity: z.number().positive().max(100000).default(1),
+  unit: z.string().trim().min(1).max(30).default("service"),
+  unitPricePaisa: z.number().int().min(0).max(100_000_000_00),
+  discountPaisa: z.number().int().min(0).default(0),
+  vatRateBps: z.number().int().min(0).max(10000).default(1300),
+});
+const invoiceInputSchema = z.object({
+  vendorId: z.string().min(3),
+  vendorAddress: z.string().trim().max(300).optional(),
+  vendorPan: z.string().trim().max(30).optional(),
+  issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  supplyDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  paymentTermsDays: z.number().int().min(0).max(365).default(30),
+  reference: z.string().trim().max(120).optional(),
+  customerReference: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(1000).optional(),
+  paymentInstructions: z.string().trim().max(1000).optional(),
+  lines: z.array(invoiceLineSchema).min(1).max(100),
+  issue: z.boolean().default(false),
+});
+const invoiceProfileSchema = z.object({
+  legalName: z.string().trim().max(160).default(""),
+  address: z.string().trim().max(300).default(""),
+  panVat: z.string().trim().max(30).default(""),
+  registration: z.string().trim().max(80).default(""),
+  email: z.string().trim().max(160).default(""),
+  phone: z.string().trim().max(60).default(""),
+  issuedBy: z.string().trim().max(120).default("SaveGara Nexus Admin"),
+  vatRegistered: z.boolean().default(false),
+  paymentInstructions: z.string().trim().max(1000).default(""),
+  bankName: z.string().trim().max(120).default(""),
+  accountName: z.string().trim().max(160).default(""),
+  accountNumber: z.string().trim().max(80).default(""),
+  esewa: z.string().trim().max(80).default(""),
+  khalti: z.string().trim().max(80).default(""),
+  fonepay: z.string().trim().max(80).default(""),
+});
+const DEFAULT_INVOICE_PROFILE = invoiceProfileSchema.parse({});
+async function invoiceProfile(db: D1Database) {
+  const row = await first<any>(db, "SELECT value_json FROM site_settings WHERE key='invoice_profile'").catch(() => null);
+  try { return { ...DEFAULT_INVOICE_PROFILE, ...(row ? JSON.parse(row.value_json) : {}) }; }
+  catch { return { ...DEFAULT_INVOICE_PROFILE }; }
+}
+function nepalFiscalYear(date: string) {
+  const [y, m, d] = date.split("-").map(Number);
+  const bsStartYear = (m > 7 || (m === 7 && d >= 16)) ? y + 57 : y + 56;
+  return { startYear: bsStartYear, label: `${bsStartYear}/${String((bsStartYear + 1) % 100).padStart(2, "0")}` };
+}
+export function amountInWordsNpr(paisa: number) {
+  const ones = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+  const two = (n: number): string => n < 20 ? ones[n] : `${tens[Math.floor(n / 10)]}${n % 10 ? " " + ones[n % 10] : ""}`;
+  const three = (n: number): string => `${n >= 100 ? ones[Math.floor(n / 100)] + " Hundred" + (n % 100 ? " " : "") : ""}${n % 100 ? two(n % 100) : ""}`;
+  let rupees = Math.floor(Math.abs(paisa) / 100); const p = Math.abs(paisa) % 100;
+  if (!rupees && !p) return "Zero Rupees only";
+  const parts: string[] = [];
+  for (const [value, label] of [[10000000, "Crore"], [100000, "Lakh"], [1000, "Thousand"]] as const) {
+    if (rupees >= value) { parts.push(`${three(Math.floor(rupees / value))} ${label}`); rupees %= value; }
+  }
+  if (rupees) parts.push(three(rupees));
+  return `${parts.join(" ") || "Zero"} Rupees${p ? ` and ${two(p)} Paisa` : ""} only`;
+}
+function calcInvoiceLines(lines: z.infer<typeof invoiceLineSchema>[], vatRegistered: boolean) {
+  const calculated = lines.map((l) => {
+    const gross = Math.round(l.quantity * l.unitPricePaisa);
+    const discount = Math.min(l.discountPaisa, gross);
+    const taxable = gross - discount;
+    const rate = vatRegistered ? l.vatRateBps : 0;
+    const vat = Math.round(taxable * rate / 10000);
+    return { ...l, grossPaisa: gross, discountPaisa: discount, vatRateBps: rate,
+      taxablePaisa: taxable, vatPaisa: vat, totalPaisa: taxable + vat };
+  });
+  const sum = (k: string) => calculated.reduce((a: number, l: any) => a + l[k], 0);
+  return { lines: calculated, subtotalPaisa: sum("grossPaisa"), discountPaisa: sum("discountPaisa"),
+    taxablePaisa: sum("taxablePaisa"), vatPaisa: sum("vatPaisa"), totalPaisa: sum("totalPaisa") };
+}
+const moneyNpr = (paisa: number) => `NPR ${(paisa / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function invoiceBalance(inv: any) {
+  return Math.max(0, inv.total_paisa - inv.paid_paisa - inv.credited_paisa);
+}
+function invoiceStatus(inv: any) {
+  if (inv.status === "issued" || inv.status === "partially_paid") {
+    if (invoiceBalance(inv) <= 0) return "paid";
+    if (inv.due_date < new Date().toISOString().slice(0, 10)) return "overdue";
+  }
+  return inv.status;
+}
+async function invoiceDetail(db: D1Database, id: string) {
+  const inv = await first<any>(db, "SELECT * FROM vendor_invoices WHERE id=?", id);
+  if (!inv) return null;
+  const lines = await all<any>(db, "SELECT * FROM vendor_invoice_lines WHERE invoice_id=? ORDER BY position", id);
+  const payments = await all<any>(db, "SELECT * FROM vendor_invoice_payments WHERE invoice_id=? ORDER BY received_at, created_at", id);
+  const credits = await all<any>(db, "SELECT * FROM vendor_credit_notes WHERE invoice_id=? ORDER BY issue_date, created_at", id);
+  return { inv, lines, payments, credits };
+}
+function mapInvoice(d: any) {
+  const inv = d.inv ?? d;
+  return {
+    id: inv.id, invoiceNumber: inv.invoice_number, vendorId: inv.vendor_id,
+    vendorNumber: vendorNumberLabel(inv.vendor_number), vendorName: inv.vendor_name,
+    vendorEmail: inv.vendor_email, vendorAddress: inv.vendor_address, vendorPan: inv.vendor_pan,
+    status: invoiceStatus(inv), storedStatus: inv.status, currency: inv.currency,
+    issueDate: inv.issue_date, supplyDate: inv.supply_date, dueDate: inv.due_date,
+    fiscalYear: nepalFiscalYear(inv.issue_date).label,
+    paymentTermsDays: inv.payment_terms_days, reference: inv.reference,
+    customerReference: inv.customer_reference, notes: inv.notes,
+    paymentInstructions: inv.payment_instructions,
+    seller: JSON.parse(inv.seller_profile_json || "{}"),
+    subtotalPaisa: inv.subtotal_paisa, discountPaisa: inv.discount_paisa,
+    taxablePaisa: inv.taxable_paisa, vatPaisa: inv.vat_paisa, totalPaisa: inv.total_paisa,
+    paidPaisa: inv.paid_paisa, creditedPaisa: inv.credited_paisa,
+    balancePaisa: invoiceBalance(inv), amountInWords: amountInWordsNpr(inv.total_paisa),
+    sentAt: inv.sent_at, voidedAt: inv.voided_at, voidReason: inv.void_reason,
+    createdAt: inv.created_at, updatedAt: inv.updated_at,
+    ...(d.lines ? { lines: d.lines.map((l: any) => ({ id: l.id, description: l.description,
+      category: l.category, quantity: l.quantity, unit: l.unit, unitPricePaisa: l.unit_price_paisa,
+      discountPaisa: l.discount_paisa, vatRateBps: l.vat_rate_bps, taxablePaisa: l.taxable_paisa,
+      vatPaisa: l.vat_paisa, totalPaisa: l.total_paisa })) } : {}),
+    ...(d.payments ? { payments: d.payments.map((p: any) => ({ id: p.id, amountPaisa: p.amount_paisa,
+      method: p.method, reference: p.reference, receivedAt: p.received_at, note: p.note })) } : {}),
+    ...(d.credits ? { creditNotes: d.credits.map((cn: any) => ({ id: cn.id,
+      creditNoteNumber: cn.credit_note_number, issueDate: cn.issue_date, reason: cn.reason,
+      taxablePaisa: cn.taxable_paisa, vatPaisa: cn.vat_paisa, totalPaisa: cn.total_paisa, sentAt: cn.sent_at })) } : {}),
+  };
+}
+function invoicePdfData(d: any) {
+  const inv = d.inv, seller = JSON.parse(inv.seller_profile_json || "{}");
+  return {
+    documentTitle: seller.vatRegistered ? "TAX INVOICE" : "INVOICE",
+    number: inv.invoice_number ?? "DRAFT", issueDate: inv.issue_date, supplyDate: inv.supply_date,
+    dueDate: inv.due_date, vendorNumber: vendorNumberLabel(inv.vendor_number),
+    vendorName: inv.vendor_name, vendorEmail: inv.vendor_email, vendorAddress: inv.vendor_address,
+    vendorPan: inv.vendor_pan, reference: inv.reference, customerReference: inv.customer_reference,
+    seller, lines: d.lines.map((l: any) => ({ description: l.description, quantity: l.quantity,
+      unit: l.unit, unitPrice: moneyNpr(l.unit_price_paisa), discount: moneyNpr(l.discount_paisa),
+      vatRate: `${l.vat_rate_bps / 100}%`, taxable: moneyNpr(l.taxable_paisa),
+      vat: moneyNpr(l.vat_paisa), total: moneyNpr(l.total_paisa) })),
+    subtotal: moneyNpr(inv.subtotal_paisa), discount: moneyNpr(inv.discount_paisa),
+    taxable: moneyNpr(inv.taxable_paisa), vat: moneyNpr(inv.vat_paisa), total: moneyNpr(inv.total_paisa),
+    paid: moneyNpr(inv.paid_paisa), credited: moneyNpr(inv.credited_paisa),
+    balance: moneyNpr(invoiceBalance(inv)),
+    notes: [inv.notes, `Amount in words: ${amountInWordsNpr(inv.total_paisa)}`,
+      `Nepal fiscal year: ${nepalFiscalYear(inv.issue_date).label}`].filter(Boolean).join("\n"),
+    paymentInstructions: inv.payment_instructions,
+  };
+}
+async function nextInvoiceNumber(db: D1Database, table: string, issueDate: string, prefix: string) {
+  const fy = nepalFiscalYear(issueDate);
+  const row = await first<any>(db,
+    `SELECT COALESCE(MAX(sequence_number),0)+1 AS n FROM ${table} WHERE sequence_year=?`, fy.startYear);
+  const seq = Number(row.n);
+  return { year: fy.startYear, seq, number: `${prefix}-${fy.label}-${String(seq).padStart(4, "0")}` };
+}
+async function saveInvoice(c: AppContext, input: z.infer<typeof invoiceInputSchema>, existingId?: string) {
+  const vendor = await first<any>(c.env.DB,
+    `SELECT v.*, b.address AS branch_address, b.municipality, b.ward, b.tole, b.landmark
+     FROM vendors v LEFT JOIN vendor_branches b ON b.vendor_id=v.id AND b.is_primary=1
+     WHERE v.id=? AND v.deleted_at IS NULL`, input.vendorId);
+  if (!vendor) return { error: c.json({ error: "not_found", message: "Vendor not found" }, 404) };
+  const profile = await invoiceProfile(c.env.DB);
+  const calc = calcInvoiceLines(input.lines, !!profile.vatRegistered);
+  if (calc.totalPaisa <= 0) return { error: c.json({ error: "validation", message: "Invoice total must be above zero" }, 422) };
+  const issueDate = input.issueDate ?? new Date().toISOString().slice(0, 10);
+  const due = new Date(`${issueDate}T00:00:00Z`); due.setUTCDate(due.getUTCDate() + input.paymentTermsDays);
+  const dueDate = due.toISOString().slice(0, 10);
+  const address = input.vendorAddress || [vendor.branch_address, vendor.tole, vendor.ward ? `Ward ${vendor.ward}` : "",
+    vendor.municipality, vendor.landmark].filter(Boolean).join(", ") || null;
+  const paymentInstructions = input.paymentInstructions || profile.paymentInstructions ||
+    [profile.bankName && `Bank: ${profile.bankName}`, profile.accountName && `Account name: ${profile.accountName}`,
+     profile.accountNumber && `Account: ${profile.accountNumber}`, profile.esewa && `eSewa: ${profile.esewa}`,
+     profile.khalti && `Khalti: ${profile.khalti}`, profile.fonepay && `FonePay: ${profile.fonepay}`]
+      .filter(Boolean).join("\n") || null;
+  const now = nowIso(), id = existingId ?? newId("inv");
+  let numbering: any = null;
+  if (input.issue) numbering = await nextInvoiceNumber(c.env.DB, "vendor_invoices", issueDate, "SG-INV");
+  const values = [numbering?.number ?? null, numbering?.year ?? null, numbering?.seq ?? null,
+    vendor.id, vendor.vendor_number, vendor.business_name, vendor.email, address,
+    input.vendorPan || vendor.pan_or_registration || null, input.issue ? "issued" : "draft",
+    issueDate, input.supplyDate ?? issueDate, dueDate, input.paymentTermsDays,
+    input.reference ?? null, input.customerReference ?? null, input.notes ?? null,
+    paymentInstructions, JSON.stringify(profile), calc.subtotalPaisa, calc.discountPaisa,
+    calc.taxablePaisa, calc.vatPaisa, calc.totalPaisa, c.get("session")!.nexusUserId ?? null, now];
+  if (existingId) {
+    await run(c.env.DB, `UPDATE vendor_invoices SET invoice_number=?,sequence_year=?,sequence_number=?,
+      vendor_id=?,vendor_number=?,vendor_name=?,vendor_email=?,vendor_address=?,vendor_pan=?,status=?,
+      issue_date=?,supply_date=?,due_date=?,payment_terms_days=?,reference=?,customer_reference=?,
+      notes=?,payment_instructions=?,seller_profile_json=?,subtotal_paisa=?,discount_paisa=?,
+      taxable_paisa=?,vat_paisa=?,total_paisa=?,created_by=?,updated_at=? WHERE id=? AND status='draft'`,
+      ...values, id);
+    await run(c.env.DB, "DELETE FROM vendor_invoice_lines WHERE invoice_id=?", id);
+  } else {
+    await run(c.env.DB, `INSERT INTO vendor_invoices
+      (id,invoice_number,sequence_year,sequence_number,vendor_id,vendor_number,vendor_name,vendor_email,
+       vendor_address,vendor_pan,status,issue_date,supply_date,due_date,payment_terms_days,reference,
+       customer_reference,notes,payment_instructions,seller_profile_json,subtotal_paisa,discount_paisa,
+       taxable_paisa,vat_paisa,total_paisa,created_by,updated_at,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, ...values, now);
+  }
+  for (let i = 0; i < calc.lines.length; i++) {
+    const l = calc.lines[i];
+    await run(c.env.DB, `INSERT INTO vendor_invoice_lines
+      (id,invoice_id,position,description,category,quantity,unit,unit_price_paisa,discount_paisa,
+       vat_rate_bps,taxable_paisa,vat_paisa,total_paisa) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      newId("inl"), id, i + 1, l.description, l.category ?? null, l.quantity, l.unit,
+      l.unitPricePaisa, l.discountPaisa, l.vatRateBps, l.taxablePaisa, l.vatPaisa, l.totalPaisa);
+  }
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, input.issue ? "invoice_issued" : "invoice_draft_saved",
+    "invoice", id, vendor.id, numbering?.number ?? null, { totalPaisa: calc.totalPaisa }, true);
+  return { detail: await invoiceDetail(c.env.DB, id) };
+}
+function financeAllowed(c: AppContext) {
+  return ["nexus_super_admin", "platform_admin", "finance_admin"].includes(c.get("session")?.nexusRole ?? "");
+}
+app.get("/api/v1/nexus/invoice-profile", requireKind("nexus"), async (c) =>
+  c.json({ profile: await invoiceProfile(c.env.DB),
+    guidance: "Nepal VAT is 13% only if SaveGara is VAT-registered. PAN-only: vatRegistered=false and no VAT is charged. Confirm legal name, address, PAN/VAT and IRD e-billing/CBMS duties with Nepal accountant before live issue." }));
+app.put("/api/v1/nexus/invoice-profile", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const input = await body(c, invoiceProfileSchema); if (isResponse(input)) return input;
+  await run(c.env.DB, `INSERT INTO site_settings (key,value_json,updated_by,updated_at) VALUES ('invoice_profile',?,?,?)
+    ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
+    JSON.stringify(input), c.get("session")!.nexusUserId, nowIso());
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "invoice_profile_updated", "site_settings", "invoice_profile", null, null);
+  return c.json({ profile: input });
+});
+app.get("/api/v1/nexus/invoices", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB, "SELECT * FROM vendor_invoices ORDER BY issue_date DESC, created_at DESC LIMIT 1000");
+  const q = (c.req.query("q") ?? "").toLowerCase(), status = c.req.query("status") ?? "all";
+  const mapped = rows.map((r) => mapInvoice(r));
+  const filtered = mapped.filter((i: any) => (status === "all" || i.status === status) &&
+    (!q || [i.invoiceNumber, i.vendorNumber, i.vendorName, i.vendorEmail, i.reference]
+      .some((v) => String(v ?? "").toLowerCase().includes(q))));
+  const live = mapped.filter((i: any) => !["draft", "void"].includes(i.status));
+  const summary = {
+    invoicedPaisa: live.reduce((a: number, i: any) => a + i.totalPaisa, 0),
+    vatPaisa: live.reduce((a: number, i: any) => a + i.vatPaisa, 0),
+    receivedPaisa: live.reduce((a: number, i: any) => a + i.paidPaisa, 0),
+    creditedPaisa: live.reduce((a: number, i: any) => a + i.creditedPaisa, 0),
+    outstandingPaisa: live.reduce((a: number, i: any) => a + i.balancePaisa, 0),
+    overduePaisa: live.filter((i: any) => i.status === "overdue").reduce((a: number, i: any) => a + i.balancePaisa, 0),
+    counts: Object.fromEntries(["draft", "issued", "partially_paid", "paid", "overdue", "void"]
+      .map((s) => [s, mapped.filter((i: any) => i.status === s).length])),
+  };
+  return c.json({ invoices: filtered, summary, profile: await invoiceProfile(c.env.DB) });
+});
+app.post("/api/v1/nexus/invoices", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const input = await body(c, invoiceInputSchema); if (isResponse(input)) return input;
+  const saved: any = await saveInvoice(c, input as any);
+  if (saved.error) return saved.error;
+  return c.json({ invoice: mapInvoice(saved.detail) }, 201);
+});
+app.get("/api/v1/nexus/invoices/:id", requireKind("nexus"), async (c) => {
+  const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
+  return d ? c.json({ invoice: mapInvoice(d) }) : c.json({ error: "not_found" }, 404);
+});
+app.patch("/api/v1/nexus/invoices/:id", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const existing = await first<any>(c.env.DB, "SELECT status FROM vendor_invoices WHERE id=?", c.req.param("id"));
+  if (!existing) return c.json({ error: "not_found" }, 404);
+  if (existing.status !== "draft") return c.json({ error: "conflict", message: "Issued invoices cannot be edited; use a credit note" }, 409);
+  const input = await body(c, invoiceInputSchema); if (isResponse(input)) return input;
+  const saved: any = await saveInvoice(c, input as any, c.req.param("id"));
+  if (saved.error) return saved.error;
+  return c.json({ invoice: mapInvoice(saved.detail) });
+});
+app.post("/api/v1/nexus/invoices/:id/issue", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
+  if (!d) return c.json({ error: "not_found" }, 404);
+  if (d.inv.status !== "draft") return c.json({ invoice: mapInvoice(d) });
+  const numbering = await nextInvoiceNumber(c.env.DB, "vendor_invoices", d.inv.issue_date, "SG-INV");
+  await run(c.env.DB, `UPDATE vendor_invoices SET status='issued',invoice_number=?,sequence_year=?,
+    sequence_number=?,seller_profile_json=?,updated_at=? WHERE id=? AND status='draft'`,
+    numbering.number, numbering.year, numbering.seq,
+    JSON.stringify(await invoiceProfile(c.env.DB)), nowIso(), d.inv.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "invoice_issued", "invoice", d.inv.id, d.inv.vendor_id, numbering.number, null, true);
+  return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, d.inv.id)) });
+});
+async function sendInvoiceEmail(c: AppContext, id: string) {
+  let d = await invoiceDetail(c.env.DB, id);
+  if (!d) return c.json({ error: "not_found" }, 404);
+  if (d.inv.status === "draft") {
+    const numbering = await nextInvoiceNumber(c.env.DB, "vendor_invoices", d.inv.issue_date, "SG-INV");
+    await run(c.env.DB, `UPDATE vendor_invoices SET status='issued',invoice_number=?,sequence_year=?,
+      sequence_number=?,seller_profile_json=?,updated_at=? WHERE id=?`,
+      numbering.number, numbering.year, numbering.seq, JSON.stringify(await invoiceProfile(c.env.DB)), nowIso(), id);
+    d = (await invoiceDetail(c.env.DB, id))!;
+  }
+  if (!d.inv.vendor_email) return c.json({ error: "validation", message: "Vendor has no invoice email" }, 422);
+  const pdf = buildInvoicePdf(invoicePdfData(d));
+  let binary = ""; for (let i = 0; i < pdf.length; i += 8192)
+    binary += String.fromCharCode(...pdf.subarray(i, i + 8192));
+  const result = await sendEmail(c.env, {
+    to: d.inv.vendor_email,
+    subject: `SaveGara invoice ${d.inv.invoice_number} — ${moneyNpr(invoiceBalance(d.inv))} due ${d.inv.due_date}`,
+    text: [`Namaste ${d.inv.vendor_name},`, "",
+      `Invoice ${d.inv.invoice_number} (${vendorNumberLabel(d.inv.vendor_number) ?? "vendor"}) is attached as PDF.`,
+      `Total: ${moneyNpr(d.inv.total_paisa)}`, `Balance due: ${moneyNpr(invoiceBalance(d.inv))}`,
+      `Due date: ${d.inv.due_date}`, d.inv.payment_instructions ?? "",
+      "", "Please use the invoice number as payment reference.", "— SaveGara"].filter(Boolean).join("\n"),
+    idempotencyKey: `invoice/${d.inv.id}/${d.inv.sent_at ?? "first"}`,
+    tag: "vendor_invoice",
+    attachments: [{ filename: `${d.inv.invoice_number}.pdf`, content: btoa(binary) }],
+  });
+  if (!result.ok) return c.json({ error: "email_failed",
+    message: "Invoice issued and saved, but email was not sent (check Resend). Download PDF or retry Send." }, 502);
+  await run(c.env.DB, "UPDATE vendor_invoices SET sent_at=?,email_provider_id=?,updated_at=? WHERE id=?",
+    nowIso(), result.providerId ?? null, nowIso(), id);
+  await notify(c.env.DB, "vendor", d.inv.vendor_id, "invoice_issued", `Invoice ${d.inv.invoice_number}`,
+    `${moneyNpr(invoiceBalance(d.inv))} due ${d.inv.due_date}`, "invoice", id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "invoice_sent", "invoice", id, d.inv.vendor_id, d.inv.invoice_number, null, true);
+  return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, id)), emailSent: true });
+}
+app.post("/api/v1/nexus/invoices/:id/send", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  return sendInvoiceEmail(c, c.req.param("id")!);
+});
+app.get("/api/v1/nexus/invoices/:id/pdf", requireKind("nexus"), async (c) => {
+  const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
+  if (!d) return c.json({ error: "not_found" }, 404);
+  return invoicePdfResponse(`${d.inv.invoice_number ?? "savegara-invoice-draft"}.pdf`, invoicePdfData(d));
+});
+app.post("/api/v1/nexus/invoices/:id/payments", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const input = await body(c, z.object({ amountPaisa: z.number().int().positive(),
+    method: z.string().trim().min(2).max(50), reference: z.string().trim().max(160).optional(),
+    receivedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), note: z.string().trim().max(500).optional() }));
+  if (isResponse(input)) return input;
+  const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
+  if (!d) return c.json({ error: "not_found" }, 404);
+  if (["draft", "void"].includes(d.inv.status)) return c.json({ error: "conflict", message: "Issue invoice before recording payment" }, 409);
+  if (input.amountPaisa > invoiceBalance(d.inv)) return c.json({ error: "validation", message: "Payment exceeds balance due" }, 422);
+  const paid = d.inv.paid_paisa + input.amountPaisa;
+  const balance = d.inv.total_paisa - paid - d.inv.credited_paisa;
+  await run(c.env.DB, `INSERT INTO vendor_invoice_payments
+    (id,invoice_id,amount_paisa,method,reference,received_at,note,recorded_by,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`, newId("ivp"), d.inv.id, input.amountPaisa, input.method,
+    input.reference ?? null, input.receivedAt ?? new Date().toISOString().slice(0, 10),
+    input.note ?? null, c.get("session")!.nexusUserId, nowIso());
+  await run(c.env.DB, "UPDATE vendor_invoices SET paid_paisa=?,status=?,updated_at=? WHERE id=?",
+    paid, balance <= 0 ? "paid" : "partially_paid", nowIso(), d.inv.id);
+  await notify(c.env.DB, "vendor", d.inv.vendor_id, "invoice_payment_received",
+    `Payment received for ${d.inv.invoice_number}`, `${moneyNpr(input.amountPaisa)} via ${input.method}`, "invoice", d.inv.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "invoice_payment_recorded", "invoice", d.inv.id,
+    d.inv.vendor_id, input.reference ?? input.method, { amountPaisa: input.amountPaisa }, true);
+  return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, d.inv.id)) });
+});
+app.post("/api/v1/nexus/invoices/:id/credit-notes", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const input = await body(c, z.object({ reason: z.string().trim().min(3).max(500),
+    taxablePaisa: z.number().int().min(0).optional(), totalPaisa: z.number().int().positive().optional(),
+    issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }));
+  if (isResponse(input)) return input;
+  const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
+  if (!d) return c.json({ error: "not_found" }, 404);
+  if (["draft", "void"].includes(d.inv.status)) return c.json({ error: "conflict", message: "Credit note needs an issued invoice" }, 409);
+  const remaining = d.inv.total_paisa - d.inv.credited_paisa;
+  const total = input.totalPaisa ?? remaining;
+  if (total > remaining) return c.json({ error: "validation", message: "Credit exceeds uncredited invoice total" }, 422);
+  const seller = JSON.parse(d.inv.seller_profile_json || "{}");
+  const taxable = input.taxablePaisa ?? (seller.vatRegistered ? Math.round(total * 100 / 113) : total);
+  const vat = Math.max(0, total - taxable);
+  const issueDate = input.issueDate ?? new Date().toISOString().slice(0, 10);
+  const numbering = await nextInvoiceNumber(c.env.DB, "vendor_credit_notes", issueDate, "SG-CN");
+  const cnId = newId("cn");
+  await run(c.env.DB, `INSERT INTO vendor_credit_notes
+    (id,credit_note_number,sequence_year,sequence_number,invoice_id,vendor_id,issue_date,reason,
+     taxable_paisa,vat_paisa,total_paisa,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    cnId, numbering.number, numbering.year, numbering.seq, d.inv.id, d.inv.vendor_id,
+    issueDate, input.reason, taxable, vat, total, c.get("session")!.nexusUserId, nowIso());
+  const credited = d.inv.credited_paisa + total;
+  const balance = d.inv.total_paisa - d.inv.paid_paisa - credited;
+  await run(c.env.DB, "UPDATE vendor_invoices SET credited_paisa=?,status=?,updated_at=? WHERE id=?",
+    credited, balance <= 0 ? "paid" : d.inv.paid_paisa ? "partially_paid" : "issued", nowIso(), d.inv.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "credit_note_issued", "credit_note", cnId,
+    d.inv.vendor_id, numbering.number, { invoice: d.inv.invoice_number, totalPaisa: total }, true);
+  return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, d.inv.id)),
+    creditNoteNumber: numbering.number }, 201);
+});
+app.post("/api/v1/nexus/invoices/:id/void", requireKind("nexus"), async (c) => {
+  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const input = await body(c, z.object({ reason: z.string().trim().min(3).max(500) }));
+  if (isResponse(input)) return input;
+  const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
+  if (!d) return c.json({ error: "not_found" }, 404);
+  if (d.inv.paid_paisa || d.inv.credited_paisa)
+    return c.json({ error: "conflict", message: "Paid/credited invoice cannot be voided; use credit note/refund process" }, 409);
+  await run(c.env.DB, "UPDATE vendor_invoices SET status='void',voided_at=?,void_reason=?,updated_at=? WHERE id=?",
+    nowIso(), input.reason, nowIso(), d.inv.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "invoice_voided", "invoice", d.inv.id,
+    d.inv.vendor_id, input.reason, { invoice: d.inv.invoice_number }, true);
+  return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, d.inv.id)) });
+});
+app.get("/api/v1/nexus/export/invoices.csv", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB, "SELECT * FROM vendor_invoices ORDER BY issue_date, created_at");
+  const esc = (v: any) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const csv = [["invoice_number","fiscal_year","vendor_number","vendor","vendor_pan","status","issue_date","due_date",
+    "taxable_npr","vat_npr","total_npr","paid_npr","credited_npr","balance_npr","sent_at"],
+    ...rows.map((r) => [r.invoice_number, nepalFiscalYear(r.issue_date).label, vendorNumberLabel(r.vendor_number),
+      r.vendor_name, r.vendor_pan, invoiceStatus(r), r.issue_date, r.due_date,
+      r.taxable_paisa / 100, r.vat_paisa / 100, r.total_paisa / 100, r.paid_paisa / 100,
+      r.credited_paisa / 100, invoiceBalance(r) / 100, r.sent_at])]
+    .map((r) => r.map(esc).join(",")).join("\n");
+  return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8",
+    "content-disposition": 'attachment; filename="savegara-invoices.csv"' } });
+});
+app.get("/api/v1/vendor/invoices", requireKind("vendor"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    "SELECT * FROM vendor_invoices WHERE vendor_id=? AND status!='draft' ORDER BY issue_date DESC",
+    c.get("session")!.vendorId);
+  return c.json({ invoices: rows.map((r) => mapInvoice(r)) });
+});
+app.get("/api/v1/vendor/invoices/:id/pdf", requireKind("vendor"), async (c) => {
+  const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
+  if (!d || d.inv.vendor_id !== c.get("session")!.vendorId || d.inv.status === "draft")
+    return c.json({ error: "not_found" }, 404);
+  return invoicePdfResponse(`${d.inv.invoice_number}.pdf`, invoicePdfData(d));
 });
 
 export default app;

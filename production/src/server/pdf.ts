@@ -142,3 +142,63 @@ export function pdfResponse(filename: string, report: PdfReport): Response {
     },
   });
 }
+
+export interface InvoicePdfData {
+  documentTitle: string; number: string; issueDate: string; supplyDate?: string | null;
+  dueDate?: string; vendorNumber?: string | null; vendorName: string; vendorEmail?: string | null;
+  vendorAddress?: string | null; vendorPan?: string | null; reference?: string | null;
+  customerReference?: string | null; seller: Record<string, any>;
+  lines: { description: string; quantity: number; unit: string; unitPrice: string; discount: string; vatRate: string; taxable: string; vat: string; total: string }[];
+  subtotal: string; discount: string; taxable: string; vat: string; total: string;
+  paid?: string; credited?: string; balance?: string; notes?: string | null;
+  paymentInstructions?: string | null; originalInvoice?: string;
+}
+/** Instant A4 invoice/credit-note PDF (no external service). Seller legal
+ * details are snapshotted on the invoice, so reprints stay identical. */
+export function buildInvoicePdf(d: InvoicePdfData): Uint8Array {
+  const seller = d.seller ?? {};
+  const sellerLines = [
+    seller.legalName || "SaveGara [legal name to confirm]",
+    seller.address || "[Registered address to confirm]",
+    `PAN/VAT: ${seller.panVat || "[PAN/VAT to confirm]"}${seller.registration ? ` · Reg: ${seller.registration}` : ""}`,
+    [seller.email, seller.phone].filter(Boolean).join(" · "),
+  ].filter(Boolean).join(" | ");
+  const buyer = [
+    `${d.vendorNumber ? `${d.vendorNumber} · ` : ""}${d.vendorName}`,
+    d.vendorAddress || "[Vendor address not recorded]",
+    `PAN/VAT: ${d.vendorPan || "[not recorded]"}${d.vendorEmail ? ` · ${d.vendorEmail}` : ""}`,
+  ].join(" | ");
+  const rows: string[][] = [
+    ["Seller", sellerLines], ["Bill to", buyer],
+    ["Invoice date", d.issueDate], ["Supply date", d.supplyDate || d.issueDate],
+    ...(d.dueDate ? [["Due date", d.dueDate]] : []),
+    ...(d.originalInvoice ? [["Original invoice", d.originalInvoice]] : []),
+    ...(d.reference ? [["Our reference", d.reference]] : []),
+    ...(d.customerReference ? [["Vendor reference / PO", d.customerReference]] : []),
+    ["", ""], ["Description", "Qty · Unit price · Discount · VAT · Taxable · VAT amount · Total"],
+    ...d.lines.map((l) => [l.description,
+      `${l.quantity} ${l.unit} · ${l.unitPrice} · -${l.discount} · ${l.vatRate} · ${l.taxable} · ${l.vat} · ${l.total}`]),
+    ["", ""], ["Subtotal (before discount)", d.subtotal], ["Discount", `-${d.discount}`],
+    ["Taxable amount", d.taxable], ["VAT", d.vat], ["TOTAL NPR", d.total],
+    ...(d.paid ? [["Paid / received", d.paid]] : []),
+    ...(d.credited ? [["Credit notes", `-${d.credited}`]] : []),
+    ...(d.balance ? [["BALANCE DUE NPR", d.balance]] : []),
+    ...(d.paymentInstructions ? [["Payment", d.paymentInstructions]] : []),
+    ...(d.notes ? [["Notes", d.notes]] : []),
+    ["Issued by", seller.issuedBy || "SaveGara Nexus Admin"],
+  ];
+  return buildPdfReport({
+    title: `${d.documentTitle} ${d.number}`,
+    subtitle: seller.vatRegistered ? "Tax Invoice — Nepal VAT shown separately" :
+      "Invoice — VAT only charged if seller profile is marked VAT-registered; confirm PAN/VAT status before issuing",
+    headers: ["", ""], rows, widths: [1, 3.2],
+    footerNote: "Keep with accounting records. Corrections are made by credit note, not by editing an issued invoice.",
+  });
+}
+export function invoicePdfResponse(filename: string, data: InvoicePdfData): Response {
+  return new Response(buildInvoicePdf(data) as BodyInit, { headers: {
+    "content-type": "application/pdf",
+    "content-disposition": `attachment; filename="${filename}"`,
+    "cache-control": "private, no-store",
+  }});
+}

@@ -124,7 +124,7 @@ export async function sendPasswordResetEmail(
  *  logs recipient/body/key. Idempotency key prevents duplicate sends. */
 export async function sendEmail(
   env: Env,
-  input: { to: string; subject: string; text: string; idempotencyKey: string; tag: string },
+  input: { to: string; subject: string; text: string; idempotencyKey: string; tag: string; attachments?: { filename: string; content: string }[] },
 ): Promise<ResetEmailResult> {
   if (!emailResetConfigured(env)) return { ok: false, status: 0 };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.to)) return { ok: false, status: 0 };
@@ -142,6 +142,7 @@ export async function sendEmail(
         from: env.EMAIL_FROM!.trim(), to: [input.to],
         subject: input.subject.slice(0, 180), text: input.text, html,
         tags: [{ name: "kind", value: input.tag }],
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       }),
       signal: AbortSignal.timeout(10_000),
     });
