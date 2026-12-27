@@ -1775,9 +1775,14 @@ describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles
       expect(cats.json.categories.some((c: any) => c.slug === slug), slug).toBe(true);
     expect(cats.json.categories.find((c: any) => c.slug === "spa").dealCount).toBeGreaterThanOrEqual(1);
 
-    // Nearby fallback: remove pin -> deal still listed, no fake distance
+    // Nearby strict radius: remove pin -> NOT mixed into radius results;
+    // separate unlocated list only on explicit include_unlocated=1.
     (db as any).raw.prepare("UPDATE vendor_branches SET lat=NULL, lng=NULL, plus_code=NULL").run();
-    const near = await req("/api/v1/deals/nearby?preset=thamel&radius_km=5", { db });
+    const strictNear = await req("/api/v1/deals/nearby?preset=thamel&radius_km=5", { db });
+    expect(strictNear.json.deals).toHaveLength(0);
+    expect(strictNear.json.unlocatedDeals).toHaveLength(0);
+    expect(strictNear.json.unlocatedLiveDeals).toBeGreaterThanOrEqual(1);
+    const near = await req("/api/v1/deals/nearby?preset=thamel&radius_km=5&include_unlocated=1", { db });
     expect(near.json.deals).toHaveLength(0);
     expect(near.json.unlocatedDeals.length).toBeGreaterThanOrEqual(1);
     expect(near.json.unlocatedDeals[0].distanceKm).toBeUndefined();

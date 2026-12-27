@@ -80,7 +80,7 @@ describe("mobile UI system", () => {
     expect(app).toContain("member-only deals, member prices, show-&amp;-save card");
   });
   it("nearby: radius/area/GPS changes auto-detect with a clear status line", () => {
-    expect(upgrade).toContain("}, [radiusState, preset, coords]);");
+    expect(upgrade).toContain("}, [radiusState, preset, coords, showUnlocated]);");
     expect(upgrade).toContain("Checking deals inside your radius…");
     expect(upgrade).toContain("sg-nearby-status");
     expect(upgrade).toContain("within ${r}");
