@@ -129,7 +129,7 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   served publicly at `GET /media/<key>` (immutable cache, ETag)
 - 🏪 `POST /vendor/offers/:id/publish|pause|resume|duplicate`
 - 🏪 `DELETE /vendor/offers/:id`
-- 🏪 `GET /vendor/orders` — claims by status/slot
+- 🏪 `GET /vendor/orders?stage=&when=all|today|tomorrow|yesterday|upcoming|past|past_unused|date&date=YYYY-MM-DD&dealId=&search=&limit=&offset=` — Bookings queue: date (slot date, else claim date, Nepal time), offering/package, stage + search filters, counts per stage/date, offering picker with booking counts
 - 🏪 `POST /vendor/orders/:id/accept|decline|redeem|no-show`
   (redeem by claim code/QR; releases vendor payout)
 - 🏪 `POST /vendor/orders/:id/messages`
