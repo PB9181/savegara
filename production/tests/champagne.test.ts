@@ -58,7 +58,8 @@ describe("champagne gold accent identity", () => {
     // no metallic or gold gradients, no black-and-gold look
     expect(champagne).not.toMatch(/(^|[^-])color:\s*var\(--sg-gold\)/);
     expect(champagne).not.toMatch(/\.sg-(hero|footer|plus-band|deal-card|collection|header|btn-primary)[^{]*\{[^}]*background:\s*var\(--sg-gold\)/);
-    expect(champagne).not.toContain("linear-gradient");
+    // no gold/metallic gradients (edge-fade masks are plain transparency)
+    expect(champagne).not.toMatch(/linear-gradient\([^)]*(214,184,120|--sg-gold|#D6B878)/);
     expect(portal).not.toMatch(/(^|[^-])color:\s*var\(--sg-gold\)/);
     expect(css.toLowerCase()).not.toContain("#000000");
     // the only gold background is the 44x3px section divider bar

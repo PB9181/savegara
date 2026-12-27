@@ -38,7 +38,7 @@ describe("premium check fixes", () => {
     expect(css).toContain(".sg-rail-wrap { padding-inline: 52px; }");
     expect(css).toContain(".sg-rail-arrow.left { left: 0; }");
     expect(app).not.toContain("clientWidth * 0.7");
-    expect(app).toContain("item.offsetWidth + gap");
+    expect(app).toContain("railTargetOffset({");
   });
 
   it("hero cannot clip and palette stays navy/ivory/champagne", () => {
