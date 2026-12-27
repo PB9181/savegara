@@ -113,3 +113,20 @@ export function planRails<T extends { id: string }>(opts: {
     recommended: take(opts.recommended),
   };
 }
+
+/** Deterministic category order: canonical slug order first (so the rail
+ *  never reshuffles between loads whatever sort_order rows carry), then
+ *  admin-added categories by sortOrder, then name. Input is not mutated. */
+export function stableCategoryOrder<T extends { slug: string; sortOrder?: number; name?: string }>(
+  cats: T[], canonicalSlugs: string[],
+): T[] {
+  const rank = new Map(canonicalSlugs.map((slug, i) => [slug, i]));
+  return [...cats].sort((a, b) => {
+    const ra = rank.get(a.slug), rb = rank.get(b.slug);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return (a.sortOrder ?? 999) - (b.sortOrder ?? 999) ||
+      (a.name ?? a.slug).localeCompare(b.name ?? b.slug);
+  });
+}
