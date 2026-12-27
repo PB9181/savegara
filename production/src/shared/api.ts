@@ -369,10 +369,11 @@ export interface NearbyResult {
   pins: { dealId: string; title: string; lat?: number; lng?: number; distanceKm: number }[];
 }
 export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
-  radiusKm?: number; radiusMiles?: number }): Promise<NearbyResult> {
+  radiusKm?: number; radiusMiles?: number; includeUnlocated?: boolean }): Promise<NearbyResult> {
   const q = new URLSearchParams();
   if (params.preset) q.set("preset", params.preset);
   else { q.set("lat", String(params.lat)); q.set("lng", String(params.lng)); }
+  if (params.includeUnlocated) q.set("include_unlocated", "1");
   if (params.radiusMiles) q.set("radius_miles", String(params.radiusMiles));
   else if (params.radiusKm) q.set("radius_km", String(params.radiusKm));
   return getJson(`/deals/nearby?${q.toString()}`);
