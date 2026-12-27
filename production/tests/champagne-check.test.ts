@@ -7,9 +7,9 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 const css = read("src/customer/app.css");
 const app = read("src/customer/App.tsx");
 const upgrade = read("src/customer/Upgrade.tsx");
-const fix = css.slice(css.indexOf("champagne check fixes"));
+const fix = css.slice(css.indexOf("gold check fixes"));
 
-describe("champagne check: carousels", () => {
+describe("gold check: carousels", () => {
   it("arrow clicks land on item boundaries, never arbitrary pixels", () => {
     const offsets = [0, 130, 260, 390, 520, 650, 780];
     const right = railTargetOffset({ itemOffsets: offsets, current: 0,
@@ -48,24 +48,24 @@ describe("champagne check: carousels", () => {
   });
 });
 
-describe("champagne check: View All, icons, palette", () => {
+describe("gold check: View All, icons, palette", () => {
   it("gold page titles on both View All pages, no duplicate deals heading", () => {
     expect(css).toContain(".sg-section-title::after, .sg-page-title::after");
     expect(app).toContain('<h1 className="sg-page-title">');
     expect(upgrade).toContain('<h1 className="sg-page-title">Categories</h1>');
     expect(app).toContain('"Live offers"');
-    expect(fix).toContain(".sg-categories-page { border-top: 3px solid rgba(213,185,130,.9); }");
+    expect(fix).toContain(".sg-categories-page { border-top: 3px solid rgba(205,180,126,.9); }");
   });
 
-  it("pale icons sit on deep-green tiles; selected state has fill + check", () => {
+  it("pale icons sit on purple tiles; selected state has fill + check", () => {
     expect(fix).toMatch(/\.sg-cat-tile \.sg-cat-icon, \.sg-cat-card \.sg-cat-icon,\n\.sg-collection::after \{\n  background: var\(--sg-brand\);/);
     expect(fix).toContain('.sg-cat-tile.active::after { content: "✓";');
-    expect(fix).toContain(".sg-chip.active { border: 2px solid rgba(213,185,130,.95);");
+    expect(fix).toContain(".sg-chip.active { border: 2px solid rgba(205,180,126,.95);");
   });
 
-  it("collections use one deep-green/gold system", () => {
-    expect(fix).toContain(".sg-collection.c1, .sg-collection.c3 { border-top-color: rgba(213,185,130,.95); }");
-    expect(fix).not.toContain("border-top-color: var(--sg-coral)");
+  it("collections use one purple/gold system", () => {
+    expect(fix).toContain(".sg-collection.c1, .sg-collection.c3 { border-top-color: rgba(205,180,126,.95); }");
+    expect(fix).not.toContain("border-top-color: var(--sg-gold)");
     expect(fix).not.toContain("border-top-color: var(--sg-teal)");
   });
 

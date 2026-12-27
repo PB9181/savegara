@@ -41,13 +41,13 @@ describe("premium check fixes", () => {
     expect(app).toContain("railTargetOffset({");
   });
 
-  it("hero cannot clip and palette stays deep-green/cream/champagne", () => {
+  it("hero cannot clip and palette stays purple/ivory/gold", () => {
     expect(css).toContain("translateY(5px)");
     expect(css).not.toContain("translateY(-8px)");
     expect(css).toMatch(/\.sg-hero h1 \.sg-hero-accent \{ color: #FFFFFF/);
-    expect(css).toContain("text-decoration-color: var(--sg-gold)"); // champagne underline (later layer wins)
+    expect(css).toContain("text-decoration-color: var(--sg-gold)"); // gold underline (later layer wins)
     // collections are white cards now, not four saturated blocks
-    expect(css).toMatch(/\.sg-collection\.c1 \{ background: #fff; border-top-color: var\(--sg-coral\); \}/);
+    expect(css).toMatch(/\.sg-collection\.c1 \{ background: #fff; border-top-color: var\(--sg-gold\); \}/);
     expect(css).toMatch(/\.sg-collection\.c3 \{ background: #fff; border-top-color: var\(--sg-teal\); \}/);
   });
 
@@ -58,9 +58,9 @@ describe("premium check fixes", () => {
   });
 
   it("pale category icons get a darker tile and shadow", () => {
-    expect(css).toContain(".sg-cat-tile .sg-cat-icon { background: #E6EFE3;");
+    expect(css).toContain(".sg-cat-tile .sg-cat-icon { background: #F1EAF3;");
     expect(css).toContain(".sg-cat-card .sg-cat-icon");
-    expect(css).toContain("drop-shadow(0 1px 1px rgba(20,83,45,.45))");
+    expect(css).toContain("drop-shadow(0 1px 1px rgba(81,52,95,.45))");
   });
 
   it("low-inventory copy is honest", () => {

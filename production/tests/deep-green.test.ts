@@ -18,18 +18,18 @@ const contrast = (a: string, b: string) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-describe("deep green / cream / coral identity (option A)", () => {
+describe("purple / gold / ivory / charcoal identity (clean)", () => {
   it("uses the exact chosen palette in both token files", () => {
-    for (const hex of ["#14532D", "#F7F3E8", "#D95D39", "#FFFFFF",
-      "#292E2B", "#5A665E", "#D5B982", "#B94A2A"]) {
+    for (const hex of ["#51345F", "#F7F4F0", "#CDB47E", "#FFFFFF",
+      "#29252D", "#655E6B", "#CDB47E", "#51345F"]) {
       expect(tokens).toContain(hex);
       expect(designTokens).toContain(hex);
     }
-    expect(tokens).toContain("--sg-brand: #14532D");
-    expect(tokens).toContain("--sg-bg: #F7F3E8");
-    expect(tokens).toContain("--sg-coral: #D95D39");
+    expect(tokens).toContain("--sg-brand: #51345F");
+    expect(tokens).toContain("--sg-bg: #F7F4F0");
+    expect(tokens).toContain("--sg-gold: #CDB47E");
     expect(tokens).toContain("--sg-surface: #FFFFFF");
-    expect(tokens).toContain("--sg-footer: #14532D");
+    expect(tokens).toContain("--sg-footer: #51345F");
     // navy identity is fully gone
     for (const src of [tokens, designTokens, css, portal]) {
       expect(src).not.toContain("#173B57");
@@ -37,7 +37,7 @@ describe("deep green / cream / coral identity (option A)", () => {
     }
   });
 
-  it("deep green dominant; cream/white surfaces, charcoal text", () => {
+  it("purple dominant; ivory/white surfaces, charcoal text", () => {
     expect(css).toMatch(/\.sg-hero \{ background: var\(--sg-brand\)/);
     expect(css).toMatch(/\.sg-btn-primary, \.sg-btn-grab \{ background: var\(--sg-brand\)/);
     expect(css).toMatch(/\.sg-plus-band \{ background: var\(--sg-brand\)/);
@@ -45,25 +45,41 @@ describe("deep green / cream / coral identity (option A)", () => {
     expect(portal).toContain("background:var(--sg-brand)");
   });
 
-  it("text pairs meet WCAG AA; exact coral is accent-only", () => {
-    expect(contrast("#292E2B", "#F7F3E8")).toBeGreaterThan(4.5); // body on cream
-    expect(contrast("#292E2B", "#FFFFFF")).toBeGreaterThan(4.5); // body on card
-    expect(contrast("#5A665E", "#F7F3E8")).toBeGreaterThan(4.5); // secondary
-    expect(contrast("#FFFFFF", "#14532D")).toBeGreaterThan(4.5); // green buttons/hero/footer
-    expect(contrast("#14532D", "#FFFFFF")).toBeGreaterThan(4.5); // price/savings
-    // white on exact coral #D95D39 is only ~3.8:1, so text-bearing coral
-    // surfaces (badge, search, footer alerts) use darker coral #B94A2A
-    expect(contrast("#FFFFFF", "#D95D39")).toBeLessThan(4.5);
-    expect(contrast("#FFFFFF", "#B94A2A")).toBeGreaterThan(4.5);
-    expect(css).toMatch(/\.sg-off-badge \{ background: var\(--sg-coral-dark\); color: #fff;/);
-    expect(css).toMatch(/\.sg-search button \{ background: var\(--sg-coral-dark\)/);
-    // exact coral still present as promo accent (collection bar, underline)
-    expect(css).toContain("border-top-color: var(--sg-coral)");
+  it("text pairs meet WCAG AA; exact gold is accent-only", () => {
+    expect(contrast("#29252D", "#F7F4F0")).toBeGreaterThan(4.5); // body on ivory
+    expect(contrast("#29252D", "#FFFFFF")).toBeGreaterThan(4.5); // body on card
+    expect(contrast("#655E6B", "#F7F4F0")).toBeGreaterThan(4.5); // secondary
+    expect(contrast("#FFFFFF", "#51345F")).toBeGreaterThan(4.5); // green buttons/hero/footer
+    expect(contrast("#51345F", "#FFFFFF")).toBeGreaterThan(4.5); // price/savings
+    // badge is charcoal on gold; search/footer use purple under white text
+    expect(contrast("#FFFFFF", "#CDB47E")).toBeLessThan(4.5);
+    expect(contrast("#FFFFFF", "#51345F")).toBeGreaterThan(4.5);
+    expect(css).toMatch(/\.sg-off-badge \{ background: var\(--sg-gold\); color: var\(--sg-text\);/);
+    expect(css).toMatch(/\.sg-search button \{ background: var\(--sg-brand\); color: #fff; \}/);
+    // exact gold still present as promo accent (collection bar, underline)
+    expect(css).toContain("border-top-color: var(--sg-gold)");
   });
 
-  it("gold stays sparing and decorative on deep green", () => {
-    expect(contrast("#D5B982", "#14532D")).toBeGreaterThan(4.5);
+  it("gold stays sparing and decorative on purple", () => {
+    expect(contrast("#CDB47E", "#51345F")).toBeGreaterThan(4.5);
     expect(css).toContain(".sg-footer { border-top: 3px solid var(--sg-gold); }");
     expect(css).not.toMatch(/(^|[^-])color:\s*var\(--sg-gold\)/);
+  });
+
+  it("nav is quiet text, not bold filled pills/highlights", () => {
+    const clean = css.slice(css.indexOf("purple identity, clean"));
+    expect(clean).toMatch(/\.sg-main-nav button \{ font-weight: 500;/);
+    expect(clean).toMatch(/\.sg-main-nav button\.active \{ color: var\(--sg-brand\); background: none;\s+font-weight: 600; box-shadow: inset 0 -2px 0 var\(--sg-gold\); \}/);
+    expect(clean).toMatch(/\.sg-bottom-nav button\.active \{ color: var\(--sg-brand\);\s+background: var\(--sg-primary-soft\); font-weight: 600; box-shadow: none; \}/);
+    expect(clean).not.toMatch(/\.sg-main-nav button\.active \{[^}]*background: var\(--sg-brand\)/);
+    expect(portal).toMatch(/\.pt-tab\.active \{ background: var\(--sg-primary-soft\);/);
+  });
+
+  it("category icons are clearly visible on solid purple tiles", () => {
+    const clean = css.slice(css.indexOf("purple identity, clean"));
+    expect(clean).toMatch(/\.sg-cat-tile \.sg-cat-icon, \.sg-cat-card \.sg-cat-icon, \.sg-collection::after \{\s+background: var\(--sg-brand\); color: #fff; font-size: 30px; opacity: 1;/);
+    expect(clean).toMatch(/\.sg-cat-card\.is-empty \.sg-cat-icon, \.sg-cat-tile\.is-empty \.sg-cat-icon \{\s+filter: none; opacity: 1; \}/);
+    expect(contrast("#CDB47E", "#51345F")).toBeGreaterThan(4.5); // gold ring on tile
+    expect(contrast("#29252D", "#CDB47E")).toBeGreaterThan(4.5); // badge text
   });
 });
