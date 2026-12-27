@@ -156,4 +156,4 @@ production/
 
 Each step is tested in practice with real accounts before moving on.
 
-Vendor agreement (growth-first, no binding period, draft for Nepal lawyer review): `docs/VENDOR_AGREEMENT.md`, version in `src/shared/vendor-contract.ts`.
+Vendor agreement (growth-first, no binding period, draft for Nepal lawyer review): `docs/VENDOR_AGREEMENT.md`, version in `src/shared/vendor-contract.ts`. Portal shows one-page summary + full agreement with PDF downloads (`public/contracts/`) and digital sign (tick sections + signer; version/hash/date recorded, Nexus shows signer/date). Parity audit: `docs/PARITY_AUDIT_2026-12-27.md`.
