@@ -1,36 +1,37 @@
 /**
- * SaveGara design tokens — premium identity: deep navy #173B57 dominant +
- * warm ivory #F7F5EF, white #FFFFFF cards, charcoal #253342, secondary
- * #52616D, deep teal #11766F savings only, champagne gold #D6B878 sparingly
+ * SaveGara design tokens — premium identity: deep green #14532D dominant +
+ * cream #F7F3E8, white #FFFFFF cards, charcoal #292E2B, secondary
+ * #5A665E, green savings/positive, coral #D95D39 promo accents (darker
+ * #B94A2A under white text for WCAG AA), champagne gold #D5B982 sparingly
  * for dividers/selected accents/hover detail (never gold text/backgrounds).
- * Coral #B94F32 only for the high-contrast discount badge (70/20/10).
  * Forced light on every device, including phone dark mode:
  * deals are money, and money needs trust.
  */
 export const tokens = {
   color: {
-    bg: "#F7F5EF",
+    bg: "#F7F3E8",
     bgSoft: "#FFFFFF",
     surface: "#FFFFFF",
-    border: "#E5E8EB",
-    text: "#253342",
-    textMuted: "#52616D",
-    navy: "#173B57",
-    navyDeep: "#102E45",
-    blue: "#173B57",
-    blueSoft: "#E9EEF1",
-    sky: "#11766F",
-    primary: "#11766F", // teal: savings/positive
-    primaryDark: "#0D5F59",
-    primarySoft: "#E3F0EE",
-    accent: "#B94F32", // coral: % OFF / promo only, sparingly
-    gold: "#D6B878", // champagne: decorative accents only
-    accentGold: "#D6B878",
-    accentSoft: "#F8E8E2",
-    danger: "#9C3F27",
+    border: "#E7E0D2",
+    text: "#292E2B",
+    textMuted: "#5A665E",
+    brand: "#14532D",
+    brandDeep: "#0E3B20",
+    blue: "#14532D",
+    blueSoft: "#EAF0E6",
+    sky: "#17663A",
+    primary: "#17663A", // green: savings/positive
+    primaryDark: "#14532D",
+    primarySoft: "#E6EFE3",
+    accent: "#D95D39", // coral: promo accents; accentDark under white text (AA)
+    gold: "#D5B982", // champagne: decorative accents only
+    accentGold: "#D5B982",
+    accentDark: "#B94A2A",
+    accentSoft: "#FBE9E0",
+    danger: "#B94A2A",
     warningBg: "#FBF3EC",
     warningBorder: "#E8CDBD",
-    successBg: "#E3F0EE",
+    successBg: "#E6EFE3",
   },
   radius: { sm: "10px", md: "14px", lg: "20px", pill: "999px" },
   space: { xs: "4px", sm: "8px", md: "16px", lg: "24px", xl: "32px" },
@@ -46,8 +47,8 @@ export const tokens = {
     weightBold: 700,
   },
   shadow: {
-    card: "0 1px 2px rgba(23,59,87,.05), 0 6px 18px rgba(23,59,87,.06)",
-    raised: "0 4px 10px rgba(23,59,87,.08), 0 18px 38px rgba(23,59,87,.13)",
+    card: "0 1px 2px rgba(20,83,45,.05), 0 6px 18px rgba(20,83,45,.06)",
+    raised: "0 4px 10px rgba(20,83,45,.08), 0 18px 38px rgba(20,83,45,.13)",
   },
 } as const;
 

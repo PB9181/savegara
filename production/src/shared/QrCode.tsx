@@ -27,7 +27,7 @@ export async function downloadPoster(opts: {
   ctx.fillStyle = "#0b7a43"; ctx.fillRect(0, 0, canvas.width, 190);
   ctx.fillStyle = "#ffffff"; ctx.font = "900 82px Arial"; ctx.textAlign = "center";
   ctx.fillText("SaveGara", 540, 122);
-  ctx.fillStyle = "#102a43"; ctx.font = "800 58px Arial";
+  ctx.fillStyle = "#14532D"; ctx.font = "800 58px Arial";
   wrap(ctx, opts.title, 540, 300, 920, 68, 3);
   ctx.font = "600 42px Arial"; ctx.fillStyle = "#486581";
   ctx.fillText(opts.businessName, 540, 560);
@@ -36,7 +36,7 @@ export async function downloadPoster(opts: {
   const img = new Image();
   await new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error("QR failed")); img.src = qr; });
   ctx.drawImage(img, 180, 720, 720, 720);
-  ctx.fillStyle = "#102a43"; ctx.font = "700 44px Arial";
+  ctx.fillStyle = "#14532D"; ctx.font = "700 44px Arial";
   ctx.fillText("Scan to grab this deal", 540, 1490 - 40);
   const a = document.createElement("a");
   a.download = `savegara-poster-${opts.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`;

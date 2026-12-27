@@ -67,12 +67,12 @@ export function PwaTools() {
         const choice = await installEvent.userChoice.catch(() => null);
         if (choice?.outcome === "accepted") setInstallEvent(null); else setDismissed(true);
       }}>Install app</button>
-      <button style={{ ...btn, background: "transparent", border: "1px solid #5b7186" }}
+      <button style={{ ...btn, background: "transparent", border: "1px solid #5A665E" }}
         onClick={() => setDismissed(true)}>Later</button>
     </span></div>;
   if (!standalone && !dismissed && isIos) return <div style={bar}>
     <span>Install: tap Share, then “Add to Home Screen”.</span>
-    <button style={{ ...btn, background: "transparent", border: "1px solid #5b7186" }}
+    <button style={{ ...btn, background: "transparent", border: "1px solid #5A665E" }}
       onClick={() => setDismissed(true)}>Got it</button></div>;
   return null;
 }
