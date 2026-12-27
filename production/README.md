@@ -3,6 +3,8 @@
 Save gara! Nepal's deals, coupons & last-minute offers in one app.
 Kathmandu Valley first. https://savegara.com
 
+**Pending/publish/duplicate clarity (27 Dec 2026, migration 014): stale "Pending Nexus approval" notifications auto-clear once decided (counter = current, notifications = history); vendors may prepare drafts any time but publish only when Nexus-approved AND current agreement signed (locked button + draft reason); Nexus duplicate-to-vendor collapsed with search/status/vendor filters + close; price proof / documents / "website" (= vendor's own page) explained in plain English in vendor + Nexus UI.**
+
 **Admin access + strict Nearby + filter audit (27 Dec 2026, no migration): visible 🔐 Admin link (customer header/mobile/footer/profile + Vendor Portal, /nexus alias /admin); Nearby moved into highlighted homepage section (nav page removed, ?tab=nearby scrolls there), strict radius — unpinned deals hidden unless explicitly shown separately; Top rated explained as verified-redeemed reviews with min-rating filter; filter fixes (search/area widened, ending-soon null-expiry last, sort in URL, clear-all).**
 
 **Nepal free-pin addressing + landing fixes (27 Dec 2026, migration 009): GPS pin + ward/tole/landmark + Plus Code, customer saved addresses, Nearby unlocated fallback, category consistency/backfill, deep links, Nexus hidden from public header/footer. No postcode, no paid Maps API (free Google directions links; GOOGLE_MAPS_API_KEY optional later).**
