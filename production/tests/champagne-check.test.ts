@@ -54,17 +54,17 @@ describe("champagne check: View All, icons, palette", () => {
     expect(app).toContain('<h1 className="sg-page-title">');
     expect(upgrade).toContain('<h1 className="sg-page-title">Categories</h1>');
     expect(app).toContain('"Live offers"');
-    expect(fix).toContain(".sg-categories-page { border-top: 3px solid rgba(214,184,120,.9); }");
+    expect(fix).toContain(".sg-categories-page { border-top: 3px solid rgba(213,185,130,.9); }");
   });
 
-  it("pale icons sit on navy tiles; selected state has fill + check", () => {
-    expect(fix).toMatch(/\.sg-cat-tile \.sg-cat-icon, \.sg-cat-card \.sg-cat-icon,\n\.sg-collection::after \{\n  background: var\(--sg-navy\);/);
+  it("pale icons sit on deep-green tiles; selected state has fill + check", () => {
+    expect(fix).toMatch(/\.sg-cat-tile \.sg-cat-icon, \.sg-cat-card \.sg-cat-icon,\n\.sg-collection::after \{\n  background: var\(--sg-brand\);/);
     expect(fix).toContain('.sg-cat-tile.active::after { content: "✓";');
-    expect(fix).toContain(".sg-chip.active { border: 2px solid rgba(214,184,120,.95);");
+    expect(fix).toContain(".sg-chip.active { border: 2px solid rgba(213,185,130,.95);");
   });
 
-  it("collections use one navy/gold system", () => {
-    expect(fix).toContain(".sg-collection.c1, .sg-collection.c3 { border-top-color: rgba(214,184,120,.95); }");
+  it("collections use one deep-green/gold system", () => {
+    expect(fix).toContain(".sg-collection.c1, .sg-collection.c3 { border-top-color: rgba(213,185,130,.95); }");
     expect(fix).not.toContain("border-top-color: var(--sg-coral)");
     expect(fix).not.toContain("border-top-color: var(--sg-teal)");
   });

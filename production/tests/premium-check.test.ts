@@ -41,7 +41,7 @@ describe("premium check fixes", () => {
     expect(app).toContain("railTargetOffset({");
   });
 
-  it("hero cannot clip and palette stays navy/ivory/champagne", () => {
+  it("hero cannot clip and palette stays deep-green/cream/champagne", () => {
     expect(css).toContain("translateY(5px)");
     expect(css).not.toContain("translateY(-8px)");
     expect(css).toMatch(/\.sg-hero h1 \.sg-hero-accent \{ color: #FFFFFF/);
@@ -54,13 +54,13 @@ describe("premium check fixes", () => {
   it("filter controls cannot overlap and checkbox aligns", () => {
     expect(css).toContain(".sg-filter-grid label { min-width: 0; }");
     expect(css).toMatch(/\.sg-filter-grid input, \.sg-filter-grid select \{\n  width: 100%; min-width: 0; min-height: 46px; font-size: 16px; \}/);
-    expect(css).toContain("accent-color: var(--sg-navy)");
+    expect(css).toContain("accent-color: var(--sg-brand)");
   });
 
   it("pale category icons get a darker tile and shadow", () => {
-    expect(css).toContain(".sg-cat-tile .sg-cat-icon { background: #DCE7EE;");
+    expect(css).toContain(".sg-cat-tile .sg-cat-icon { background: #E6EFE3;");
     expect(css).toContain(".sg-cat-card .sg-cat-icon");
-    expect(css).toContain("drop-shadow(0 1px 1px rgba(23,59,87,.45))");
+    expect(css).toContain("drop-shadow(0 1px 1px rgba(20,83,45,.45))");
   });
 
   it("low-inventory copy is honest", () => {

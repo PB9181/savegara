@@ -21,28 +21,28 @@ const contrast = (a: string, b: string) => {
 
 describe("champagne gold accent identity", () => {
   it("uses the exact refined palette in both token files", () => {
-    for (const hex of ["#173B57", "#D6B878", "#F7F5EF", "#FFFFFF",
-      "#253342", "#11766F", "#52616D"]) {
+    for (const hex of ["#14532D", "#D5B982", "#F7F3E8", "#FFFFFF",
+      "#292E2B", "#17663A", "#5A665E"]) {
       expect(tokens).toContain(hex);
       expect(designTokens).toContain(hex);
     }
-    expect(tokens).toContain("--sg-gold: #D6B878");
-    expect(tokens).toContain("--sg-bg: #F7F5EF");
-    expect(tokens).toContain("--sg-navy: #173B57");
+    expect(tokens).toContain("--sg-gold: #D5B982");
+    expect(tokens).toContain("--sg-bg: #F7F3E8");
+    expect(tokens).toContain("--sg-brand: #14532D");
     expect(tokens).not.toContain("#F6F5F0"); // superseded ivory
     expect(css).not.toContain("#F6F5F0");
   });
 
-  it("navy stays dominant; ivory/white surfaces, charcoal text", () => {
-    expect(css).toMatch(/\.sg-hero \{ background: var\(--sg-navy\)/);
+  it("deep green stays dominant; cream/white surfaces, charcoal text", () => {
+    expect(css).toMatch(/\.sg-hero \{ background: var\(--sg-brand\)/);
     expect(css).toMatch(/\.sg-footer \{ background: var\(--sg-footer\)/);
-    expect(css).toMatch(/\.sg-btn-primary, \.sg-btn-grab \{ background: var\(--sg-navy\)/);
+    expect(css).toMatch(/\.sg-btn-primary, \.sg-btn-grab \{ background: var\(--sg-brand\)/);
     expect(tokens).toContain("--sg-surface: #FFFFFF");
-    expect(tokens).toContain("--sg-text: #253342");
-    expect(tokens).toContain("--sg-text-muted: #52616D");
-    expect(contrast("#253342", "#F7F5EF")).toBeGreaterThan(4.5);
-    expect(contrast("#52616D", "#F7F5EF")).toBeGreaterThan(4.5);
-    expect(contrast("#FFFFFF", "#173B57")).toBeGreaterThan(4.5);
+    expect(tokens).toContain("--sg-text: #292E2B");
+    expect(tokens).toContain("--sg-text-muted: #5A665E");
+    expect(contrast("#292E2B", "#F7F3E8")).toBeGreaterThan(4.5);
+    expect(contrast("#5A665E", "#F7F3E8")).toBeGreaterThan(4.5);
+    expect(contrast("#FFFFFF", "#14532D")).toBeGreaterThan(4.5);
   });
 
   it("gold is decorative only: dividers, selected accents, hover detail", () => {
@@ -59,7 +59,7 @@ describe("champagne gold accent identity", () => {
     expect(champagne).not.toMatch(/(^|[^-])color:\s*var\(--sg-gold\)/);
     expect(champagne).not.toMatch(/\.sg-(hero|footer|plus-band|deal-card|collection|header|btn-primary)[^{]*\{[^}]*background:\s*var\(--sg-gold\)/);
     // no gold/metallic gradients (edge-fade masks are plain transparency)
-    expect(champagne).not.toMatch(/linear-gradient\([^)]*(214,184,120|--sg-gold|#D6B878)/);
+    expect(champagne).not.toMatch(/linear-gradient\([^)]*(213,185,130|--sg-gold|#D5B982)/);
     expect(portal).not.toMatch(/(^|[^-])color:\s*var\(--sg-gold\)/);
     expect(css.toLowerCase()).not.toContain("#000000");
     // the only gold background is the 44x3px section divider bar
@@ -69,9 +69,9 @@ describe("champagne gold accent identity", () => {
   });
 
   it("discount badge stays highly visible with contrasting colours", () => {
-    expect(champagne).toMatch(/\.sg-off-badge \{ background: var\(--sg-coral\); color: #fff;/);
-    expect(contrast("#FFFFFF", "#B94F32")).toBeGreaterThan(4.5); // badge text AA
-    expect(contrast("#D6B878", "#173B57")).toBeGreaterThan(4.5); // gold detail on navy reads
+    expect(champagne).toMatch(/\.sg-off-badge \{ background: var\(--sg-coral-dark\); color: #fff;/);
+    expect(contrast("#FFFFFF", "#B94A2A")).toBeGreaterThan(4.5); // badge text AA
+    expect(contrast("#D5B982", "#14532D")).toBeGreaterThan(4.5); // gold detail on deep green reads
     // teal remains savings/positive only
     expect(css).toMatch(/\.sg-price-row strong \{ color: var\(--sg-teal-dark\)/);
   });

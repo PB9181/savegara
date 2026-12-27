@@ -18,12 +18,12 @@ const contrast = (a: string, b: string) => {
 };
 
 describe("premium visual identity", () => {
-  it("uses the exact navy/ivory/teal/champagne palette", () => {
-    for (const hex of ["#173B57", "#F7F5EF", "#FFFFFF", "#253342", "#52616D",
-      "#11766F", "#D6B878", "#B94F32", "#E5E8EB"]) {
+  it("uses the exact deep-green/cream/coral/champagne palette", () => {
+    for (const hex of ["#14532D", "#F7F3E8", "#FFFFFF", "#292E2B", "#5A665E",
+      "#17663A", "#D5B982", "#B94A2A", "#E7E0D2"]) {
       expect(tokens).toContain(hex);
     }
-    expect(tokens).toContain("--sg-footer: #173B57");
+    expect(tokens).toContain("--sg-footer: #14532D");
     // old bright blue/green/orange identity is gone from tokens
     for (const old of ["#1463d8", "#0a7a4b", "#f26a1b", "#38b6e8"]) {
       expect(tokens.toLowerCase()).not.toContain(old);
@@ -31,22 +31,22 @@ describe("premium visual identity", () => {
   });
 
   it("palette pairs meet WCAG AA for normal text", () => {
-    expect(contrast("#253342", "#F7F5EF")).toBeGreaterThan(4.5); // body on ivory
-    expect(contrast("#52616D", "#FFFFFF")).toBeGreaterThan(4.5); // secondary on card
-    expect(contrast("#52616D", "#F7F5EF")).toBeGreaterThan(4.5);
-    expect(contrast("#FFFFFF", "#173B57")).toBeGreaterThan(4.5); // navy buttons/footer
-    expect(contrast("#FFFFFF", "#11766F")).toBeGreaterThan(4.5); // teal
-    expect(contrast("#FFFFFF", "#B94F32")).toBeGreaterThan(4.5); // coral badge/search
-    expect(contrast("#0D5F59", "#FFFFFF")).toBeGreaterThan(4.5); // savings price
+    expect(contrast("#292E2B", "#F7F3E8")).toBeGreaterThan(4.5); // body on cream
+    expect(contrast("#5A665E", "#FFFFFF")).toBeGreaterThan(4.5); // secondary on card
+    expect(contrast("#5A665E", "#F7F3E8")).toBeGreaterThan(4.5);
+    expect(contrast("#FFFFFF", "#14532D")).toBeGreaterThan(4.5); // deep-green buttons/footer
+    expect(contrast("#FFFFFF", "#17663A")).toBeGreaterThan(4.5); // teal
+    expect(contrast("#FFFFFF", "#B94A2A")).toBeGreaterThan(4.5); // coral badge/search
+    expect(contrast("#14532D", "#FFFFFF")).toBeGreaterThan(4.5); // savings price
   });
 
-  it("navy primary buttons, teal savings, coral discount badge only", () => {
-    expect(css).toMatch(/\.sg-btn-primary, \.sg-btn-grab \{ background: var\(--sg-navy\)/);
+  it("deep-green primary buttons, green savings, coral discount badge only", () => {
+    expect(css).toMatch(/\.sg-btn-primary, \.sg-btn-grab \{ background: var\(--sg-brand\)/);
     expect(css).toMatch(/\.sg-price-row strong \{ color: var\(--sg-teal-dark\)/);
-    expect(css).toMatch(/\.sg-off-badge \{ background: var\(--sg-coral\)/);
+    expect(css).toMatch(/\.sg-off-badge \{ background: var\(--sg-coral-dark\)/);
     expect(css).toMatch(/\.sg-footer \{ background: var\(--sg-footer\)/);
-    expect(css).toMatch(/\.sg-hero \{ background: var\(--sg-navy\)/);
-    expect(css).toMatch(/\.sg-plus-band \{ background: var\(--sg-navy\)/);
+    expect(css).toMatch(/\.sg-hero \{ background: var\(--sg-brand\)/);
+    expect(css).toMatch(/\.sg-plus-band \{ background: var\(--sg-brand\)/);
   });
 
   it("carousels + view-all discovery are wired to existing state", () => {
