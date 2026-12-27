@@ -175,3 +175,17 @@ details are refused, never stored plain; masked everywhere, Nexus decrypt
 audited), vendor + Nexus CSV exports, PWA service worker/offline/install/
 update prompt with 192/512 icons, SEO meta/OG/JSON-LD + dynamic
 `/sitemap.xml` + `/robots.txt`. Tests 21/21.
+
+Final parity polish (27 Dec 2026, **migration `007-final-polish.sql`
+required — run in D1 Studio BEFORE deploying**, 5 statements; also adds a
+`*/5 * * * *` cron trigger in wrangler.toml for webhook retries): PDF
+reports (vendor orders/money, Nexus claims/payouts; dependency-free
+generator), owner Dev/QA tab in Nexus (system checks, launch-gate counts,
+QA checklist, playbooks — separate from business Nexus, no demo seeding),
+Coming Soon toggle (visitor gate + claims paused 503, Vendor/Nexus keep
+working, signed-in Nexus previews), category chip-rail clipping/scroll
+fixes + tab scroll-to-top, points redeem (100 pts = NPR 10 off, max 20%,
+platform-funded, decline auto-refunds), webhook delivery with HMAC
+signature + retry/backoff + manual retry, claim emails via Resend
+(vendor + customer on new/accepted/declined/redeemed), push honest
+placeholder (501, not connected — no fake subscriptions). Tests 22/22.

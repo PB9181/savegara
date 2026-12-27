@@ -37,3 +37,7 @@ database_id = "2d4a6403-ec53-471f-93af-2cbab21cbe6a"
 [[r2_buckets]]
 binding = "MEDIA"
 bucket_name = "savegara-media"
+
+[triggers]
+# Webhook delivery retries (backoff queue in D1 webhook_deliveries)
+crons = ["*/5 * * * *"]

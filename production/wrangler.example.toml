@@ -39,3 +39,7 @@ EMAIL_FROM = "SaveGara <no-reply@savegara.com>"
 
 # PAYOUT_ENCRYPTION_KEY (32+ chars) is a Cloudflare secret encrypting vendor
 # payout details at rest — set with wrangler secret put, never in this file.
+
+[triggers]
+# Webhook delivery retries (backoff queue in D1 webhook_deliveries)
+crons = ["*/5 * * * *"]
