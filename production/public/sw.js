@@ -5,7 +5,7 @@
  * deals show offline (labelled by the app's offline banner). Auth, claims,
  * vendor/Nexus and every non-GET request always go to the network — money
  * and account actions are never served from cache. */
-const VERSION = "savegara-v2";
+const VERSION = "savegara-v20261227-mobilefix";
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/offline.html"];
