@@ -35,28 +35,28 @@ button { font: inherit; cursor: pointer; }
 .pt-empty { text-align:center; padding:28px 16px; color:var(--sg-text-muted); }
 .pt-auth { max-width:560px; margin:28px auto; }
 
-.pt-heat{display:grid;grid-template-columns:repeat(12,1fr);gap:4px}.pt-heat div{background:#6B4A7A;color:#fff;border-radius:6px;text-align:center;font-size:11px;padding:6px 0}.pt-check{display:flex;gap:6px;align-items:center}
+.pt-heat{display:grid;grid-template-columns:repeat(12,1fr);gap:4px}.pt-heat div{background:#5A4E96;color:#fff;border-radius:6px;text-align:center;font-size:11px;padding:6px 0}.pt-check{display:flex;gap:6px;align-items:center}
 
 .pt-token { font-size:20px; font-weight:800; letter-spacing:1px; word-break:break-all; background:#fff; border:1.5px dashed var(--sg-primary); border-radius:var(--sg-radius-md); padding:12px; }
 
-/* Gold #CDB47E: decorative accents only — dividers, selected
-   tab line, logo ring, hover borders. Never gold text or gold surfaces;
-   purple #51345F stays dominant on ivory #F7F4F0 / white. */
-.pt-header { border-bottom: 1px solid rgba(205,180,126,.6); }
-.pt-logo-mark { box-shadow: inset 0 0 0 1.5px rgba(205,180,126,.85); }
-.pt-tab:hover { border-color: rgba(205,180,126,.95); }
-.pt-tab.active { box-shadow: inset 0 -3px 0 var(--sg-gold); }
-.pt-card:hover, .pt-kpi:hover, .pt-item:hover { border-color: rgba(205,180,126,.8); }
-.pt-btn:hover { box-shadow: inset 0 -3px 0 rgba(205,180,126,.9); }
-.pt-btn-ghost:hover { border-color: var(--sg-gold); }
+/* Lavender #B8AED8: decorative accents only — dividers, selected
+   tab line, logo ring, hover borders. Never lavender text or lavender surfaces;
+   indigo #443B78 stays dominant on lavender-white #F5F3FA / white. */
+.pt-header { border-bottom: 1px solid rgba(184,174,216,.6); }
+.pt-logo-mark { box-shadow: inset 0 0 0 1.5px rgba(184,174,216,.85); }
+.pt-tab:hover { border-color: rgba(184,174,216,.95); }
+.pt-tab.active { box-shadow: inset 0 -3px 0 var(--sg-lavender); }
+.pt-card:hover, .pt-kpi:hover, .pt-item:hover { border-color: rgba(184,174,216,.8); }
+.pt-btn:hover { box-shadow: inset 0 -3px 0 rgba(184,174,216,.9); }
+.pt-btn-ghost:hover { border-color: var(--sg-lavender); }
 
-/* Purple identity, clean: tabs are quiet text, no bold filled pills. */
+/* Indigo identity, clean: tabs are quiet text, no bold filled pills. */
 .pt-logo { font-weight: 700; }
 .pt-tab { font-weight: 550; color: var(--sg-text-muted); }
 .pt-tab:hover { color: var(--sg-brand); }
 .pt-tab.active { background: var(--sg-primary-soft); color: var(--sg-brand);
   border-color: var(--sg-brand); font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--sg-gold); }
+  box-shadow: inset 0 -2px 0 var(--sg-lavender); }
 .pt-btn, .pt-btn-ghost, .pt-btn-accent { font-weight: 650; }
 .pt-btn-accent { background: var(--sg-brand); }
 .pt-btn:hover { box-shadow: none; background: var(--sg-brand-deep); }

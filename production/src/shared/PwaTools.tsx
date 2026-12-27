@@ -45,12 +45,12 @@ export function PwaTools() {
 
   const bar: React.CSSProperties = {
     position: "fixed", left: 12, right: 12, bottom: 12, zIndex: 90,
-    background: "#29252D", color: "#fff", borderRadius: 14, padding: "12px 16px",
+    background: "#29283A", color: "#fff", borderRadius: 14, padding: "12px 16px",
     display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between",
     boxShadow: "0 8px 30px rgba(0,0,0,.25)", fontSize: 14,
   };
   const btn: React.CSSProperties = {
-    background: "#51345F", color: "#fff", border: 0, borderRadius: 10,
+    background: "#443B78", color: "#fff", border: 0, borderRadius: 10,
     padding: "9px 14px", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap",
   };
 
@@ -67,12 +67,12 @@ export function PwaTools() {
         const choice = await installEvent.userChoice.catch(() => null);
         if (choice?.outcome === "accepted") setInstallEvent(null); else setDismissed(true);
       }}>Install app</button>
-      <button style={{ ...btn, background: "transparent", border: "1px solid #655E6B" }}
+      <button style={{ ...btn, background: "transparent", border: "1px solid #5F5B73" }}
         onClick={() => setDismissed(true)}>Later</button>
     </span></div>;
   if (!standalone && !dismissed && isIos) return <div style={bar}>
     <span>Install: tap Share, then “Add to Home Screen”.</span>
-    <button style={{ ...btn, background: "transparent", border: "1px solid #655E6B" }}
+    <button style={{ ...btn, background: "transparent", border: "1px solid #5F5B73" }}
       onClick={() => setDismissed(true)}>Got it</button></div>;
   return null;
 }

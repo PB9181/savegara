@@ -1,36 +1,36 @@
 /**
- * SaveGara design tokens — premium identity: purple #51345F dominant +
- * ivory #F7F4F0, white #FFFFFF cards, charcoal #29252D, secondary
- * #655E6B, purple savings/positive, gold #CDB47E sparingly for dividers/
- * selected accents/hover detail and the discount badge (charcoal on gold).
+ * SaveGara design tokens — premium identity: indigo #443B78 dominant +
+ * lavender-white #F5F3FA, white #FFFFFF cards, charcoal #29283A, secondary
+ * #5F5B73, indigo savings/positive, lavender #B8AED8 sparingly for dividers/
+ * selected accents/hover detail and the discount badge (charcoal on lavender).
  * Forced light on every device, including phone dark mode:
  * deals are money, and money needs trust.
  */
 export const tokens = {
   color: {
-    bg: "#F7F4F0",
+    bg: "#F5F3FA",
     bgSoft: "#FFFFFF",
     surface: "#FFFFFF",
-    border: "#E8E1D8",
-    text: "#29252D",
-    textMuted: "#655E6B",
-    brand: "#51345F",
-    brandDeep: "#3E2749",
-    blue: "#51345F",
-    blueSoft: "#F4EFF5",
-    sky: "#6B4A7A",
-    primary: "#6B4A7A", // purple: savings/positive
-    primaryDark: "#51345F",
-    primarySoft: "#F1EAF3",
-    accent: "#CDB47E", // gold: promo accent / discount badge
-    gold: "#CDB47E", // gold: decorative accents only
-    accentGold: "#CDB47E",
-    accentDark: "#51345F", // purple under white text (AA)
-    accentSoft: "#F6EEDD",
+    border: "#E3DEF0",
+    text: "#29283A",
+    textMuted: "#5F5B73",
+    brand: "#443B78",
+    brandDeep: "#332C5C",
+    blue: "#443B78",
+    blueSoft: "#EFECF8",
+    sky: "#5A4E96",
+    primary: "#5A4E96", // indigo: savings/positive
+    primaryDark: "#443B78",
+    primarySoft: "#ECE8F6",
+    accent: "#B8AED8", // lavender: promo accent / discount badge
+    lavender: "#B8AED8", // lavender: decorative accents only
+    accentLavender: "#B8AED8",
+    accentDark: "#443B78", // indigo under white text (AA)
+    accentSoft: "#ECE8F6",
     danger: "#B42318",
-    warningBg: "#FBF6EC",
-    warningBorder: "#E4D3AC",
-    successBg: "#F1EAF3",
+    warningBg: "#F3F0FA",
+    warningBorder: "#D8D0EA",
+    successBg: "#ECE8F6",
   },
   radius: { sm: "10px", md: "14px", lg: "20px", pill: "999px" },
   space: { xs: "4px", sm: "8px", md: "16px", lg: "24px", xl: "32px" },
@@ -46,8 +46,8 @@ export const tokens = {
     weightBold: 700,
   },
   shadow: {
-    card: "0 1px 2px rgba(81,52,95,.05), 0 6px 18px rgba(81,52,95,.06)",
-    raised: "0 4px 10px rgba(81,52,95,.08), 0 18px 38px rgba(81,52,95,.13)",
+    card: "0 1px 2px rgba(68,59,120,.05), 0 6px 18px rgba(68,59,120,.06)",
+    raised: "0 4px 10px rgba(68,59,120,.08), 0 18px 38px rgba(68,59,120,.13)",
   },
 } as const;
 
