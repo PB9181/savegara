@@ -320,8 +320,12 @@ export interface PlusMe {
 }
 export interface RewardsMe {
   pointsBalance: number;
-  scratch: { playedToday: boolean; today: { prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number } | null; note: string };
-  draw: { id: string; title: string; prizeDescription: string; status: string; endsAt?: string | null; myEntries?: number } | null;
+  scratch: { enabled?: boolean; odds?: { prize: string; pct: number }[]; terms?: string;
+    playedToday: boolean; today: { prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number } | null; note: string };
+  wheel?: { enabled: boolean; freeEntries: number; plusEntries: number; terms?: string };
+  draw: { id: string; title: string; prizeDescription: string; status: string; endsAt?: string | null;
+    myEntries?: number; sponsorName?: string | null; prizeValuePaisa?: number | null;
+    terms?: string | null; maxEntriesPerUser?: number; fulfilmentStatus?: string } | null;
   plus: { isMember: boolean; expiresAt: string | null };
   pointsCatalogue?: { pointsPer10Npr: number; paisaPer100Points: number; maxSharePct: number;
     minPoints: number; redeemableNowPaisa: number; how: string };
@@ -330,9 +334,19 @@ export interface RewardsMe {
 export const NEARBY_HELP_DEFAULT =
   "Only deals inside your chosen distance are shown. Your location is never stored.";
 
+export interface PublicCompany {
+  tradingName: string; legalName: string; registration: string; panVat: string;
+  vatRegistered: boolean; address: string; website: string;
+  supportEmail: string; supportPhone: string; whatsapp: string;
+  vendorEmail: string; vendorPhone: string; financeEmail: string;
+  grievanceName: string; grievanceEmail: string; grievancePhone: string;
+  supportHours: string;
+  owner: { name: string; title: string; email: string; phone: string } | null;
+}
 export interface SiteStatus {
   comingSoon: boolean;
   nearbyHelpText?: string;
+  company?: PublicCompany;
   notifications: { inApp: boolean; email: boolean;
     push: { available: boolean; reason: string } };
   points: { pointsPer10Npr: number; maxSharePct: number; minPoints: number };

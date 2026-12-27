@@ -347,3 +347,16 @@ details.pt-inv-section>summary{cursor:pointer;display:flex;gap:9px;align-items:c
   .pt-inv-actions{justify-content:stretch}
   .pt-inv-actions button{flex:1}
 }
+
+/* Admin operations: company profile, support queue, scale filters */
+.pt-company-form h3,.pt-rewards-admin h3{margin:20px 0 4px}
+.pt-company .pt-filter-grid-3,.pt-rewards-admin .pt-filter-grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pt-company textarea,.pt-rewards-admin textarea{width:100%;min-height:76px;padding:10px 12px;border:1.5px solid var(--sg-border);border-radius:12px;background:#fff;font:inherit;box-sizing:border-box}
+.pt-item{margin:12px 0;min-width:0}
+.pt-item .pt-flex{flex-wrap:wrap}
+.pt-item textarea{width:100%;min-height:64px;padding:10px 12px;border:1.5px solid var(--sg-border);border-radius:12px;background:#fff;font:inherit;box-sizing:border-box}
+.pt-item label{min-width:0}
+.pt-inv-company-summary p{margin:5px 0}
+.pt-count-line{margin:8px 0}
+@media(max-width:900px){.pt-company .pt-filter-grid-3,.pt-rewards-admin .pt-filter-grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.pt-company .pt-filter-grid-3,.pt-rewards-admin .pt-filter-grid-3{grid-template-columns:1fr}.pt-kpi b{font-size:23px}}
