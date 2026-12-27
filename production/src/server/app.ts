@@ -575,8 +575,20 @@ function publicUser(u: any) {
 
 app.post("/api/v1/auth/logout", logout);
 
-app.get("/api/v1/me", requireKind("customer"), async (c) => {
-  const user = await first<any>(c.env.DB, "SELECT * FROM users WHERE id = ?", c.get("session")!.userId);
+app.get("/api/v1/me", async (c) => {
+  // Guest probe: no credential presented = signed out (200, user null),
+  // not a 401 console error on every landing load. A presented but
+  // invalid/revoked credential still 401s; wrong account kind 403s.
+  const session = c.get("session");
+  if (!session) {
+    const presented = Boolean(c.req.header("authorization")) ||
+      /(?:^|;\s*)sg_session=/.test(c.req.header("cookie") ?? "");
+    if (presented) return c.json({ error: "unauthorized", message: "Sign in required" }, 401);
+    return c.json({ user: null, plus: null });
+  }
+  if (session.kind !== "customer")
+    return c.json({ error: "forbidden", message: "Requires customer account" }, 403);
+  const user = await first<any>(c.env.DB, "SELECT * FROM users WHERE id = ?", session.userId);
   if (!user) return c.json({ error: "not_found" }, 404);
   const plus = await first<any>(c.env.DB,
     "SELECT plan, status, expires_at FROM plus_subscriptions WHERE user_id = ? AND status='active' ORDER BY expires_at DESC", user.id);
