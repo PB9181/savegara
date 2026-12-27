@@ -212,3 +212,5 @@ Deals/Profile. Honest gaps unchanged: push + SMS providers not connected,
 automatic checkout/refunds await merchant approval (manual verification +
 recorded manual refund), no geocoding provider (presets + GPS + area text),
 map is schematic pins + external directions (no tile provider). Tests 23/23.
+
+Vendor clarity update: duplicate offers (vendor + Nexus cross-vendor paused copies), aligned Offers, collapsible Today notifications and Business sections, visual Sales trend/best-seller charts. Nexus audit removed from Vendor Business and kept in Nexus. No migration.
