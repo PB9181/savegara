@@ -200,17 +200,140 @@ function Overview() {
             <p className="pt-muted">{v.category ?? "—"} · {v.email} · {v.mobile} · joined {when(v.createdAt)}</p></article>))}
       </div> : <p className="pt-empty">No pending approvals. Nothing needs Nexus right now.</p>}
     </section>
-    <section className="pt-card"><h2>Live activity</h2>
-      {data.activity.length ? <table className="pt-table"><thead><tr><th>When</th><th>Event</th><th>Summary</th></tr></thead>
-        <tbody>{data.activity.map((a: any) => <tr key={a.id}><td>{when(a.createdAt)}</td><td>{a.eventKind}</td><td>{a.summary}</td></tr>)}</tbody></table>
-        : <p className="pt-empty">No activity yet — vendor/customer events appear here automatically.</p>}
-    </section>
+    <LiveActivity />
     <section className="pt-card"><h2>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</h2>
       {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n) => (
         <article className="pt-item" key={n.id}><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
       </div> : <p className="pt-empty">No notifications yet.</p>}
     </section>
   </>;
+}
+
+const PRIORITY_LABEL: Record<string, string> = {
+  critical: "🔴 Critical", important: "🟠 Important", routine: "Routine", noise: "Noise",
+};
+
+/** Live activity = exceptions inbox. Default shows only critical+important;
+ *  routine auto-archives (7d), noise 2d, important 30d, critical never. */
+function LiveActivity() {
+  const [view, setView] = useState("needs_action");
+  const [priority, setPriority] = useState(""); const [category, setCategory] = useState("");
+  const [vendorId, setVendorId] = useState(""); const [q, setQ] = useState("");
+  const [range, setRange] = useState("all"); const [group, setGroup] = useState("none");
+  const [page, setPage] = useState(1); const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [data, setData] = useState<any>(null); const [msg, setMsg] = useState(""); const [error, setError] = useState("");
+  const from = range === "all" ? "" : new Date(Date.now() -
+    ({ "24h": 1, "7d": 7, "30d": 30 } as any)[range] * 86400000).toISOString();
+  const qs = new URLSearchParams({ view, page: String(page), pageSize: "25", group,
+    ...(priority ? { priority } : {}), ...(category ? { category } : {}),
+    ...(vendorId ? { vendorId } : {}), ...(q ? { q } : {}), ...(from ? { from } : {}) });
+  const load = useCallback(async () => {
+    try { setData(await api(`/nexus/activity?${qs}`)); setError(""); }
+    catch (e: any) { setError(e.message); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, priority, category, vendorId, q, range, group, page]);
+  useEffect(() => { const t = setTimeout(load, q ? 350 : 0); return () => clearTimeout(t); }, [load, q]);
+  const reset = (fn: () => void) => () => { fn(); setPage(1); setSelected(new Set()); };
+  async function archive(bodyObj: any, label: string) {
+    if (!window.confirm(label)) return;
+    try {
+      const r: any = await post("/nexus/activity/archive", bodyObj);
+      setMsg(`Archived ${r.archived} item(s) ✓`); setSelected(new Set()); load();
+    } catch (e: any) { setMsg(e.message); }
+  }
+  const filters = { priority: priority || undefined, category: category || undefined,
+    vendorId: vendorId || undefined, q: q || undefined, from: from || undefined };
+  const c = data?.counts;
+  return <section className="pt-card">
+    <div className="pt-flex"><h2>Live activity — needs action first</h2>
+      {c && <span className="pt-badge">{c.needsAction} need action · {c.routine} routine · {c.archived} archived</span>}</div>
+    <p className="pt-muted">Critical never auto-archives. Important auto-archives after 30 days, routine 7 days, noise 2 days. Archived items are deleted after 180 days (critical kept).</p>
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
+    {error && <p className="pt-error" role="alert">{error}</p>}
+    <div className="pt-flex" role="tablist" aria-label="Activity view">
+      {[["needs_action", `Needs action${c ? ` (${c.needsAction})` : ""}`],
+        ["all", "All live"], ["archived", `Archived${c ? ` (${c.archived})` : ""}`]].map(([v, label]) =>
+        <button key={v} className={`pt-tab ${view === v ? "active" : ""}`}
+          onClick={reset(() => setView(v))}>{label}</button>)}
+    </div>
+    <div className="pt-activity-filters">
+      <input aria-label="Search activity" placeholder="Search summary, event, company…"
+        value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+      <select aria-label="Priority" value={priority} onChange={(e) => reset(() => setPriority(e.target.value))()}>
+        <option value="">All priorities</option>
+        {Object.entries(PRIORITY_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      <select aria-label="Category" value={category} onChange={(e) => reset(() => setCategory(e.target.value))()}>
+        <option value="">All categories</option>
+        {(data?.byCategory ?? []).map((r: any) =>
+          <option key={r.category} value={r.category}>{r.category} ({r.count})</option>)}
+      </select>
+      <select aria-label="Company" value={vendorId} onChange={(e) => reset(() => setVendorId(e.target.value))()}>
+        <option value="">All companies</option>
+        {(data?.vendors ?? []).map((v: any) =>
+          <option key={v.id} value={v.id}>{v.name} ({v.count}{v.critical ? `, ${v.critical} critical` : ""})</option>)}
+      </select>
+      <select aria-label="Date range" value={range} onChange={(e) => reset(() => setRange(e.target.value))()}>
+        <option value="all">All time</option><option value="24h">Last 24 hours</option>
+        <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option>
+      </select>
+      <select aria-label="Group by" value={group} onChange={(e) => setGroup(e.target.value)}>
+        <option value="none">No grouping</option><option value="vendor">Group by company</option>
+        <option value="category">Group by category</option><option value="day">Group by day</option>
+      </select>
+    </div>
+    {group !== "none" && data?.groups?.length > 0 && <div className="pt-grid">
+      {data.groups.map((g: any) => <button key={String(g.key)} className="pt-kpi pt-group-card"
+        onClick={reset(() => {
+          if (group === "vendor" && g.key) setVendorId(g.key);
+          if (group === "category") setCategory(g.key);
+          setGroup("none");
+        })}>
+        <b>{g.count}</b><span>{g.label}{g.critical ? ` · 🔴 ${g.critical}` : ""} · latest {when(g.latestAt)}</span>
+      </button>)}
+    </div>}
+    {view !== "archived" && data?.activity?.length > 0 && <div className="pt-flex">
+      <span className="pt-muted">{data.total} item(s) · page {data.page}/{data.pages}</span>
+      <span className="pt-flex">
+        <button className="pt-btn-ghost" disabled={!selected.size}
+          onClick={() => archive({ ids: [...selected] }, `Archive ${selected.size} selected item(s)?`)}>
+          Archive selected ({selected.size})</button>
+        <button className="pt-btn-ghost"
+          onClick={() => archive({ filters }, "Archive all matching items? Critical items are kept.")}>
+          Archive matching (keep critical)</button>
+      </span>
+    </div>}
+    {!data ? <p className="pt-muted">Loading activity…</p>
+      : data.activity.length ? <div className="pt-table-wrap"><table className="pt-table">
+        <thead><tr>{view !== "archived" && <th><input type="checkbox" aria-label="Select page"
+          checked={data.activity.every((a: any) => selected.has(a.id))}
+          onChange={(e) => setSelected(e.target.checked
+            ? new Set(data.activity.map((a: any) => a.id)) : new Set())} /></th>}
+          <th>Priority</th><th>When</th><th>Company</th><th>Event</th><th>Summary</th><th></th></tr></thead>
+        <tbody>{data.activity.map((a: any) => <tr key={a.id}>
+          {view !== "archived" && <td><input type="checkbox" aria-label={`Select ${a.summary}`}
+            checked={selected.has(a.id)} onChange={(e) => {
+              const next = new Set(selected);
+              e.target.checked ? next.add(a.id) : next.delete(a.id); setSelected(next);
+            }} /></td>}
+          <td><span className={`pt-badge ${a.priority === "critical" ? "warn" : a.priority === "routine" || a.priority === "noise" ? "grey" : ""}`}>
+            {PRIORITY_LABEL[a.priority] ?? a.priority}</span></td>
+          <td>{when(a.createdAt)}</td><td>{a.vendorName ?? "—"}</td>
+          <td>{a.eventKind.replaceAll("_", " ")}</td><td>{a.summary}</td>
+          <td>{view === "archived"
+            ? <button className="pt-btn-ghost" onClick={async () => {
+                await post(`/nexus/activity/${a.id}/unarchive`, {}); setMsg("Restored ✓"); load(); }}>Restore</button>
+            : <button className="pt-btn-ghost" onClick={() => archive({ ids: [a.id] }, "Archive this item?")}>Archive</button>}</td>
+        </tr>)}</tbody></table></div>
+      : <p className="pt-empty">{view === "needs_action"
+          ? "Nothing needs action. Routine activity is under All live and auto-archives itself."
+          : "No activity matches these filters."}</p>}
+    {data && data.pages > 1 && <div className="pt-flex">
+      <button className="pt-btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
+      <span className="pt-muted">Page {data.page} of {data.pages}</span>
+      <button className="pt-btn-ghost" disabled={page >= data.pages} onClick={() => setPage(page + 1)}>Next →</button>
+    </div>}
+  </section>;
 }
 
 function Vendors() {
