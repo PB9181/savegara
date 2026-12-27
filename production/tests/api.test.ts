@@ -1443,3 +1443,160 @@ describe("Parity batch 2: copywriter, gallery/video, price proof, documents/hour
     expect(xml).toContain("?category=dental");
   });
 });
+
+describe("Final polish: PDF, Dev/QA, Coming Soon, points redeem, webhooks, claim email, push honesty", () => {
+  it("full final-polish flow", async () => {
+    const db = makeD1();
+    const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST",
+      body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
+    const vToken = vendor.json.token;
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    const nToken = nexus.json.token;
+    const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
+      name: "Points Customer", mobile: "+9779812345678", email: "points@example.com",
+      password: "password123", consent: true } });
+    const cToken = signup.json.token, userId = signup.json.user.id;
+    (db as any).raw.prepare("UPDATE users SET points_balance=1000 WHERE id=?").run(userId);
+
+    // Site status + push honesty
+    let status = await req("/api/v1/site-status", { db });
+    expect(status.json.comingSoon).toBe(false);
+    expect(status.json.notifications.push.available).toBe(false);
+    expect(status.json.points.pointsPer10Npr).toBe(100);
+    const channels = await req("/api/v1/notifications/channels", { db });
+    expect(channels.json.push.available).toBe(false);
+    expect(channels.json.email.available).toBe(false);
+    const pushSub = await req("/api/v1/notifications/push/subscribe", { db, method: "POST", token: cToken, body: {} });
+    expect(pushSub.status).toBe(501); expect(pushSub.json.error).toBe("push_not_connected");
+
+    // Rewards catalogue
+    const rewards = await req("/api/v1/rewards/me", { db, token: cToken });
+    expect(rewards.json.pointsCatalogue.redeemableNowPaisa).toBe(10000);
+    expect(rewards.json.pointsCatalogue.how).toContain("100 points = NPR 10");
+
+    // Accept-required pay-at-venue offer NPR 1,000
+    const offer = await req("/api/v1/vendor/offers", { db, method: "POST", token: vToken, body: {
+      title: "Points Test Deal", normalPricePaisa: 200000, dealPricePaisa: 100000, quantityTotal: 5,
+      paymentMode: "pay_at_venue", publish: true, acceptRequired: true,
+      termsInclusions: "Everything included", redemptionMethod: "Show Wallet code" } });
+    expect(offer.status).toBe(201);
+    const dealId = offer.json.offer.id;
+
+    // Webhook: unsafe URL refused, good one created
+    const badHook = await req("/api/v1/vendor/webhooks", { db, method: "POST", token: vToken,
+      body: { url: "https://127.0.0.1/hook", events: ["claim_new"] } });
+    expect(badHook.status).toBe(422);
+    const hook = await req("/api/v1/vendor/webhooks", { db, method: "POST", token: vToken,
+      body: { url: "https://pos.example.com/savegara", events: ["claim_new", "claim_declined"] } });
+    expect(hook.status).toBe(201);
+    expect(hook.json.note).toContain("retry");
+
+    // Mock fetch: Resend + webhook endpoint (first webhook attempt fails)
+    const realFetch = globalThis.fetch;
+    const emailCalls: any[] = []; let hookCalls = 0; const hookHeaders: any[] = [];
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url).includes("api.resend.com")) {
+        emailCalls.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ id: "email_1" }), { status: 200 });
+      }
+      hookCalls++; hookHeaders.push(init.headers);
+      return new Response("no", { status: hookCalls === 1 ? 500 : 200 });
+    }) as any;
+    const EMAIL_ENV = { RESEND_API_KEY: "re_test_key", EMAIL_FROM: "SaveGara <no-reply@savegara.com>" };
+    try {
+      // Claim redeeming 500 pts = NPR 50 off (cap 20% of NPR 1,000 = NPR 200)
+      const claim = await req("/api/v1/claims", { db, method: "POST", token: cToken, env: EMAIL_ENV,
+        body: { dealId, redeemPoints: 500 } });
+      expect(claim.status).toBe(201);
+      expect(claim.json.claim.pointsRedeemed).toBe(500);
+      expect(claim.json.claim.pointsDiscountPaisa).toBe(5000);
+      expect(claim.json.claim.balanceDuePaisa).toBe(95000);
+      expect(claim.json.claim.emailNotification).toBe("sent");
+      const claimId = claim.json.claim.id;
+      // background jobs: give microtasks a tick
+      await new Promise((r) => setTimeout(r, 30));
+      expect(emailCalls.length).toBe(2); // vendor + customer
+      expect(emailCalls.map((e) => e.to[0]).sort()).toEqual(
+        ["demo-vendor@savegara.local", "points@example.com"]);
+      expect(JSON.stringify(emailCalls)).toContain(claim.json.claim.claimCode);
+      let balance = (db as any).raw.prepare("SELECT points_balance FROM users WHERE id=?").get(userId);
+      expect(balance.points_balance).toBe(500);
+
+      // Webhook first attempt failed -> recorded, manual retry delivers
+      let deliveries = await req("/api/v1/vendor/webhook-deliveries", { db, token: vToken });
+      expect(deliveries.json.deliveries).toHaveLength(1);
+      expect(deliveries.json.deliveries[0].event).toBe("claim_new");
+      expect(deliveries.json.deliveries[0].status).toBe("failed");
+      expect(deliveries.json.deliveries[0].nextRetryAt).toBeTruthy();
+      expect(hookHeaders[0]["x-savegara-signature"]).toMatch(/^sha256=[0-9a-f]{64}$/);
+      const retry = await req(`/api/v1/vendor/webhook-deliveries/${deliveries.json.deliveries[0].id}/retry`,
+        { db, method: "POST", token: vToken, body: {} });
+      expect(retry.json.ok).toBe(true);
+      expect(retry.json.delivery.status).toBe("delivered");
+      const again = await req(`/api/v1/vendor/webhook-deliveries/${deliveries.json.deliveries[0].id}/retry`,
+        { db, method: "POST", token: vToken, body: {} });
+      expect(again.status).toBe(409);
+
+      // Decline refunds points + emails + webhook
+      const decline = await req(`/api/v1/vendor/orders/${claimId}/decline`,
+        { db, method: "POST", token: vToken, env: EMAIL_ENV, body: { reason: "Fully booked today" } });
+      expect(decline.json.claim.pointsRefunded).toBe(500);
+      await new Promise((r) => setTimeout(r, 30));
+      balance = (db as any).raw.prepare("SELECT points_balance FROM users WHERE id=?").get(userId);
+      expect(balance.points_balance).toBe(1000);
+      expect(emailCalls.length).toBe(4);
+      deliveries = await req("/api/v1/vendor/webhook-deliveries", { db, token: vToken });
+      expect(deliveries.json.deliveries.some((d: any) => d.event === "claim_declined" && d.status === "delivered")).toBe(true);
+
+      // Points below block refused honestly
+      const tooFew = await req("/api/v1/claims", { db, method: "POST", token: cToken,
+        body: { dealId, redeemPoints: 50 } });
+      expect(tooFew.status).toBe(422);
+      expect(tooFew.json.error).toBe("points_not_redeemable");
+    } finally { globalThis.fetch = realFetch; }
+
+    // PDF reports: auth + valid PDF bytes + content
+    const pdfRes = await app.request("/api/v1/vendor/export/orders.pdf",
+      { headers: { authorization: `Bearer ${vToken}` } }, { DB: db, APP_ENV: "test" });
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+    const pdfText = await pdfRes.text();
+    expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
+    expect(pdfText).toContain("Points Test Deal");
+    expect(pdfText).toContain("%%EOF");
+    const nexusPdf = await app.request("/api/v1/nexus/export/payouts.pdf",
+      { headers: { authorization: `Bearer ${nToken}` } }, { DB: db, APP_ENV: "test" });
+    expect(nexusPdf.status).toBe(200);
+    expect((await app.request("/api/v1/nexus/export/claims.pdf", {}, { DB: db, APP_ENV: "test" })).status).toBe(401);
+    expect((await app.request("/api/v1/vendor/export/money.pdf", {}, { DB: db, APP_ENV: "test" })).status).toBe(401);
+
+    // Dev/QA: nexus only, checks + launch + checklist persist
+    expect((await req("/api/v1/nexus/dev", { db })).status).toBe(401);
+    expect((await req("/api/v1/nexus/dev", { db, token: vToken })).status).toBe(403);
+    let dev = await req("/api/v1/nexus/dev", { db, token: nToken, env: EMAIL_ENV });
+    expect(dev.json.checks.find((x: any) => x.id === "email").ok).toBe(true);
+    expect(dev.json.checks.find((x: any) => x.id === "push").ok).toBe(false);
+    expect(dev.json.checks.find((x: any) => x.id === "migration007").ok).toBe(true);
+    expect(dev.json.launch.liveDeals).toBeGreaterThanOrEqual(1);
+    expect(dev.json.qa.length).toBeGreaterThanOrEqual(10);
+    await req("/api/v1/nexus/dev", { db, method: "PATCH", token: nToken, body: { qa: { qa_0: true } } });
+    dev = await req("/api/v1/nexus/dev", { db, token: nToken });
+    expect(dev.json.qa[0].done).toBe(true);
+
+    // Coming Soon: ON blocks claims + status, OFF restores
+    await req("/api/v1/nexus/dev", { db, method: "PATCH", token: nToken, body: { comingSoon: true } });
+    status = await req("/api/v1/site-status", { db });
+    expect(status.json.comingSoon).toBe(true);
+    const blocked = await req("/api/v1/claims", { db, method: "POST", token: cToken, body: { dealId } });
+    expect(blocked.status).toBe(503); expect(blocked.json.error).toBe("coming_soon");
+    // Vendor can still list while gated
+    const gatedOffer = await req("/api/v1/vendor/offers", { db, method: "POST", token: vToken, body: {
+      title: "Listed While Gated", normalPricePaisa: 100000, dealPricePaisa: 50000, quantityTotal: 3,
+      paymentMode: "pay_at_venue", termsInclusions: "Included", redemptionMethod: "Show code" } });
+    expect(gatedOffer.status).toBe(201);
+    await req("/api/v1/nexus/dev", { db, method: "PATCH", token: nToken, body: { comingSoon: false } });
+    const reopened = await req("/api/v1/claims", { db, method: "POST", token: cToken, body: { dealId } });
+    expect(reopened.status).toBe(201);
+  });
+});
