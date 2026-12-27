@@ -7,6 +7,7 @@ import { CONTRACT_SECTIONS, CONTRACT_VERSION } from "../shared/vendor-contract";
 import { ContractPanel } from "./ContractPanel";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { QrCode, downloadPoster } from "../shared/QrCode";
+import { Copywriter, PriceProof, BusinessDetails } from "./Batch2";
 
 type Tab = "today" | "offers" | "sales" | "money" | "business";
 
@@ -44,7 +45,7 @@ export default function App() {
       {tab === "offers" && <Offers />}
       {tab === "sales" && <Analytics />}
       {tab === "money" && <Money />}
-      {tab === "business" && <><Business me={me} reload={loadMe} /><PortalChangePassword /><DeliverySettings /><BusinessExtras /></>}
+      {tab === "business" && <><Business me={me} reload={loadMe} /><BusinessDetails me={me} reload={loadMe} /><PortalChangePassword /><DeliverySettings /><BusinessExtras /></>}
     </main>
   );
 }
@@ -173,23 +174,25 @@ function Today() {
   </>;
 }
 
-const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: false, acceptRequired: false };
+const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", photoUrls: "", videoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: false, acceptRequired: false };
 
 function Offers() {
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
   const [f, setF] = useState(emptyOffer); const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState(""); const [msg, setMsg] = useState("");
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const [photoPreview, setPhotoPreview] = useState(""); const [busy, setBusy] = useState(false);
-  function pickPhoto(file: File | null) {
+  function pickPhoto(files: FileList | null) {
     setError("");
     if (photoPreview) URL.revokeObjectURL(photoPreview);
-    if (!file) { setPhotoFile(null); setPhotoPreview(""); return; }
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      setError("Photo must be JPEG, PNG or WebP."); return;
+    const list = files ? [...files].slice(0, 8) : [];
+    for (const file of list) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        setError("Photos must be JPEG, PNG or WebP."); return;
+      }
+      if (file.size > 5 * 1024 * 1024) { setError("A photo is over 5 MB — choose smaller photos."); return; }
     }
-    if (file.size > 5 * 1024 * 1024) { setError("Photo is over 5 MB — choose a smaller photo."); return; }
-    setPhotoFile(file); setPhotoPreview(URL.createObjectURL(file));
+    setPhotoFiles(list); setPhotoPreview(list[0] ? URL.createObjectURL(list[0]) : "");
   }
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   function edit(o: Offer) {
@@ -198,7 +201,7 @@ function Offers() {
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
       quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
-      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired });
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", photoUrls: ((o as any).photoUrls ?? []).join("\n"), videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function save(publish: boolean) {
@@ -208,7 +211,9 @@ function Offers() {
       quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
-      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, photoUrl: f.photoUrl.trim(), publish,
+      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, photoUrl: f.photoUrl.trim(),
+      photoUrls: f.photoUrls.split(/[\n,]/).map((u) => u.trim()).filter(Boolean),
+      videoUrl: f.videoUrl.trim(), publish,
       deliveryMode: f.deliveryMode, deliveryAreas: f.deliveryAreas || undefined,
       memberPricePaisa: f.memberPrice ? toPaisa(f.memberPrice) : undefined, plusMemberOnly: f.plusOnly,
       plusEarlyAccessMinutes: parseInt(f.earlyMins) || 0,
@@ -219,10 +224,10 @@ function Offers() {
     try {
       const r = editing ? await patch<any>(`/vendor/offers/${editing}`, body) : await post<any>("/vendor/offers", body);
       let photoNote = "";
-      if (photoFile) {
-        // Offer saved first (upload needs its id), then photo goes to R2.
-        await uploadOfferPhoto(r.offer.id, photoFile);
-        photoNote = " Photo uploaded ✓";
+      if (photoFiles.length) {
+        // Offer saved first (upload needs its id), then photos append to R2 gallery.
+        for (const file of photoFiles) await uploadOfferPhoto(r.offer.id, file);
+        photoNote = ` ${photoFiles.length} photo(s) uploaded ✓`;
       }
       setMsg(`Saved — status ${r.offer.status}${r.offer.pausedReason ? `: ${r.offer.pausedReason}` : ""}.${photoNote}`);
       setF(emptyOffer); setEditing(null); pickPhoto(null); offers.reload();
@@ -235,6 +240,7 @@ function Offers() {
       {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
       <form className="pt-form" onSubmit={(e) => e.preventDefault()}>
         <label>Title<input required value={f.title} onChange={set("title")} placeholder="Post-trekking massage in Thamel" /></label>
+        <Copywriter form={f} apply={(v) => setF({ ...f, title: v.title, description: v.description, terms: v.terms, redemption: v.redemption })} />
         <div className="pt-row">
           <label>Category<select value={f.categorySlug} onChange={set("categorySlug")}>{CATEGORIES.filter((c) => c.slug !== "all").map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></label>
           <label>Quantity total<input required type="number" min="1" value={f.quantity} onChange={set("quantity")} /></label>
@@ -250,15 +256,16 @@ function Offers() {
             <option value="full_prepay">Full prepay via SaveGara</option></select></label>
           {f.paymentMode === "token" && <label>Token amount (NPR)<input type="number" min="1" value={f.token} onChange={set("token")} /></label>}
         </div>
-        <label>Offer photo (JPEG, PNG or WebP, max 5 MB)
-          <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
-            onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)} /></label>
-        <p className="pt-muted">Pick a photo from your phone — it uploads when you save the offer and shows on the customer deal card. Or paste an https image link below instead.</p>
+        <label>Offer photos — gallery up to 8 (JPEG, PNG or WebP, max 5 MB each)
+          <input type="file" multiple accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => pickPhoto(e.target.files)} /></label>
+        <p className="pt-muted">{photoFiles.length ? `${photoFiles.length} photo(s) selected — they append to the gallery when you save.` : "Pick photos from your phone, or paste https image links below (one per line)."}</p>
         {photoPreview
           ? <img src={photoPreview} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />
           : (f.photoUrl.trim().startsWith("https://") || f.photoUrl.trim().startsWith("/media/")) &&
             <img src={f.photoUrl.trim()} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />}
-        <label>…or photo URL (https, optional)<input type="url" value={f.photoUrl} onChange={set("photoUrl")} placeholder="https://…/massage.jpg" /></label>
+        <label>Photo URLs (https, one per line, optional)<textarea rows={2} value={f.photoUrls} onChange={set("photoUrls")} placeholder={"https://…/massage-1.jpg\nhttps://…/massage-2.jpg"} /></label>
+        <label>Video URL (YouTube/Vimeo or .mp4/.webm, optional)<input type="url" value={f.videoUrl} onChange={set("videoUrl")} placeholder="https://youtube.com/watch?v=…" /></label>
         <div className="pt-row">
           <label>Fulfilment<select value={f.deliveryMode} onChange={set("deliveryMode")}>
             <option value="visit">Visit only</option><option value="both">Visit + delivery</option><option value="delivery">Delivery only</option></select></label>
@@ -294,10 +301,13 @@ function Offers() {
       {offers.data?.offers.length ? <div className="pt-list">{offers.data.offers.map((o) => (
         <article className="pt-item" key={o.id}>
           <div className="pt-flex"><strong>{o.title}</strong><span className={`pt-badge ${o.status === "live" ? "" : "warn"}`}>{o.status}</span></div>
-          {(o.photoUrl || o.imageUrl) && <img src={o.photoUrl || o.imageUrl} alt="" style={{ width: "100%", maxHeight: 160, objectFit: "cover", borderRadius: 12 }} />}
+          {((o as any).photoUrls?.length ? (o as any).photoUrls : [o.photoUrl || o.imageUrl].filter(Boolean)).map((u: string) =>
+            <img key={u} src={u} alt="" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 10, marginRight: 6 }} />)}
+          {(o as any).videoUrl && <p className="pt-muted">🎬 Video: {(o as any).videoUrl}</p>}
           <p className="pt-muted"><s>{npr(o.normalPricePaisa)}</s> <strong>{npr(o.dealPricePaisa)}</strong> · {o.quantityLeft}/{o.quantityTotal} left · {o.paymentMode.replaceAll("_", " ")}</p>
           {o.status !== "live" && <p className="pt-alert">Not live yet — {o.pausedReason ?? "paused"}. <button className="pt-btn-ghost" onClick={() => edit(o)}>Fix</button></p>}
           <button className="pt-btn-ghost" onClick={() => edit(o)}>Edit</button>
+          <PriceProof offer={o} reload={offers.reload} />
           <SlotManager offer={o} />
           <Poster offer={o} />
         </article>))}</div>
@@ -418,6 +428,6 @@ function Business({ me, reload }: { me: VendorMe; reload: () => void }) {
         ticked={ticked} setTicked={setTicked} signer={signer} setSigner={setSigner} />
       {!me.vendor.contractSigned && <button className="pt-btn">Sign contract digitally</button>}
     </form>
-    <p className="pt-muted">Branches, staff/API and delivery settings are below. Hours, documents and payout details are not in the portal yet — Nexus collects payout details securely; never send them by chat.</p>
+    <p className="pt-muted">Hours, documents and payout details are in the next card. Branches, staff/API and delivery settings are below.</p>
   </section>;
 }
