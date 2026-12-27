@@ -159,6 +159,8 @@ export interface Claim {
   paymentMode: PaymentMode;
   balanceDuePaisa: number;
   prepaidDuePaisa?: number;
+  pointsRedeemed?: number;
+  pointsDiscountPaisa?: number;
   quantityLeft?: number | null;
   expiresAt?: string | null;
   createdAt?: string;
@@ -266,8 +268,8 @@ export async function fetchDealDetail(id: string): Promise<Deal> {
 }
 
 export interface DeliveryChoice { fulfillment: "visit" | "delivery"; deliveryPartner?: string; deliveryDistanceKm?: number; deliveryAddress?: string; deliverySpeed?: string }
-export async function createClaim(dealId: string, slotId?: string, delivery?: DeliveryChoice): Promise<Claim> {
-  const data = await post<{ claim: Claim }>("/claims", { dealId, ...(slotId ? { slotId } : {}), partySize: 1, ...(delivery ?? {}) });
+export async function createClaim(dealId: string, slotId?: string, delivery?: DeliveryChoice, redeemPoints?: number): Promise<Claim> {
+  const data = await post<{ claim: Claim }>("/claims", { dealId, ...(slotId ? { slotId } : {}), partySize: 1, ...(delivery ?? {}), ...(redeemPoints ? { redeemPoints } : {}) });
   return data.claim;
 }
 export async function deliveryQuote(dealId: string, distanceKm: number, partner = "cheapest", speed = "standard") {
@@ -298,7 +300,16 @@ export interface RewardsMe {
   scratch: { playedToday: boolean; today: { prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number } | null; note: string };
   draw: { id: string; title: string; prizeDescription: string; status: string; endsAt?: string | null; myEntries?: number } | null;
   plus: { isMember: boolean; expiresAt: string | null };
+  pointsCatalogue?: { pointsPer10Npr: number; paisaPer100Points: number; maxSharePct: number;
+    minPoints: number; redeemableNowPaisa: number; how: string };
 }
+export interface SiteStatus {
+  comingSoon: boolean;
+  notifications: { inApp: boolean; email: boolean;
+    push: { available: boolean; reason: string } };
+  points: { pointsPer10Npr: number; maxSharePct: number; minPoints: number };
+}
+export const fetchSiteStatus = () => requestJson<SiteStatus>("/site-status");
 export const fetchPlusPlans = () => requestJson<PlusPlans>("/plus/plans");
 export const fetchPlusMe = () => requestJson<PlusMe>("/plus/me");
 export const subscribePlus = (plan: string, provider: string, transactionRef: string) =>
