@@ -40,7 +40,7 @@ Zod validation on every input; D1 queries match
 acceptance, Bookings + claim-code redeem, Offers create/list/edit
 with plain-words paused reasons, Sales from real redemptions only,
 Money held/released/paid-out, Business profile) and Nexus Super Admin
-(`/nexus`: login, overview KPIs/activity/pending approvals with
+(`/nexus`: login, overview KPIs/activity triage/pending approvals with
 approve, Vendor CRM list, read-only money/payout queue) are wired to
 API v1 in the same always-light design; customer header/footer route
 to them. Honest placeholders: peak/off-peak charts, takeover,
