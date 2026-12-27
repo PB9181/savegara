@@ -227,8 +227,8 @@ const post = <T>(path: string, body: unknown) =>
 
 export async function fetchMe(): Promise<Customer | null> {
   try {
-    const data = await requestJson<{ user: Customer }>("/me");
-    return data.user;
+    const data = await requestJson<{ user: Customer | null }>("/me");
+    return data.user ?? null;
   } catch (e) {
     if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return null;
     throw e;
