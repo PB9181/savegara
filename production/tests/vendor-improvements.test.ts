@@ -96,7 +96,7 @@ describe("vendor improvements", () => {
     expect(extras).not.toContain('"/vendor/audit"');
     expect(extras).toContain("Sales trend");
     expect(extras).toContain("Best sellers");
-    expect(nexusApp).toContain("Offers — duplicate to vendor");
+    expect(nexusApp).toContain("Duplicate offer");
     expect(css).toContain(".pt-column-chart");
     expect(css).toContain(".pt-offer-tools");
   });
