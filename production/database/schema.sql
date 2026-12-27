@@ -135,8 +135,38 @@ CREATE TABLE categories (
   name      TEXT NOT NULL UNIQUE,
   slug      TEXT NOT NULL UNIQUE,
   sort_order INTEGER NOT NULL DEFAULT 0,
-  is_hero   INTEGER NOT NULL DEFAULT 0    -- dental/health/education focus
+  is_hero   INTEGER NOT NULL DEFAULT 0,   -- dental/health/education focus
+  parent_id TEXT REFERENCES categories(id), -- subcategory tree (008)
+  icon      TEXT,
+  image_url TEXT,
+  description TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT
 );
+
+-- Multi-category deals (008); deals.category_id stays the primary category.
+CREATE TABLE deal_categories (
+  deal_id     TEXT NOT NULL REFERENCES deals(id),
+  category_id TEXT NOT NULL REFERENCES categories(id),
+  is_primary  INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (deal_id, category_id)
+);
+CREATE INDEX idx_deal_categories_cat ON deal_categories(category_id, deal_id);
+
+-- Referrals (008): pending until the referred customer's first redemption.
+CREATE TABLE referrals (
+  id               TEXT PRIMARY KEY,
+  referrer_user_id TEXT NOT NULL REFERENCES users(id),
+  referred_user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+  code             TEXT NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'pending'
+                   CHECK (status IN ('pending','rewarded')),
+  points_each      INTEGER NOT NULL DEFAULT 100,
+  rewarded_at      TEXT,
+  created_at       TEXT NOT NULL
+);
+CREATE INDEX idx_referrals_referrer ON referrals(referrer_user_id, status);
 
 CREATE TABLE deals (
   id              TEXT PRIMARY KEY,

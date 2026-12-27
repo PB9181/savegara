@@ -11,7 +11,10 @@ INSERT OR IGNORE INTO categories (id, name, slug, sort_order, is_hero) VALUES
   ('cat_stays','Stays','stays',5,0), ('cat_education','Education','education',6,1),
   ('cat_schools','Schools','schools',7,1), ('cat_recreation','Recreation','recreation',8,0),
   ('cat_groceries','Groceries','groceries',9,0), ('cat_salon','Salon','salon',10,0),
-  ('cat_fitness','Fitness','fitness',11,0), ('cat_transport','Bus & Airlines','transport',12,0);
+  ('cat_fitness','Fitness','fitness',11,0), ('cat_transport','Bus & Airlines','transport',12,0),
+  ('cat_lifestyle','Lifestyle','lifestyle',13,0), ('cat_fashion','Fashion','fashion',14,0),
+  ('cat_beauty','Beauty','beauty',15,0), ('cat_electronics','Electronics','electronics',16,0),
+  ('cat_entertainment','Entertainment','entertainment',17,0), ('cat_travel','Travel','travel',18,0);
 
 INSERT OR IGNORE INTO nexus_users (id, name, email, password_hash, role, created_at, updated_at) VALUES
   ('demo_nexus', '[DEMO] Nexus Admin', 'demo-nexus@savegara.local',
@@ -28,8 +31,8 @@ INSERT OR IGNORE INTO vendor_staff (id, vendor_id, name, email, password_hash, r
    'pbkdf2$100000$94a10fb4bd49ab2a429d0b1e246abc03$c2850c6da869bb997b148480cc56cfc846bd5e39b0238a3ae5214a4c5e633c35',
    'owner', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
-INSERT OR IGNORE INTO vendor_branches (id, vendor_id, name, area, city, is_primary, created_at, updated_at) VALUES
-  ('demo_branch', 'demo_vendor', '[DEMO] Thamel Spa', 'Thamel', 'Kathmandu Valley', 1,
+INSERT OR IGNORE INTO vendor_branches (id, vendor_id, name, area, city, lat, lng, is_primary, created_at, updated_at) VALUES
+  ('demo_branch', 'demo_vendor', '[DEMO] Thamel Spa', 'Thamel', 'Kathmandu Valley', 27.7154, 85.3123, 1,
    '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
 INSERT OR IGNORE INTO users (id, name, mobile, mobile_verified_at, email, password_hash, consent_at, created_at, updated_at) VALUES
