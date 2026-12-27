@@ -798,7 +798,7 @@ export default function App() {
                     <h3>{cl.dealTitle}</h3>
                     <p className="sg-muted">
                       {cl.vendorName ? `${cl.vendorName} · ` : ""}
-                      {cl.status === "issued" ? "Accepted — you're entitled ✓" : cl.status === "pending_acceptance" ? "Waiting vendor acceptance" : cl.status}
+                      {cl.stageLabel ?? (cl.status === "issued" ? "Accepted — you're entitled ✓" : cl.status === "pending_acceptance" ? "Waiting vendor acceptance" : cl.status)}
                       {cl.slot ? ` · ${cl.slot.date} ${cl.slot.startsAt}` : ""}
                       {cl.expiresAt ? <> · <Countdown expiresAt={cl.expiresAt} /></> : ""}
                     </p>
@@ -810,7 +810,7 @@ export default function App() {
                         : `Balance due ${formatNpr(cl.balanceDuePaisa)}`}
                     </p>
                     {cl.delivery && <p className="sg-muted">🛵 Delivery {cl.delivery.status} · {cl.delivery.partner.replaceAll("_", " ")} · fee {formatNpr(cl.delivery.feePaisa)}</p>}
-                    {(cl.status === "issued" || cl.status === "pending_acceptance") && (
+                    {((cl.status === "issued" && !cl.checkedInAt) || cl.status === "pending_acceptance") && (
                       <button className="sg-btn-ghost" onClick={async () => {
                         if (!window.confirm("Cancel this order? Quantity/slot and any points return; prepaid money queues for refund.")) return;
                         try {
