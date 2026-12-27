@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
-  all, first, run, notify, activity, newId, nowIso, slugify,
+  all, first, run, notify, activity, sweepActivity, newId, nowIso, slugify,
   hashPassword, verifyPassword, sha256Hex, timingSafeEqual, randomDigits, randomToken, claimCode,
   mobileSchema, emailSchema, passwordSchema, DEFAULT_CATEGORIES,
   type Env,
@@ -2210,8 +2210,20 @@ app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
   const pending = await all<any>(c.env.DB,
     `SELECT id, business_name, email, mobile, category, created_at FROM vendors
      WHERE status='pending_approval' AND deleted_at IS NULL ORDER BY created_at`);
+  await sweepActivity(c.env.DB);
+  // Overview shows only what needs Nexus: critical + important, unarchived.
   const feed = await all<any>(c.env.DB,
-    "SELECT * FROM activity_events ORDER BY created_at DESC LIMIT 50");
+    `SELECT a.*, v.business_name AS vendor_name FROM activity_events a
+     LEFT JOIN vendors v ON v.id = a.vendor_id
+     WHERE a.archived_at IS NULL AND a.priority IN ('critical','important')
+     ORDER BY CASE a.priority WHEN 'critical' THEN 0 ELSE 1 END, a.created_at DESC LIMIT 10`);
+  const actCounts = await first<any>(c.env.DB,
+    `SELECT
+       SUM(CASE WHEN archived_at IS NULL AND priority='critical' THEN 1 ELSE 0 END) critical,
+       SUM(CASE WHEN archived_at IS NULL AND priority='important' THEN 1 ELSE 0 END) important,
+       SUM(CASE WHEN archived_at IS NULL AND priority IN ('routine','noise') THEN 1 ELSE 0 END) routine,
+       SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END) archived
+     FROM activity_events`);
   return c.json({
     kpis: { vendors, pendingVendors, liveDeals, customers, claims, redeemed, openTickets },
     exceptions: {
@@ -2221,12 +2233,159 @@ app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
       })),
       openSupportTickets: openTickets,
     },
-    activity: feed.map((a) => ({
-      id: a.id, actorKind: a.actor_kind, eventKind: a.event_kind,
-      entityKind: a.entity_kind, entityId: a.entity_id, summary: a.summary, createdAt: a.created_at,
-    })),
+    activity: feed.map(activityRow),
+    activityCounts: {
+      critical: actCounts?.critical ?? 0, important: actCounts?.important ?? 0,
+      routine: actCounts?.routine ?? 0, archived: actCounts?.archived ?? 0,
+      needsAction: (actCounts?.critical ?? 0) + (actCounts?.important ?? 0),
+    },
   });
 });
+
+
+// ------------------------------------------------ Live activity triage
+// Hundreds of companies => Nexus gets an exceptions inbox, not a firehose.
+// Default view = needs action (critical+important, unarchived). Routine
+// auto-archives in 7d, noise 2d, important 30d; critical never auto-outs.
+function activityRow(a: any) {
+  return {
+    id: a.id, actorKind: a.actor_kind, actorId: a.actor_id, eventKind: a.event_kind,
+    entityKind: a.entity_kind, entityId: a.entity_id, summary: a.summary,
+    createdAt: a.created_at, priority: a.priority, category: a.category,
+    vendorId: a.vendor_id, vendorName: a.vendor_name ?? null,
+    expiresAt: a.expires_at, archivedAt: a.archived_at, archivedBy: a.archived_by,
+  };
+}
+function activityFilter(q: Record<string, string | undefined>) {
+  const where: string[] = []; const params: unknown[] = [];
+  const view = q.view ?? "needs_action";
+  if (view === "archived") where.push("a.archived_at IS NOT NULL");
+  else if (view === "all") where.push("a.archived_at IS NULL");
+  else where.push("a.archived_at IS NULL AND a.priority IN ('critical','important')");
+  if (q.priority && ["critical", "important", "routine", "noise"].includes(q.priority)) {
+    where.push("a.priority = ?"); params.push(q.priority);
+  }
+  if (q.category) { where.push("a.category = ?"); params.push(q.category); }
+  if (q.eventKind) { where.push("a.event_kind = ?"); params.push(q.eventKind); }
+  if (q.actorKind) { where.push("a.actor_kind = ?"); params.push(q.actorKind); }
+  if (q.vendorId) { where.push("a.vendor_id = ?"); params.push(q.vendorId); }
+  if (q.from) { where.push("a.created_at >= ?"); params.push(q.from); }
+  if (q.to) { where.push("a.created_at <= ?"); params.push(q.to); }
+  if (q.q) {
+    where.push("(a.summary LIKE ? OR a.event_kind LIKE ? OR v.business_name LIKE ?)");
+    const like = `%${q.q}%`; params.push(like, like, like);
+  }
+  return { where: where.join(" AND "), params };
+}
+
+app.get("/api/v1/nexus/activity", requireKind("nexus"), async (c) => {
+  const swept = await sweepActivity(c.env.DB);
+  const q = c.req.query();
+  const { where, params } = activityFilter(q);
+  const pageSize = Math.min(Math.max(parseInt(q.pageSize ?? "25") || 25, 1), 100);
+  const page = Math.max(parseInt(q.page ?? "1") || 1, 1);
+  const total = (await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM activity_events a LEFT JOIN vendors v ON v.id = a.vendor_id WHERE ${where}`,
+    ...params))?.n ?? 0;
+  const rows = await all<any>(c.env.DB,
+    `SELECT a.*, v.business_name AS vendor_name FROM activity_events a
+     LEFT JOIN vendors v ON v.id = a.vendor_id WHERE ${where}
+     ORDER BY CASE a.priority WHEN 'critical' THEN 0 WHEN 'important' THEN 1
+       WHEN 'routine' THEN 2 ELSE 3 END, a.created_at DESC
+     LIMIT ? OFFSET ?`, ...params, pageSize, (page - 1) * pageSize);
+  const counts = await first<any>(c.env.DB,
+    `SELECT
+       SUM(CASE WHEN archived_at IS NULL AND priority='critical' THEN 1 ELSE 0 END) critical,
+       SUM(CASE WHEN archived_at IS NULL AND priority='important' THEN 1 ELSE 0 END) important,
+       SUM(CASE WHEN archived_at IS NULL AND priority IN ('routine','noise') THEN 1 ELSE 0 END) routine,
+       SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END) archived
+     FROM activity_events`);
+  const byCategory = await all<any>(c.env.DB,
+    `SELECT category, COUNT(*) n, SUM(CASE WHEN priority='critical' THEN 1 ELSE 0 END) critical
+     FROM activity_events WHERE archived_at IS NULL GROUP BY category ORDER BY n DESC`);
+  // Company picker: busiest companies first, capped — search narrows further.
+  const vendors = await all<any>(c.env.DB,
+    `SELECT a.vendor_id id, v.business_name name, COUNT(*) n,
+       SUM(CASE WHEN a.priority='critical' THEN 1 ELSE 0 END) critical
+     FROM activity_events a JOIN vendors v ON v.id = a.vendor_id
+     WHERE a.archived_at IS NULL GROUP BY a.vendor_id ORDER BY critical DESC, n DESC LIMIT 200`);
+  let groups: any[] = [];
+  if (q.group === "category" || q.group === "vendor" || q.group === "day") {
+    const key = q.group === "category" ? "a.category"
+      : q.group === "vendor" ? "COALESCE(v.business_name, 'No company')"
+      : "substr(a.created_at, 1, 10)";
+    groups = await all<any>(c.env.DB,
+      `SELECT ${key} label, ${q.group === "vendor" ? "a.vendor_id" : key} group_key,
+         COUNT(*) n, MAX(a.created_at) latest,
+         SUM(CASE WHEN a.priority='critical' THEN 1 ELSE 0 END) critical
+       FROM activity_events a LEFT JOIN vendors v ON v.id = a.vendor_id
+       WHERE ${where} GROUP BY group_key ORDER BY critical DESC, n DESC LIMIT 100`, ...params);
+    groups = groups.map((g) => ({ key: g.group_key, label: g.label, count: g.n,
+      latestAt: g.latest, critical: g.critical ?? 0 }));
+  }
+  return c.json({
+    activity: rows.map(activityRow), total, page, pageSize,
+    pages: Math.max(Math.ceil(total / pageSize), 1),
+    counts: { critical: counts?.critical ?? 0, important: counts?.important ?? 0,
+      routine: counts?.routine ?? 0, archived: counts?.archived ?? 0,
+      needsAction: (counts?.critical ?? 0) + (counts?.important ?? 0) },
+    byCategory: byCategory.map((r) => ({ category: r.category, count: r.n, critical: r.critical ?? 0 })),
+    vendors: vendors.map((v) => ({ id: v.id, name: v.name, count: v.n, critical: v.critical ?? 0 })),
+    groups, swept,
+    retention: { critical: "never auto-archives", importantDays: 30, routineDays: 7,
+      noiseDays: 2, archivedDeleteDays: 180 },
+  });
+});
+
+const activityArchiveSchema = z.object({
+  ids: z.array(z.string().min(1).max(128)).max(500).optional(),
+  // Bulk-archive everything matching these filters (e.g. all routine).
+  filters: z.object({
+    view: z.string().optional(), priority: z.string().optional(),
+    category: z.string().optional(), eventKind: z.string().optional(),
+    actorKind: z.string().optional(), vendorId: z.string().optional(),
+    q: z.string().max(120).optional(), from: z.string().optional(), to: z.string().optional(),
+  }).optional(),
+  includeCritical: z.boolean().optional(),
+});
+app.post("/api/v1/nexus/activity/archive", requireKind("nexus"), async (c) => {
+  const input = await body(c, activityArchiveSchema);
+  if (isResponse(input)) return input;
+  const s = c.get("session")!;
+  const now = nowIso();
+  let changes = 0;
+  if (input.ids?.length) {
+    // Explicit selection may include critical — human chose each row.
+    const marks = input.ids.map(() => "?").join(",");
+    const r = await run(c.env.DB,
+      `UPDATE activity_events SET archived_at = ?, archived_by = ?
+       WHERE archived_at IS NULL AND id IN (${marks})`, now, s.nexusUserId, ...input.ids);
+    changes = r.meta?.changes ?? 0;
+  } else if (input.filters) {
+    const { where, params } = activityFilter({ ...input.filters, view: "all" });
+    const guard = input.includeCritical ? "" : " AND a.priority != 'critical'";
+    const r = await run(c.env.DB,
+      `UPDATE activity_events SET archived_at = ?, archived_by = ?
+       WHERE id IN (SELECT a.id FROM activity_events a
+         LEFT JOIN vendors v ON v.id = a.vendor_id WHERE ${where}${guard} LIMIT 5000)`,
+      now, s.nexusUserId, ...params);
+    changes = r.meta?.changes ?? 0;
+  } else return c.json({ error: "validation", message: "ids or filters required" }, 422);
+  await run(c.env.DB,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_visible, created_at)
+     VALUES (?, 'nexus', ?, 'activity_archive', 'activity_events', ?, 0, ?)`,
+    newId("aud"), s.nexusUserId, String(changes), now);
+  return c.json({ ok: true, archived: changes });
+});
+app.post("/api/v1/nexus/activity/:id/unarchive", requireKind("nexus"), async (c) => {
+  const r = await run(c.env.DB,
+    "UPDATE activity_events SET archived_at = NULL, archived_by = NULL WHERE id = ? AND archived_at IS NOT NULL",
+    c.req.param("id"));
+  if (!(r.meta?.changes)) return c.json({ error: "not_found" }, 404);
+  return c.json({ ok: true });
+});
+app.post("/api/v1/nexus/activity/sweep", requireKind("nexus"), async (c) =>
+  c.json({ ok: true, ...(await sweepActivity(c.env.DB)) }));
 
 app.post("/api/v1/nexus/vendors/:id/approve", requireKind("nexus"), async (c) => {
   const s = c.get("session")!;

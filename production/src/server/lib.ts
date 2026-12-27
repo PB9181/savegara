@@ -147,6 +147,36 @@ export async function notify(
   );
 }
 
+/** Live-activity triage: Nexus sees exceptions first, routine auto-archives.
+ *  critical = act now, never auto-archived. important = review soon,
+ *  auto-archive 30d. routine = FYI, auto-archive 7d. noise = auto-archive 2d. */
+export type ActivityPriority = "critical" | "important" | "routine" | "noise";
+const CRITICAL_EVENTS = new Set(["support_escalated", "claim_declined", "claim_no_show",
+  "plus_rejected", "nexus_password_reset_break_glass", "vendor_suspended", "guarantee_opened",
+  "refund_queued", "payment_rejected"]);
+const IMPORTANT_EVENTS = new Set(["vendor_joined", "deal_published", "price_proof_attested",
+  "document_uploaded", "plus_subscribe_pending", "password_reset_token_issued",
+  "payout_details_viewed", "draw_winner", "contract_accepted"]);
+const NOISE_EVENTS = new Set(["scratch_played", "draw_entered", "password_reset_email_sent",
+  "deal_photo_uploaded", "profile_details_updated", "plus_card_verified"]);
+export function activityPriority(eventKind: string): ActivityPriority {
+  if (CRITICAL_EVENTS.has(eventKind)) return "critical";
+  if (IMPORTANT_EVENTS.has(eventKind)) return "important";
+  if (NOISE_EVENTS.has(eventKind)) return "noise";
+  return "routine";
+}
+export function activityCategory(eventKind: string): string {
+  if (CRITICAL_EVENTS.has(eventKind)) return "exceptions";
+  if (/^(payout|plus_|payment|refund)/.test(eventKind)) return "money";
+  if (/^(vendor|deal|contract|document|price_proof|profile)/.test(eventKind)) return "vendors";
+  if (/^(claim|redeem)/.test(eventKind)) return "bookings";
+  if (/^password|break_glass/.test(eventKind)) return "security";
+  if (/^(customer|scratch|draw)/.test(eventKind)) return "customers";
+  return "system";
+}
+export const ACTIVITY_RETENTION_DAYS: Record<ActivityPriority, number | null> =
+  { critical: null, important: 30, routine: 7, noise: 2 };
+
 export async function activity(
   db: D1Database,
   actorKind: string,
@@ -156,12 +186,42 @@ export async function activity(
   entityId: string | null,
   summary: string,
 ) {
+  const priority = activityPriority(eventKind);
+  const days = ACTIVITY_RETENTION_DAYS[priority];
+  const created = nowIso();
+  const expires = days === null ? null
+    : new Date(Date.now() + days * 86400000).toISOString();
+  // Attribute to a company so Nexus can filter/group by vendor at scale.
+  let vendorId: string | null = actorKind === "vendor" ? actorId
+    : entityKind === "vendor" ? entityId : null;
+  if (!vendorId && entityId && (entityKind === "deal" || entityKind === "claim")) {
+    const table = entityKind === "deal" ? "deals" : "claims";
+    vendorId = (await first<any>(db, `SELECT vendor_id FROM ${table} WHERE id = ?`, entityId))
+      ?.vendor_id ?? null;
+  }
   await run(
     db,
-    `INSERT INTO activity_events (id, actor_kind, actor_id, event_kind, entity_kind, entity_id, summary, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    newId("act"), actorKind, actorId, eventKind, entityKind, entityId, summary, nowIso(),
+    `INSERT INTO activity_events (id, actor_kind, actor_id, event_kind, entity_kind, entity_id, summary, created_at, priority, category, vendor_id, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId("act"), actorKind, actorId, eventKind, entityKind, entityId, summary, created,
+    priority, activityCategory(eventKind), vendorId, expires,
   );
+}
+
+/** Auto-out sweep: archive expired non-critical, delete long-archived
+ *  non-critical (180d). Critical stays until a human archives it, and
+ *  archived critical is kept. Returns counts for the UI. */
+export async function sweepActivity(db: D1Database) {
+  const now = nowIso();
+  const archived = await run(db,
+    `UPDATE activity_events SET archived_at = ?, archived_by = 'auto'
+     WHERE archived_at IS NULL AND priority != 'critical'
+       AND expires_at IS NOT NULL AND expires_at < ?`, now, now);
+  const cutoff = new Date(Date.now() - 180 * 86400000).toISOString();
+  const deleted = await run(db,
+    `DELETE FROM activity_events WHERE archived_at IS NOT NULL
+       AND archived_at < ? AND priority != 'critical'`, cutoff);
+  return { autoArchived: archived.meta?.changes ?? 0, deleted: deleted.meta?.changes ?? 0 };
 }
 
 export function slugify(value: string): string {
