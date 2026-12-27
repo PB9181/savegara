@@ -3,6 +3,8 @@
 Save gara! Nepal's deals, coupons & last-minute offers in one app.
 Kathmandu Valley first. https://savegara.com
 
+**Nepal free-pin addressing + landing fixes (27 Dec 2026, migration 009): GPS pin + ward/tole/landmark + Plus Code, customer saved addresses, Nearby unlocated fallback, category consistency/backfill, deep links, Nexus hidden from public header/footer. No postcode, no paid Maps API (free Google directions links; GOOGLE_MAPS_API_KEY optional later).**
+
 **Design (27 Dec 2026): premium marketplace redesign — 70% premium + 20% lifestyle + 10% playful, blue/white/navy, green primary, orange discount-only. See docs/REDESIGN_2026-12-27.md.**
 
 This directory is the start of the production rebuild: the same
