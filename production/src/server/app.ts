@@ -247,6 +247,35 @@ async function contractAcceptance(db: any, vendorId: string) {
   return r ? { signerName: r.signer_name, contentHash: r.content_hash, acceptedAt: r.accepted_at, version: r.version } : null;
 }
 
+/** Publish gate: drafts are always allowed (vendor can prepare), but an
+ *  offer may go LIVE only when Nexus has approved the vendor AND the
+ *  current vendor agreement is signed. Both, not either. */
+async function publishGate(db: any, vendorId: string) {
+  const vendor = await first<any>(db, "SELECT status FROM vendors WHERE id = ?", vendorId);
+  const acceptance = await contractAcceptance(db, vendorId);
+  const approved = vendor?.status === "active";
+  const contractSigned = !!acceptance;
+  const reasons: string[] = [];
+  if (!approved) reasons.push(vendor?.status === "pending_approval"
+    ? "waiting for Nexus approval" : `vendor status is ${vendor?.status ?? "unknown"}, not approved`);
+  if (!contractSigned) reasons.push(`vendor agreement v${CONTRACT_VERSION} not signed yet (Business tab)`);
+  return { approved, contractSigned, canPublish: approved && contractSigned, reasons,
+    draftReason: reasons.length ? `Draft only — ${reasons.join(" + ")}. Customers cannot see this yet.` : null };
+}
+/** A "Pending Nexus approval" notification is history once the vendor is
+ *  approved/rejected/suspended — dismiss it so the Notifications list can
+ *  never contradict the current Pending approval counter. */
+async function resolvePendingApprovalNotifications(db: any, vendorId?: string) {
+  const now = nowIso();
+  await run(db, `UPDATE notifications SET dismissed_at = COALESCE(dismissed_at, ?),
+      read_at = COALESCE(read_at, ?)
+    WHERE recipient_kind = 'nexus' AND kind = 'vendor_joined' AND dismissed_at IS NULL
+      ${vendorId ? "AND entity_id = ?" : ""}
+      AND NOT EXISTS (SELECT 1 FROM vendors v WHERE v.id = notifications.entity_id
+        AND v.status = 'pending_approval' AND v.deleted_at IS NULL)`,
+    ...(vendorId ? [now, now, vendorId] : [now, now])).catch(() => {});
+}
+
 const mapCategory = (r: any) => ({ id: r.id, name: r.name, slug: r.slug,
   sortOrder: r.sort_order, isHero: !!r.is_hero, parentId: r.parent_id ?? null,
   icon: r.icon ?? undefined, imageUrl: r.image_url ?? undefined,
@@ -1024,7 +1053,7 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
     newId("brn"), vendorId, input.businessName, input.area ?? null, input.city, now, now);
   await recordContractAcceptance(c, vendorId, input.signerName, staffId);
   await notify(c.env.DB, "nexus", "nexus", "vendor_joined", `New vendor: ${input.businessName}`,
-    "Pending Nexus approval", "vendor", vendorId);
+    "Pending Nexus approval — approve in Nexus Overview. This notice clears itself once decided.", "vendor", vendorId);
   await activity(c.env.DB, "vendor", vendorId, "vendor_joined", "vendor", vendorId,
     `${input.businessName} registered, pending approval`);
   const token = await createSession(c, { vendorStaffId: staffId });
@@ -1052,11 +1081,12 @@ app.get("/api/v1/vendor/me", requireKind("vendor"), async (c) => {
   const vendor = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id = ?", s.vendorId);
   if (!vendor) return c.json({ error: "not_found" }, 404);
   const acceptance = await contractAcceptance(c.env.DB, s.vendorId!);
+  const gate = await publishGate(c.env.DB, s.vendorId!);
   return c.json({
     vendor: {
       id: vendor.id, businessName: vendor.business_name, status: vendor.status,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category,
-      contractSigned: !!acceptance, contractVersion: CONTRACT_VERSION,
+      contractSigned: !!acceptance, contractVersion: CONTRACT_VERSION, publishGate: gate,
       contractAcceptance: acceptance, description: vendor.description ?? undefined,
       panOrRegistration: vendor.pan_or_registration ?? undefined,
       openingHours: parseJson(vendor.opening_hours_json), holidays: parseJson(vendor.holidays_json),
@@ -1139,12 +1169,12 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
   if (input.dealPricePaisa >= input.normalPricePaisa)
     return c.json({ error: "validation", message: "Deal price must be below normal price" }, 422);
   const s = c.get("session")!;
-  const vendor = await first<any>(c.env.DB, "SELECT status FROM vendors WHERE id = ?", s.vendorId);
+  const gate = await publishGate(c.env.DB, s.vendorId!);
   const category = input.categorySlug
     ? await first<any>(c.env.DB, "SELECT id FROM categories WHERE slug = ?", input.categorySlug) : null;
-  const status = input.publish && vendor?.status === "active" ? "live" : "paused";
+  const status = input.publish && gate.canPublish ? "live" : "paused";
   const pausedReason = status === "paused"
-    ? (vendor?.status !== "active" ? "Vendor pending Nexus approval" : "Draft — publish to go live") : null;
+    ? (gate.draftReason ?? "Draft — publish to go live") : null;
   const id = newId("deal"), now = nowIso();
   await run(c.env.DB,
     `INSERT INTO deals (id, vendor_id, category_id, title, description, status, paused_reason,
@@ -1169,7 +1199,8 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
     "deal", id, input.title);
   const created = await first<any>(c.env.DB, `${DEAL_SELECT} WHERE d.id=?`, id);
   return c.json({ offer: created ? { ...mapDeal(created), pausedReason }
-    : { id, title: input.title, status, pausedReason } }, 201);
+    : { id, title: input.title, status, pausedReason },
+    publishGate: gate, publishBlocked: input.publish && !gate.canPublish ? gate.reasons : [] }, 201);
 });
 
 app.get("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
@@ -1745,12 +1776,13 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
   const normal = input.normalPricePaisa ?? deal.normal_price_paisa;
   const dealPrice = input.dealPricePaisa ?? deal.deal_price_paisa;
   if (dealPrice >= normal) return c.json({ error: "validation", message: "Deal price must be below normal price" }, 422);
-  const vendor = await first<any>(c.env.DB, "SELECT status FROM vendors WHERE id=?", s.vendorId);
+  const gate = await publishGate(c.env.DB, s.vendorId!);
   let status = input.status ?? (input.publish ? "live" : deal.status);
   let pausedReason: string | null = deal.paused_reason;
-  if (status === "live" && vendor?.status !== "active") { status = "paused"; pausedReason = "Vendor pending Nexus approval"; }
+  if (status === "live" && !gate.canPublish) { status = "paused"; pausedReason = gate.draftReason; }
   else if (status === "live") pausedReason = null;
-  else if (status === "paused") pausedReason = input.publish ? pausedReason : "Paused by vendor — edit and publish to go live";
+  else if (status === "paused") pausedReason = !gate.canPublish ? gate.draftReason
+    : input.publish ? pausedReason : "Paused by vendor — edit and publish to go live";
   const category = input.categorySlug ? await first<any>(c.env.DB, "SELECT id FROM categories WHERE slug=?", input.categorySlug) : null;
   const oldPhotoKeys = storedKeys(deal.photo_keys_json);
   const newPhotoJson = input.photoUrls !== undefined ? storedPhotos(input.photoUrls)
@@ -1793,7 +1825,9 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
   if (removedKeys.length) await deleteUnreferencedPhotos(c, removedKeys, deal.id);
   const row = await first<any>(c.env.DB, `${DEAL_SELECT} WHERE d.id=?`, deal.id);
   return c.json({ offer: row ? { ...mapDeal(row), pausedReason: row.paused_reason }
-    : { id: deal.id, status, pausedReason } });
+    : { id: deal.id, status, pausedReason },
+    publishGate: gate,
+    publishBlocked: (input.publish || input.status === "live") && !gate.canPublish ? gate.reasons : [] });
 });
 
 // ------------------------------------------------------------ offer photos (R2)
@@ -2068,6 +2102,7 @@ app.get("/api/v1/notifications", async (c) => {
   const s = c.get("session");
   if (!s) return c.json({ error: "unauthorized" }, 401);
   const recipientId = notificationRecipientId(s);
+  if (s.kind === "nexus") await resolvePendingApprovalNotifications(c.env.DB);
   const cutoff = new Date(Date.now() - INFORMATIONAL_NOTIFICATION_TTL_MS).toISOString();
   await run(c.env.DB,
     `DELETE FROM notifications
@@ -2196,6 +2231,7 @@ app.post("/api/v1/nexus/auth/login", async (c) => {
 });
 
 app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
+  await resolvePendingApprovalNotifications(c.env.DB);
   const count = async (sql: string, ...p: unknown[]) =>
     (await first<any>(c.env.DB, sql, ...p))?.n ?? 0;
   const [vendors, pendingVendors, liveDeals, customers, claims, redeemed, openTickets] = await Promise.all([
@@ -2400,8 +2436,12 @@ app.post("/api/v1/nexus/vendors/:id/approve", requireKind("nexus"), async (c) =>
     newId("aud"), s.nexusUserId, vendor.id, vendor.id, nowIso());
   await notify(c.env.DB, "vendor", vendor.id, "vendor_approved", "You're approved on SaveGara",
     "Publish your first offer from the Vendor Portal", "vendor", vendor.id);
+  await resolvePendingApprovalNotifications(c.env.DB, vendor.id);
   await activity(c.env.DB, "nexus", s.nexusUserId!, "vendor_approved", "vendor", vendor.id, vendor.business_name);
-  return c.json({ ok: true, vendor: { id: vendor.id, status: "active" } });
+  const gate = await publishGate(c.env.DB, vendor.id);
+  return c.json({ ok: true, vendor: { id: vendor.id, status: "active" }, publishGate: gate,
+    note: gate.canPublish ? "Approved and contract signed — vendor can publish."
+      : "Approved, but vendor still cannot publish until the agreement is signed." });
 });
 
 
@@ -3822,6 +3862,7 @@ app.post("/api/v1/nexus/vendors/:id/status", requireKind("nexus"), async (c) => 
   if (!vendor) return c.json({ error: "not_found" }, 404);
   await run(c.env.DB, "UPDATE vendors SET status=?, approval_note=?, updated_at=? WHERE id=?", input.status, input.reason, nowIso(), id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "vendor_status", "vendor", id, id, input.reason, { from: vendor.status, to: input.status }, true);
+  if (input.status !== "pending_approval") await resolvePendingApprovalNotifications(c.env.DB, id);
   await notify(c.env.DB, "vendor", id, "vendor_status", `Vendor status: ${input.status}`, input.reason, "vendor", id);
   return c.json({ ok: true, status: input.status });
 });
