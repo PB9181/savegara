@@ -4,6 +4,7 @@ import CustomerApp from "./customer/App";
 import VendorApp from "./vendor/App";
 import NexusApp from "./nexus/App";
 import ResetPasswordPage from "./shared/ResetPasswordPage";
+import { PwaTools } from "./shared/PwaTools";
 import "./shared/tokens.css";
 import "./customer/app.css";
 import "./shared/portal.css";
@@ -20,5 +21,14 @@ const App = path.startsWith("/reset-password") ? ResetPasswordPage
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
+    <PwaTools />
   </StrictMode>,
 );
+
+// PWA service worker: offline shell + installability (production only, so
+// local dev never serves stale code). Update prompt lives in PwaTools.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
