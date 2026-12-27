@@ -35,7 +35,7 @@ vendor approve. Auth: PBKDF2 password hashing, server-side sessions
 stored as SHA-256 token hashes, httpOnly cookie + Bearer support.
 Zod validation on every input; D1 queries match
 `database/schema.sql`. Vendor Portal (`/vendor`: login/register with seven-section contract
-acceptance, Today bookings + claim-code redeem, Offers create/list/edit
+acceptance, Bookings + claim-code redeem, Offers create/list/edit
 with plain-words paused reasons, Sales from real redemptions only,
 Money held/released/paid-out, Business profile) and Nexus Super Admin
 (`/nexus`: login, overview KPIs/activity/pending approvals with
@@ -58,7 +58,7 @@ and demo seed).
 | Surface | Who | Purpose |
 | --- | --- | --- |
 | Customer app (`src/customer/`) | Customers | Deals home, search/filters, claim + slot booking, Wallet (code/QR), Rewards (Scratch & Win, lucky draw), SaveGara Plus, Ask SaveGara chatbot. Installable PWA first; native app later. |
-| Vendor Portal (`src/vendor/`) | Vendors + their staff | Self-service: Today bookings, offers editor, orders, sales / peak–off-peak analytics, money/payouts, business profile, staff/API. Vendors operate their own business. |
+| Vendor Portal (`src/vendor/`) | Vendors + their staff | Self-service: Bookings, offers editor, orders, sales / peak–off-peak analytics, money/payouts, business profile, staff/API. Vendors operate their own business. |
 | Nexus Super Admin (`src/nexus/`) | Silver / platform team | Governance + exceptions only: onboarding approval, CRM, consolidated analytics, money/payout queue, trust/support, API monitoring, audit log, secure vendor takeover. |
 
 Operating principle: **Vendors operate. The platform governs.
