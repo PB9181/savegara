@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   createAddress, deleteAddress, fetchAddresses, fetchCategories, fetchLocationPresets,
-  fetchNearby, fetchReferralMe, formatNpr,
+  fetchNearby, fetchReferralMe, fetchSiteStatus,
   type ApiCategory, type Deal, type SavedAddress,
 } from "../shared/api";
 import { encodePlusCode } from "../shared/address";
-import { CATEGORIES } from "../shared/api";
+import { CATEGORIES, NEARBY_HELP_DEFAULT } from "../shared/api";
+import { DealCard } from "./DealCard";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
   parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
@@ -39,6 +40,11 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   // Unpinned deals are hidden by default: radius results are strict.
   const [showUnlocated, setShowUnlocated] = useState(false);
   const [unlocatedCount, setUnlocatedCount] = useState(0);
+  // Owner-editable in Nexus (Dev/QA → Site text); short default otherwise.
+  const [helpText, setHelpText] = useState(NEARBY_HELP_DEFAULT);
+  useEffect(() => {
+    fetchSiteStatus().then((r) => { if (r.nearbyHelpText) setHelpText(r.nearbyHelpText); }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetchLocationPresets().then((r) => setPresets(r.presets)).catch(() => {});
@@ -102,11 +108,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   return (
     <section className={embedded ? "sg-panel sg-nearby-home" : "sg-panel"} id="sg-nearby" aria-label="Nearby deals">
       {embedded ? <h2 className="sg-section-title">📍 Deals near you</h2> : <h1>📍 Nearby deals</h1>}
-      <p className="sg-muted">
-        Strict radius: only deals with a map pin <strong>inside</strong> your
-        chosen distance are shown. Your GPS is used only for this search —
-        SaveGara does not store your location. Or search another area.
-      </p>
+      <p className="sg-muted">{helpText}</p>
       <div className="sg-row sg-nearby-controls">
         <button className="sg-btn-primary" disabled={busy} aria-busy={busy} onClick={useGps}>
           {busy ? "Locating…" : "Use my GPS location"}
@@ -154,21 +156,11 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
           </div>
           <div className="sg-deal-grid">
             {deals.map((d) => (
-              <article key={d.id} className="sg-claim-card">
-                <h3>{d.title}</h3>
-                <p className="sg-muted">{d.vendorName} · {d.address?.formatted || d.area || d.city}</p>
-                <p><strong>{formatNpr(d.dealPricePaisa)}</strong>{" "}
-                  <s>{formatNpr(d.normalPricePaisa)}</s> · {d.discountPct}% off</p>
-                <p>📍 {unit === "mi" ? `${d.distanceMiles} miles` : `${d.distanceKm} km`} away</p>
-                <div className="sg-row">
-                  <button className="sg-btn-primary" onClick={() => onOpen(d)}>View deal</button>
-                  {d.latitude != null && (
-                    <a className="sg-btn-ghost" target="_blank" rel="noreferrer"
-                      href={`https://www.google.com/maps/dir/?api=1&destination=${d.latitude},${d.longitude}`}>
-                      Directions ↗</a>
-                  )}
-                </div>
-              </article>
+              <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
+                distanceLabel={`📍 ${unit === "mi" ? `${d.distanceMiles} miles` : `${d.distanceKm} km`} away`}
+                directionsUrl={d.latitude != null
+                  ? `https://www.google.com/maps/dir/?api=1&destination=${d.latitude},${d.longitude}`
+                  : d.address?.directionsUrl} />
             ))}
           </div>
         </>
@@ -189,19 +181,9 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
             is shown (never guessed). Area, landmark and directions still work.</p>
           <div className="sg-deal-grid">
             {unlocatedDeals.map((d) => (
-              <article key={d.id} className="sg-claim-card">
-                <h3>{d.title}</h3>
-                <p className="sg-muted">{d.vendorName}{d.areaMatch ? " · in this area" : ""}</p>
-                <p>📍 {d.address?.formatted || d.area || d.city}</p>
-                <p><strong>{formatNpr(d.dealPricePaisa)}</strong>{" "}
-                  <s>{formatNpr(d.normalPricePaisa)}</s> · {d.discountPct}% off</p>
-                <div className="sg-row">
-                  <button className="sg-btn-primary" onClick={() => onOpen(d)}>View deal</button>
-                  {d.address?.directionsUrl && (
-                    <a className="sg-btn-ghost" target="_blank" rel="noreferrer"
-                      href={d.address.directionsUrl}>Directions ↗</a>)}
-                </div>
-              </article>
+              <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
+                distanceLabel={d.areaMatch ? "📍 In this area · no map pin yet" : "📍 No map pin yet"}
+                directionsUrl={d.address?.directionsUrl} />
             ))}
           </div>
         </>

@@ -44,6 +44,7 @@ import { apiDelete, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { AddressBook, Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
+import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
@@ -60,21 +61,6 @@ const QUICK_FILTERS = [
   { id: "savings", label: "Biggest saving NPR" },
   { id: "popularity", label: "Most popular" },
 ] as const;
-
-export function Countdown({ expiresAt }: { expiresAt?: string }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  if (!expiresAt) return null;
-  const ms = Date.parse(expiresAt) - now;
-  if (ms <= 0) return <span>Expired</span>;
-  const d = Math.floor(ms / 86400000), h = Math.floor(ms / 3600000) % 24,
-    m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60;
-  const text = d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m ${sec}s` : `${m}m ${sec}s`;
-  return <span aria-label={`Ends in ${text}`}>⏳ Ends in {text}</span>;
-}
 
 /** Horizontal rail: arrows live in reserved gutters (never over content),
  *  clicks land exactly on item boundaries, edge fades + a progress thumb
@@ -1011,56 +997,6 @@ export default function App() {
         ))}
       </nav>
     </main>
-  );
-}
-
-function DealCard({
-  deal, saved, onToggleSave, onOpen,
-}: {
-  deal: Deal; saved: boolean; onToggleSave: () => void; onOpen: () => void;
-}) {
-  const pct = discountPct(deal);
-  return (
-    <article className="sg-deal-card">
-      <div className="sg-deal-media">
-        {(deal.photoUrl || deal.imageUrl) ? (
-          <img src={deal.photoUrl || deal.imageUrl} alt={deal.title} loading="lazy" width={640} height={480} decoding="async" />
-        ) : (
-          <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>
-        )}
-        {pct > 0 && <span className="sg-off-badge">{deal.isFlash ? "⚡ FLASH · " : ""}{pct}% OFF</span>}
-        <button
-          className="sg-save-btn"
-          onClick={onToggleSave}
-          aria-label={saved ? "Remove from saved" : "Save deal"}
-        >
-          {saved ? "♥" : "♡"}
-        </button>
-      </div>
-      <div className="sg-deal-body">
-        <h3>{deal.title}</h3>
-        <p className="sg-deal-vendor">
-          {deal.vendorName}{deal.address?.formatted ? ` · 📍 ${deal.address.formatted}` : deal.area ? ` · 📍 ${deal.area}` : ""}
-          {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} verified)</> : ""}
-        </p>
-        <p className="sg-price-row">
-          <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
-          <strong>{formatNpr(deal.dealPricePaisa)}</strong>
-          <span className="sg-save-amt">
-            {" "}You save {formatNpr(deal.normalPricePaisa - deal.dealPricePaisa)}
-          </span>
-        </p>
-        <p className="sg-deal-meta">
-          <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{deal.quantityLeft} left</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
-          {deal.paymentMode === "pay_at_venue"
-            ? " · Pay at venue"
-            : deal.paymentMode === "token"
-              ? " · Token via SaveGara"
-              : " · Prepay via SaveGara"}
-        </p>
-        <button className="sg-btn-grab" onClick={onOpen}>Grab deal</button>
-      </div>
-    </article>
   );
 }
 

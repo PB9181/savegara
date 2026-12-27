@@ -1316,3 +1316,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-mobile-links button { font-size: 12px; padding: 10px 2px; }
   .sg-header-links .sg-admin-link { padding: 8px 6px; font-size: 13px; }
 }
+
+/* Nearby uses the real deal card: distance line + Grab/Directions row */
+.sg-deal-distance { margin: 0; font-size: 13.5px; font-weight: 800; color: var(--sg-brand); }
+.sg-deal-card-actions { display: flex; gap: 10px; align-items: stretch; margin-top: auto; }
+.sg-deal-card-actions .sg-btn-grab { flex: 1; }
+.sg-deal-directions { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
