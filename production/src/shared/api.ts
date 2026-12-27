@@ -45,6 +45,12 @@ export interface Deal {
   categories?: string[]; dealType?: string; isFlash?: boolean;
   discountPct?: number; savingsPaisa?: number; popularity?: number;
   latitude?: number; longitude?: number; branchAddress?: string;
+  address?: { area?: string; city?: string; municipality?: string; ward?: string; tole?: string;
+    landmark?: string; directionsNote?: string; address?: string; latitude?: number; longitude?: number;
+    plusCode?: string; formatted: string; directionsUrl: string };
+  branches?: { id: string; name: string; formatted: string; directionsUrl: string; plusCode?: string;
+    landmark?: string; ward?: string; tole?: string; area?: string }[];
+  areaMatch?: boolean;
   distanceKm?: number; distanceMiles?: number; reason?: string;
 }
 
@@ -77,7 +83,7 @@ export const CATEGORIES: Category[] = [
 ];
 
 export interface DealsResult {
-  deals: Deal[];
+  deals: Deal[]; totalLive?: number;
   /** "api" = live production data. "empty-fallback" = API not deployed yet. */
   source: "api" | "empty-fallback";
 }
@@ -129,8 +135,8 @@ export async function fetchDeals(filters: DealFilters = {}): Promise<DealsResult
   if (filters.minRating) q.set("min_rating", String(filters.minRating));
   if (filters.flashOnly) q.set("flash", "1");
   try {
-    const data = await getJson<{ deals: Deal[] }>(`/deals?${q.toString()}`);
-    return { deals: data.deals ?? [], source: "api" };
+    const data = await getJson<{ deals: Deal[]; totalLive?: number }>(`/deals?${q.toString()}`);
+    return { deals: data.deals ?? [], totalLive: data.totalLive, source: "api" };
   } catch {
     // API not deployed yet — honest empty state, never invented deals.
     return { deals: [], source: "empty-fallback" };
@@ -279,7 +285,7 @@ export async function fetchDealDetail(id: string): Promise<Deal> {
   return data.deal;
 }
 
-export interface DeliveryChoice { fulfillment: "visit" | "delivery"; deliveryPartner?: string; deliveryDistanceKm?: number; deliveryAddress?: string; deliverySpeed?: string }
+export interface DeliveryChoice { fulfillment: "visit" | "delivery"; deliveryPartner?: string; deliveryDistanceKm?: number; deliveryAddress?: string; deliverySpeed?: string; deliveryAddressId?: string; deliveryLandmark?: string; deliveryWard?: string; deliveryTole?: string; deliveryLat?: number; deliveryLng?: number }
 export async function createClaim(dealId: string, slotId?: string, delivery?: DeliveryChoice, redeemPoints?: number): Promise<Claim> {
   const data = await post<{ claim: Claim }>("/claims", { dealId, ...(slotId ? { slotId } : {}), partySize: 1, ...(delivery ?? {}), ...(redeemPoints ? { redeemPoints } : {}) });
   return data.claim;
@@ -353,7 +359,7 @@ export async function fetchCategories(): Promise<{ categories: ApiCategory[]; tr
   catch { return { categories: [], tree: [] }; }
 }
 export interface NearbyResult {
-  deals: Deal[]; radiusKm: number; unlocatedLiveDeals: number; privacy: string;
+  deals: Deal[]; unlocatedDeals?: Deal[]; radiusKm: number; unlocatedLiveDeals: number; privacy: string;
   pins: { dealId: string; title: string; lat?: number; lng?: number; distanceKm: number }[];
 }
 export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
@@ -381,3 +387,16 @@ export function cancelClaim(claimId: string, reason?: string) {
   return post<{ ok: boolean; refund: { status: string; amountPaisa?: number; note: string };
     pointsReturned: number }>(`/claims/${claimId}/cancel`, { reason });
 }
+
+// ---- Nepal free-pin saved addresses (009)
+export interface SavedAddress {
+  id: string; label: string; recipient?: string; mobile?: string;
+  municipality?: string; ward?: string; tole?: string; area?: string; city: string;
+  landmark?: string; directionsNote?: string; address?: string;
+  latitude?: number; longitude?: number; plusCode?: string;
+  isDefault: boolean; formatted: string; directionsUrl: string;
+}
+export const fetchAddresses = () => requestJson<{ addresses: SavedAddress[] }>("/addresses");
+export const createAddress = (body: Record<string, unknown>) =>
+  post<{ ok: boolean; address: SavedAddress }>("/addresses", body);
+export const deleteAddress = (id: string) => apiDelete(`/addresses/${id}`);
