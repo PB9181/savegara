@@ -162,6 +162,41 @@ async function emailClaimParties(c: any, claimId: string, kind: string,
   return { emailConfigured: true, sent: jobs.length, jobs };
 }
 
+
+// ---- booking journey: one dynamic stage everyone sees -----------------
+// Stored claim status stays the money/legal truth; stage adds check-in.
+// pending_acceptance -> issued(confirmed) -> checked_in -> redeemed,
+// with cancelled/no_show/expired/disputed as endings. Every transition
+// writes booking_events (migration 011) so vendor/customer/Nexus share
+// one timeline; recording is best-effort so a missing migration can
+// never break a claim/redeem (run 011 before deploying regardless).
+export function bookingStage(r: any): string {
+  if (r.status === "pending_acceptance") return "awaiting_acceptance";
+  if (r.status === "issued") return r.checked_in_at ? "checked_in" : "confirmed";
+  return r.status; // redeemed | cancelled | no_show | expired | disputed
+}
+export const BOOKING_STAGE_LABELS: Record<string, string> = {
+  awaiting_acceptance: "Waiting for vendor to accept",
+  confirmed: "Confirmed — show code at venue",
+  checked_in: "Checked in at venue",
+  redeemed: "Redeemed ✓",
+  cancelled: "Cancelled",
+  no_show: "No-show",
+  expired: "Expired",
+  disputed: "Under review",
+};
+async function bookingEvent(db: any, claimId: string, actorKind: string,
+  actorId: string | null | undefined, event: string, fromStage: string | null,
+  toStage: string, note?: string) {
+  await run(db, `INSERT INTO booking_events
+    (id, claim_id, actor_kind, actor_id, event, from_stage, to_stage, note, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId("bev"), claimId, actorKind, actorId ?? null, event, fromStage, toStage,
+    note ?? null, nowIso()).catch(() => {});
+}
+const normaliseClaimCode = (raw: string) =>
+  raw.toUpperCase().replace(/^SAVEGARA:/, "").trim();
+
 // ---------------------------------------------------------------- health/site
 app.get("/api/v1/health", (c) => c.json({ ok: true, service: "savegara-api", env: c.env.APP_ENV ?? "local" }));
 
@@ -886,6 +921,10 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     status === "issued" ? "Offer accepted — you're entitled" : "Booking requested",
     `${deal.title} · code ${code} · balance due NPR ${Math.round(balanceDuePaisa / 100)}${points.pointsUsed ? ` · ${points.pointsUsed} pts redeemed (-NPR ${points.discountPaisa / 100})` : ""}`, "claim", id);
   await activity(c.env.DB, "customer", userId, "claim", "claim", id, `${user.name} claimed ${deal.title}`);
+  await bookingEvent(c.env.DB, id, "customer", userId,
+    status === "issued" ? "confirmed" : "requested", null,
+    status === "issued" ? "confirmed" : "awaiting_acceptance",
+    status === "issued" ? "Auto-confirmed — customer entitled" : "Waiting for vendor accept/decline");
   const email = await emailClaimParties(c, id, "new",
     `New SaveGara claim: ${deal.title}`,
     `Namaste,\n\n${user.name} claimed "${deal.title}" for ${partySize} on SaveGara.\nClaim code: ${code}\nStatus: ${status === "issued" ? "accepted - customer is entitled" : "waiting for your accept/decline in Vendor Portal > Today"}\nBalance due from customer: NPR ${Math.round(balanceDuePaisa / 100)}\n\nOpen your Vendor Portal: ${(c.env.APP_BASE_URL ?? "https://app.savegara.com")}/vendor\n\n- SaveGara`,
@@ -897,7 +936,9 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     totalPaisa, balanceDuePaisa, pointsRedeemed: points.pointsUsed });
   return c.json({
     claim: {
-      id, claimCode: code, status, dealId: deal.id, dealTitle: deal.title,
+      id, claimCode: code, status, stage: bookingStage({ status }),
+      stageLabel: BOOKING_STAGE_LABELS[bookingStage({ status })],
+      dealId: deal.id, dealTitle: deal.title,
       partySize: partySize, paymentMode: deal.payment_mode,
       totalPaisa, prepaidDuePaisa, commissionPaisa: commission,
       pointsRedeemed: points.pointsUsed, pointsDiscountPaisa: points.discountPaisa,
@@ -924,7 +965,10 @@ app.get("/api/v1/claims", requireKind("customer"), async (c) => {
 
 function mapClaim(r: any) {
   return {
-    id: r.id, claimCode: r.claim_code, status: r.status, dealId: r.deal_id,
+    id: r.id, claimCode: r.claim_code, status: r.status,
+    stage: bookingStage(r), stageLabel: BOOKING_STAGE_LABELS[bookingStage(r)] ?? r.status,
+    checkedInAt: r.checked_in_at ?? null, noShowAt: r.no_show_at ?? null,
+    dealId: r.deal_id,
     dealTitle: r.deal_title, vendorName: r.vendor_name, partySize: r.party_size,
     paymentMode: r.payment_mode, amountPaidPaisa: r.amount_paid_paisa,
     commissionPaisa: r.commission_paisa, vendorPayablePaisa: r.vendor_payable_paisa,
@@ -1197,16 +1241,63 @@ app.post("/api/v1/nexus/offers/:id/duplicate", requireKind("nexus"), async (c) =
 });
 
 app.get("/api/v1/vendor/orders", requireKind("vendor"), async (c) => {
+  // Scales to hundreds/day: server-side stage filter + search + paging,
+  // action-first ordering (awaiting acceptance, then checked-in/confirmed
+  // by slot time, endings last). Counts power the queue tabs.
+  const vendorId = c.get("session")!.vendorId;
+  const q = c.req.query();
+  const stage = q.stage ?? "action";
+  const search = (q.search ?? "").trim().slice(0, 80);
+  const limit = Math.min(100, Math.max(1, parseInt(q.limit ?? "50", 10) || 50));
+  const offset = Math.max(0, parseInt(q.offset ?? "0", 10) || 0);
+  const stageWhere: Record<string, string> = {
+    action: "cl.status IN ('pending_acceptance','issued')",
+    awaiting_acceptance: "cl.status='pending_acceptance'",
+    confirmed: "cl.status='issued' AND cl.checked_in_at IS NULL",
+    checked_in: "cl.status='issued' AND cl.checked_in_at IS NOT NULL",
+    redeemed: "cl.status='redeemed'",
+    cancelled: "cl.status IN ('cancelled','no_show','expired','disputed')",
+    all: "1=1",
+  };
+  const where = ["cl.vendor_id = ?", stageWhere[stage] ?? stageWhere.action];
+  const params: unknown[] = [vendorId];
+  if (search) {
+    where.push("(cl.claim_code LIKE ? OR u.name LIKE ? OR d.title LIKE ?)");
+    const like = `%${search.replaceAll("%", "")}%`;
+    params.push(like, like, like);
+  }
+  const from = `FROM claims cl JOIN deals d ON d.id = cl.deal_id
+     JOIN users u ON u.id = cl.user_id
+     LEFT JOIN claim_deliveries dl ON dl.claim_id = cl.id
+     LEFT JOIN deal_slots ds ON ds.id = cl.slot_id`;
+  const totalRow = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n ${from} WHERE ${where.join(" AND ")}`, ...params);
   const rows = await all<any>(c.env.DB,
     `SELECT cl.*, d.title AS deal_title, u.name AS customer_name,
             dl.partner AS delivery_partner, dl.fee_paisa AS delivery_fee_paisa,
             dl.status AS delivery_status, dl.address AS delivery_address,
             ds.slot_date, ds.starts_at AS slot_starts_at, ds.ends_at AS slot_ends_at
-     FROM claims cl JOIN deals d ON d.id = cl.deal_id JOIN users u ON u.id = cl.user_id
-     LEFT JOIN claim_deliveries dl ON dl.claim_id = cl.id
-     LEFT JOIN deal_slots ds ON ds.id = cl.slot_id
-     WHERE cl.vendor_id = ? ORDER BY cl.created_at DESC`, c.get("session")!.vendorId);
-  return c.json({ orders: rows.map((r) => ({ ...mapClaim(r), customerName: r.customer_name })) });
+     ${from} WHERE ${where.join(" AND ")}
+     ORDER BY CASE WHEN cl.status='pending_acceptance' THEN 0
+                   WHEN cl.status='issued' AND cl.checked_in_at IS NOT NULL THEN 1
+                   WHEN cl.status='issued' THEN 2 ELSE 3 END,
+              COALESCE(ds.slot_date || ' ' || ds.starts_at, cl.created_at) ASC,
+              cl.created_at DESC
+     LIMIT ? OFFSET ?`, ...params, limit, offset);
+  const counts = await all<any>(c.env.DB,
+    `SELECT CASE WHEN status='pending_acceptance' THEN 'awaiting_acceptance'
+                 WHEN status='issued' AND checked_in_at IS NOT NULL THEN 'checked_in'
+                 WHEN status='issued' THEN 'confirmed'
+                 WHEN status='redeemed' THEN 'redeemed' ELSE 'cancelled' END stage,
+            COUNT(*) n FROM claims WHERE vendor_id=? GROUP BY stage`, vendorId)
+    .catch(() => []);
+  const byStage: Record<string, number> = { awaiting_acceptance: 0, confirmed: 0, checked_in: 0, redeemed: 0, cancelled: 0 };
+  for (const r of counts) byStage[r.stage] = r.n;
+  byStage.action = byStage.awaiting_acceptance + byStage.confirmed + byStage.checked_in;
+  byStage.all = byStage.action + byStage.redeemed + byStage.cancelled;
+  return c.json({ orders: rows.map((r) => ({ ...mapClaim(r), customerName: r.customer_name })),
+    total: totalRow?.n ?? rows.length, limit, offset, stage, counts: byStage,
+    stageLabels: BOOKING_STAGE_LABELS });
 });
 
 const redeemSchema = z.object({ claimCode: z.string().trim().min(4).max(32) });
@@ -1216,7 +1307,7 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
   const s = c.get("session")!;
   const claim = await first<any>(c.env.DB,
     `SELECT cl.*, d.title AS deal_title FROM claims cl JOIN deals d ON d.id = cl.deal_id
-     WHERE cl.claim_code = ?`, input.claimCode.toUpperCase().replace(/^SAVEGARA:/, "").trim());
+     WHERE cl.claim_code = ?`, normaliseClaimCode(input.claimCode));
   if (!claim) return c.json({ error: "not_found", message: "Claim code not found" }, 404);
   if (claim.vendor_id !== s.vendorId)
     return c.json({ error: "forbidden", message: "This code belongs to another vendor" }, 403);
@@ -1225,9 +1316,15 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
     return c.json({ error: "conflict", message: `Claim is ${claim.status}, cannot redeem` }, 409);
   const now = nowIso();
   const payout = claim.payout_status === "held" ? "released" : claim.payout_status;
-  await run(c.env.DB,
-    "UPDATE claims SET status='redeemed', redeemed_at=?, redeemed_by_staff_id=?, payout_status=?, updated_at=? WHERE id=?",
+  // Atomic: a double scan / two staff at once can only redeem once.
+  const upd = await run(c.env.DB,
+    "UPDATE claims SET status='redeemed', redeemed_at=?, redeemed_by_staff_id=?, payout_status=?, updated_at=? WHERE id=? AND status='issued'",
     now, s.vendorStaffId, payout, now, claim.id);
+  if (!upd?.meta?.changes)
+    return c.json({ error: "conflict", message: "Already redeemed (another scan won)" }, 409);
+  await bookingEvent(c.env.DB, claim.id, "vendor", s.vendorStaffId ?? s.vendorId,
+    "redeemed", bookingStage(claim), "redeemed",
+    payout === "released" ? "Code scanned/entered — payout released" : "Code scanned/entered");
   if (payout === "released")
     await run(c.env.DB,
       `INSERT INTO payout_ledger (id, vendor_id, claim_id, entry_kind, amount_paisa, note, created_by, created_at)
@@ -1259,7 +1356,10 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
   if (payout === "released")
     await emitWebhook(c, claim.vendor_id, "payout_released",
       { claimId: claim.id, claimCode: claim.claim_code, amountPaisa: claim.vendor_payable_paisa });
-  return c.json({ ok: true, claim: { id: claim.id, claimCode: claim.claim_code, status: "redeemed", payoutStatus: payout } });
+  return c.json({ ok: true, claim: { id: claim.id, claimCode: claim.claim_code,
+    status: "redeemed", stage: "redeemed", stageLabel: BOOKING_STAGE_LABELS.redeemed,
+    dealTitle: claim.deal_title, payoutStatus: payout,
+    balanceDuePaisa: claim.balance_due_paisa, redeemedAt: now } });
 });
 
 
@@ -1352,7 +1452,9 @@ app.post("/api/v1/vendor/orders/:id/accept", requireKind("vendor"), async (c) =>
   if (claim.status !== "pending_acceptance")
     return c.json({ error: "conflict", message: `Booking is ${claim.status}, cannot accept` }, 409);
   const now = nowIso();
-  await run(c.env.DB, "UPDATE claims SET status='issued', accepted_at=?, updated_at=? WHERE id=?", now, now, claim.id);
+  await run(c.env.DB, "UPDATE claims SET status='issued', accepted_at=?, updated_at=? WHERE id=? AND status='pending_acceptance'", now, now, claim.id);
+  await bookingEvent(c.env.DB, claim.id, "vendor", c.get("session")!.vendorStaffId ?? claim.vendor_id,
+    "accepted", "awaiting_acceptance", "confirmed", "Vendor accepted — customer entitled");
   await notify(c.env.DB, "customer", claim.user_id, "claim_accepted", "Booking accepted — you're entitled ✓",
     `${claim.deal_title} · code ${claim.claim_code}`, "claim", claim.id);
   await activity(c.env.DB, "vendor", claim.vendor_id, "claim_accepted", "claim", claim.id, `Accepted ${claim.deal_title}`);
@@ -1377,6 +1479,8 @@ app.post("/api/v1/vendor/orders/:id/decline", requireKind("vendor"), async (c) =
   await run(c.env.DB,
     "UPDATE claims SET status='cancelled', declined_at=?, cancelled_at=?, payout_status=?, updated_at=? WHERE id=?",
     now, now, payout, now, claim.id);
+  await bookingEvent(c.env.DB, claim.id, "vendor", c.get("session")!.vendorStaffId ?? claim.vendor_id,
+    "declined", "awaiting_acceptance", "cancelled", input.reason);
   await run(c.env.DB, "UPDATE deals SET quantity_claimed=MAX(0,quantity_claimed-?), updated_at=? WHERE id=?",
     claim.party_size, now, claim.deal_id);
   if (claim.slot_id) await run(c.env.DB,
@@ -1406,6 +1510,127 @@ app.post("/api/v1/vendor/orders/:id/decline", requireKind("vendor"), async (c) =
   await emitWebhook(c, claim.vendor_id, "claim_declined",
     { claimId: claim.id, claimCode: claim.claim_code, dealTitle: claim.deal_title, reason: input.reason, pointsRefunded: pointsBack });
   return c.json({ ok: true, claim: { id: claim.id, status: "cancelled", payoutStatus: payout, declinedAt: now, pointsRefunded: pointsBack } });
+});
+
+
+// Check-in (optional middle step): customer arrived, service not yet done.
+// One scan can still go straight to redeem — check-in never blocks it.
+async function checkInClaim(c: any, claim: any) {
+  const s = c.get("session")!;
+  if (claim.status === "redeemed")
+    return c.json({ error: "conflict", message: "Already redeemed" }, 409);
+  if (claim.status !== "issued")
+    return c.json({ error: "conflict", message: `Booking is ${bookingStage(claim)}, cannot check in` }, 409);
+  if (claim.checked_in_at)
+    return c.json({ ok: true, alreadyCheckedIn: true, claim: { id: claim.id,
+      claimCode: claim.claim_code, stage: "checked_in", checkedInAt: claim.checked_in_at } });
+  const now = nowIso();
+  await run(c.env.DB,
+    "UPDATE claims SET checked_in_at=?, checked_in_by_staff_id=?, updated_at=? WHERE id=? AND status='issued' AND checked_in_at IS NULL",
+    now, s.vendorStaffId, now, claim.id);
+  await bookingEvent(c.env.DB, claim.id, "vendor", s.vendorStaffId ?? s.vendorId,
+    "checked_in", "confirmed", "checked_in", "Customer arrived at venue");
+  await notify(c.env.DB, "customer", claim.user_id, "claim_checked_in", "Checked in ✓",
+    `${claim.deal_title} · code ${claim.claim_code} — enjoy! The vendor redeems your code when done.`,
+    "claim", claim.id);
+  return c.json({ ok: true, claim: { id: claim.id, claimCode: claim.claim_code,
+    stage: "checked_in", stageLabel: BOOKING_STAGE_LABELS.checked_in, checkedInAt: now } });
+}
+app.post("/api/v1/vendor/orders/check-in", requireKind("vendor"), async (c) => {
+  const input = await body(c, redeemSchema);
+  if (isResponse(input)) return input;
+  const claim = await first<any>(c.env.DB,
+    `SELECT cl.*, d.title AS deal_title FROM claims cl JOIN deals d ON d.id = cl.deal_id
+     WHERE cl.claim_code = ?`, normaliseClaimCode(input.claimCode));
+  if (!claim) return c.json({ error: "not_found", message: "Claim code not found" }, 404);
+  if (claim.vendor_id !== c.get("session")!.vendorId)
+    return c.json({ error: "forbidden", message: "This code belongs to another vendor" }, 403);
+  return checkInClaim(c, claim);
+});
+app.post("/api/v1/vendor/orders/:id/check-in", requireKind("vendor"), async (c) => {
+  const claim = await vendorClaim(c, c.req.param("id")!);
+  if (!claim) return c.json({ error: "not_found", message: "Booking not found" }, 404);
+  return checkInClaim(c, claim);
+});
+// Bulk accept for busy days: up to 100 awaiting bookings in one tap.
+app.post("/api/v1/vendor/orders/bulk-accept", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }));
+  if (isResponse(input)) return input;
+  const s = c.get("session")!, now = nowIso();
+  let accepted = 0;
+  for (const id of [...new Set(input.ids)]) {
+    const claim = await vendorClaim(c, id);
+    if (!claim || claim.status !== "pending_acceptance") continue;
+    const upd = await run(c.env.DB,
+      "UPDATE claims SET status='issued', accepted_at=?, updated_at=? WHERE id=? AND status='pending_acceptance'",
+      now, now, claim.id);
+    if (!upd?.meta?.changes) continue;
+    accepted++;
+    await bookingEvent(c.env.DB, claim.id, "vendor", s.vendorStaffId ?? s.vendorId,
+      "accepted", "awaiting_acceptance", "confirmed", "Bulk accepted");
+    await notify(c.env.DB, "customer", claim.user_id, "claim_accepted",
+      "Booking accepted — you're entitled ✓", `${claim.deal_title} · code ${claim.claim_code}`,
+      "claim", claim.id);
+    await emitWebhook(c, claim.vendor_id, "claim_accepted",
+      { claimId: claim.id, claimCode: claim.claim_code, dealTitle: claim.deal_title });
+  }
+  return c.json({ ok: true, accepted, requested: input.ids.length });
+});
+// No-show: vendor marks after the slot/visit window. Money is NOT moved
+// automatically — held token/prepay stays held for Nexus to decide under
+// the guarantee/no-show rules (split not yet finalised by Silver).
+app.post("/api/v1/vendor/orders/:id/no-show", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({ note: z.string().trim().max(300).optional() }));
+  if (isResponse(input)) return input;
+  const claim = await vendorClaim(c, c.req.param("id")!);
+  if (!claim) return c.json({ error: "not_found", message: "Booking not found" }, 404);
+  if (claim.status !== "issued" || claim.checked_in_at)
+    return c.json({ error: "conflict",
+      message: claim.checked_in_at ? "Customer checked in — redeem instead of no-show"
+        : `Booking is ${bookingStage(claim)}, cannot mark no-show` }, 409);
+  const now = nowIso(), s = c.get("session")!;
+  const upd = await run(c.env.DB,
+    "UPDATE claims SET status='no_show', no_show_at=?, updated_at=? WHERE id=? AND status='issued' AND checked_in_at IS NULL",
+    now, now, claim.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Booking changed — refresh" }, 409);
+  await bookingEvent(c.env.DB, claim.id, "vendor", s.vendorStaffId ?? s.vendorId,
+    "no_show", "confirmed", "no_show", input.note ?? "Customer did not arrive");
+  await notify(c.env.DB, "customer", claim.user_id, "claim_no_show", "Marked as no-show",
+    `${claim.deal_title} · code ${claim.claim_code}. If this is wrong, message the vendor or open a Purchase Guarantee case from Wallet.`,
+    "claim", claim.id);
+  if (claim.payout_status === "held")
+    await notify(c.env.DB, "nexus", "nexus", "no_show_held_money", "No-show with held money — decide",
+      `${claim.deal_title} · code ${claim.claim_code} · held NPR ${Math.round((claim.vendor_payable_paisa ?? 0) / 100)} payable. No automatic forfeit/refund.`,
+      "claim", claim.id);
+  await activity(c.env.DB, "vendor", claim.vendor_id, "claim_no_show", "claim", claim.id,
+    `No-show ${claim.deal_title}`);
+  return c.json({ ok: true, claim: { id: claim.id, stage: "no_show",
+    payoutStatus: claim.payout_status,
+    moneyNote: claim.payout_status === "held"
+      ? "Held money stays held — Nexus decides refund/forfeit, nothing auto-moved."
+      : "No money was held through SaveGara." } });
+});
+// One shared timeline: customer, their vendor, or Nexus. Nobody else.
+app.get("/api/v1/claims/:id/timeline", async (c) => {
+  const s = c.get("session");
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  const claim = await first<any>(c.env.DB,
+    `SELECT cl.*, d.title AS deal_title, v.business_name AS vendor_name, u.name AS customer_name
+     FROM claims cl JOIN deals d ON d.id=cl.deal_id JOIN vendors v ON v.id=cl.vendor_id
+     JOIN users u ON u.id=cl.user_id WHERE cl.id=?`, c.req.param("id"));
+  if (!claim) return c.json({ error: "not_found", message: "Claim not found" }, 404);
+  const allowed = s.kind === "nexus"
+    || (s.kind === "customer" && claim.user_id === s.userId)
+    || (s.kind === "vendor" && claim.vendor_id === s.vendorId);
+  if (!allowed) return c.json({ error: "not_found", message: "Claim not found" }, 404);
+  const events = await all<any>(c.env.DB,
+    "SELECT * FROM booking_events WHERE claim_id=? ORDER BY created_at ASC, id ASC LIMIT 100",
+    claim.id).catch(() => []);
+  return c.json({ claim: { ...mapClaim(claim), customerName: claim.customer_name },
+    timeline: events.map((e) => ({ id: e.id, event: e.event, actorKind: e.actor_kind,
+      fromStage: e.from_stage, toStage: e.to_stage,
+      toStageLabel: BOOKING_STAGE_LABELS[e.to_stage] ?? e.to_stage,
+      note: e.note, createdAt: e.created_at })) });
 });
 
 // Private claim messaging: customer <-> vendor only, phone numbers never exposed.
@@ -1617,16 +1842,58 @@ app.patch("/api/v1/vendor/business", requireKind("vendor"), async (c) => {
 });
 
 app.get("/api/v1/vendor/money", requireKind("vendor"), async (c) => {
+  // Money = vendor earnings through SaveGara only. Sales (all revenue,
+  // incl. cash at venue) lives in Sales; this page answers: what is
+  // held, what is ready to pay out, what was paid, what was refunded.
   const s = c.get("session")!;
   const rows = await all<any>(c.env.DB,
-    `SELECT payout_status, COUNT(*) n, COALESCE(SUM(vendor_payable_paisa),0) total
+    `SELECT payout_status, COUNT(*) n, COALESCE(SUM(vendor_payable_paisa),0) total,
+            COALESCE(SUM(amount_paid_paisa),0) paid_in,
+            COALESCE(SUM(commission_paisa),0) commission
      FROM claims WHERE vendor_id=? GROUP BY payout_status`, s.vendorId);
+  const by = (status: string) => rows.find((r) => r.payout_status === status)
+    ?? { n: 0, total: 0, paid_in: 0, commission: 0 };
+  const sales = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n, COALESCE(SUM(amount_paid_paisa + balance_due_paisa),0) gross,
+            COALESCE(SUM(balance_due_paisa),0) at_venue
+     FROM claims WHERE vendor_id=? AND status='redeemed'`, s.vendorId);
+  const vendor = await first<any>(c.env.DB,
+    "SELECT payout_method, payout_masked, payout_details_encrypted FROM vendors WHERE id=?",
+    s.vendorId).catch(() => null);
   const ledger = await all<any>(c.env.DB,
-    "SELECT * FROM payout_ledger WHERE vendor_id=? ORDER BY created_at DESC LIMIT 50", s.vendorId);
+    `SELECT pl.*, cl.claim_code, d.title AS deal_title FROM payout_ledger pl
+     LEFT JOIN claims cl ON cl.id=pl.claim_id LEFT JOIN deals d ON d.id=cl.deal_id
+     WHERE pl.vendor_id=? ORDER BY pl.created_at DESC LIMIT 50`, s.vendorId);
+  const held = by("held"), released = by("released"), paidOut = by("paid_out");
+  const refundDue = by("refund_due"), refunded = by("refunded");
   return c.json({
+    purpose: "Money tracks only cash that passes through SaveGara (token/prepay): held safely until the customer redeems, then released for payout to you. Cash customers pay at your venue never enters here — see Sales for total revenue.",
+    summary: {
+      heldPaisa: held.total, heldCount: held.n,
+      readyToPayOutPaisa: released.total, readyCount: released.n,
+      paidOutPaisa: paidOut.total, paidOutCount: paidOut.n,
+      refundDuePaisa: refundDue.paid_in, refundDueCount: refundDue.n,
+      refundedPaisa: refunded.paid_in, refundedCount: refunded.n,
+      commissionPaisa: rows.reduce((sum, r) => sum + (r.commission ?? 0), 0),
+      redeemedSalesPaisa: sales?.gross ?? 0, redeemedCount: sales?.n ?? 0,
+      collectedAtVenuePaisa: sales?.at_venue ?? 0,
+    },
+    payoutDestination: { configured: !!vendor?.payout_details_encrypted,
+      method: vendor?.payout_method ?? null, masked: vendor?.payout_masked ?? null,
+      action: vendor?.payout_details_encrypted
+        ? "Payout destination saved — Nexus sends released money there and marks it paid with a reference."
+        : "Add your bank/wallet in Business → Hours, payout & documents so Nexus can pay you." },
+    flow: [
+      { step: "1 · Customer pays token/prepay", what: "SaveGara holds it (held). Pay-at-venue = no hold, no commission." },
+      { step: "2 · You scan/redeem the code", what: "Held money is released automatically — no invoice, no chasing." },
+      { step: "3 · Nexus pays you", what: "Bank/wallet send recorded with method + reference; you are notified." },
+      { step: "Refund instead?", what: "Decline/cancel before redeeming queues a customer refund; held money never reaches payout." },
+    ],
     byPayoutStatus: rows.map((r) => ({ status: r.payout_status, count: r.n, totalPaisa: r.total })),
-    ledger: ledger.map((l) => ({ id: l.id, kind: l.entry_kind, amountPaisa: l.amount_paisa, note: l.note, createdAt: l.created_at })),
-    note: "Pay-at-venue deals carry no commission. Token/prepay money is held by SaveGara, released on redemption, then marked paid out by Nexus. Automatic payout is not connected yet.",
+    ledger: ledger.map((l) => ({ id: l.id, kind: l.entry_kind, amountPaisa: l.amount_paisa,
+      method: l.method, reference: l.reference, note: l.note,
+      claimCode: l.claim_code, dealTitle: l.deal_title, createdAt: l.created_at })),
+    note: "Pay-at-venue deals carry no commission and never enter Money. Automatic payout is not connected yet — Nexus sends released money manually and records the reference here. Nothing is deducted beyond the commission shown before you published.",
   });
 });
 
@@ -1714,6 +1981,8 @@ app.post("/api/v1/nexus/payouts/:claimId/mark-paid", requireKind("nexus"), async
      VALUES (?, ?, ?, 'paid_out', ?, ?, ?, ?, ?, ?)`,
     newId("pay"), claim.vendor_id, claim.id, claim.vendor_payable_paisa, input.method,
     input.reference, input.note ?? `Paid out for ${claim.deal_title}`, s.nexusUserId ?? "nexus", now);
+  await bookingEvent(c.env.DB, claim.id, "nexus", s.nexusUserId ?? "nexus",
+    "payout_paid", "redeemed", "redeemed", `Paid via ${input.method} ref ${input.reference}`);
   await notify(c.env.DB, "vendor", claim.vendor_id, "payout_paid", "Payout paid ✓",
     `${claim.deal_title} · NPR ${Math.round(claim.vendor_payable_paisa/100)} via ${input.method} · ref ${input.reference}`, "claim", claim.id);
   await activity(c.env.DB, "nexus", s.nexusUserId ?? "nexus", "payout_marked_paid", "claim", claim.id,
@@ -4488,8 +4757,14 @@ app.post("/api/v1/claims/:id/cancel", requireKind("customer"), async (c) => {
       VALUES (?, ?, ?, 'claim_cancelled_refund', 'claim', ?, ?)`,
       newId("pts"), claim.user_id, claim.points_redeemed, claim.id, now);
   }
+  await bookingEvent(c.env.DB, claim.id, "customer", claim.user_id, "cancelled",
+    bookingStage(claim), "cancelled", input.reason ?? "Customer cancelled");
   await notify(c.env.DB, "vendor", claim.vendor_id, "claim_cancelled", "Customer cancelled",
     `${claim.deal_title} · code ${claim.claim_code}${input.reason ? ` · ${input.reason}` : ""}`, "claim", claim.id);
+  if (refundDue)
+    await notify(c.env.DB, "nexus", "nexus", "refund_due", "Refund due — send & mark refunded",
+      `${claim.deal_title} · code ${claim.claim_code} · NPR ${Math.round(claim.amount_paid_paisa / 100)} to customer.`,
+      "claim", claim.id);
   return c.json({ ok: true, status: "cancelled",
     refund: refundDue ? { status: "refund_due", amountPaisa: claim.amount_paid_paisa,
       note: "Refund queued for Nexus to send back by the original route (manual until payment gateway approval)." }
@@ -4667,6 +4942,8 @@ app.post("/api/v1/nexus/refunds/:claimId/mark-refunded", requireKind("nexus"), a
     VALUES (?, ?, ?, 'refunded', ?, ?, ?, 'Customer refund sent manually', ?, ?)`,
     newId("pay"), claim.vendor_id, claim.id, claim.amount_paid_paisa, input.method,
     input.reference, c.get("session")!.nexusUserId, now).catch(() => {});
+  await bookingEvent(c.env.DB, claim.id, "nexus", c.get("session")!.nexusUserId ?? "nexus",
+    "refunded", "cancelled", "cancelled", `Refund via ${input.method} ref ${input.reference}`);
   await notify(c.env.DB, "customer", claim.user_id, "refund_sent", "Refund sent",
     `Your refund was sent via ${input.method} (ref ${input.reference}).`, "claim", claim.id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "refund_marked", "claim", claim.id, claim.vendor_id,
