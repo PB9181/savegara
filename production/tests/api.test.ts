@@ -1600,3 +1600,130 @@ describe("Final polish: PDF, Dev/QA, Coming Soon, points redeem, webhooks, claim
     expect(reopened.status).toBe(201);
   });
 });
+
+describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles", () => {
+  it("full upgrade flow", async () => {
+    const db = makeD1();
+    const login = async (path: string, body: any) =>
+      (await req(path, { db, method: "POST", body })).json.token;
+    const vToken = await login("/api/v1/vendor/auth/login",
+      { email: "demo-vendor@savegara.local", password: "demo-vendor-password" });
+    const nToken = await login("/api/v1/nexus/auth/login",
+      { email: "demo-nexus@savegara.local", password: "demo-nexus-password" });
+
+    // Dynamic categories: create subcategory, tree, deactivate hides, delete guard
+    const sub = await req("/api/v1/nexus/categories", { db, method: "POST", token: nToken,
+      body: { name: "Massage", icon: "💆", parentId: "cat_spa", sortOrder: 4 } });
+    expect(sub.status).toBe(201); expect(sub.json.category.slug).toBe("massage");
+    let cats = await req("/api/v1/categories", { db });
+    const spa = cats.json.tree.find((c: any) => c.slug === "spa");
+    expect(spa.children.some((c: any) => c.slug === "massage")).toBe(true);
+    expect(cats.json.categories.some((c: any) => c.slug === "electronics")).toBe(true);
+    const cycle = await req(`/api/v1/nexus/categories/cat_spa`, { db, method: "PATCH", token: nToken,
+      body: { parentId: sub.json.category.id } });
+    expect(cycle.status).toBe(422);
+
+    // Multi-category flash offer, biggest discount
+    const offer = await req("/api/v1/vendor/offers", { db, method: "POST", token: vToken, body: {
+      title: "Flash Massage 70 Off", categorySlugs: ["massage", "beauty", "lifestyle"],
+      dealType: "flash_sale", normalPricePaisa: 1000000, dealPricePaisa: 300000,
+      quantityTotal: 10, paymentMode: "pay_at_venue", publish: true,
+      termsInclusions: "60 min massage", redemptionMethod: "Show Wallet QR" } });
+    expect(offer.status).toBe(201);
+    const dealId = offer.json.offer.id;
+    for (const slug of ["massage", "beauty", "spa"]) { // spa = parent roll-up
+      const list = await req(`/api/v1/deals?category=${slug}`, { db });
+      expect(list.json.deals.some((d: any) => d.id === dealId), slug).toBe(true);
+    }
+    const flash = await req("/api/v1/deals?flash=1&sort=savings", { db });
+    expect(flash.json.deals[0].id).toBe(dealId);
+    expect(flash.json.deals[0].discountPct).toBe(70);
+    expect(flash.json.deals[0].savingsPaisa).toBe(700000);
+    expect(flash.json.deals[0].categories).toEqual(expect.arrayContaining(["massage", "beauty"]));
+    const byDiscount = await req("/api/v1/deals?sort=discount", { db });
+    expect(byDiscount.json.deals[0].id).toBe(dealId);
+    const delUsed = await req(`/api/v1/nexus/categories/${sub.json.category.id}`,
+      { db, method: "DELETE", token: nToken });
+    expect(delUsed.status).toBe(409);
+
+    // Nearby: demo branch in Thamel; 1 mile in, 0.01 mile out; preset works
+    const near = await req("/api/v1/deals/nearby?lat=27.7154&lng=85.3123&radius_miles=1", { db });
+    expect(near.json.deals.some((d: any) => d.id === dealId)).toBe(true);
+    expect(near.json.deals[0].distanceKm).toBeLessThan(0.1);
+    expect(near.json.privacy).toContain("not stored");
+    const far = await req("/api/v1/deals/nearby?preset=pokhara&radius_km=5", { db });
+    expect(far.json.deals).toHaveLength(0);
+    const badRadius = await req("/api/v1/deals/nearby?lat=27.7&lng=85.3&radius_km=9999", { db });
+    expect(badRadius.status).toBe(422);
+    // Branch coordinates patch (vendor sets exact shop pin)
+    const branches = await req("/api/v1/vendor/branches", { db, token: vToken });
+    const patched = await req(`/api/v1/vendor/branches/${branches.json.branches[0].id}`,
+      { db, method: "PATCH", token: vToken, body: { lat: 27.716, lng: 85.313 } });
+    expect(patched.json.ok).toBe(true);
+
+    // Referral: both +100 on referred customer's first redemption
+    const referrer = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
+      name: "Referrer One", mobile: "+9779800000001", password: "password123", consent: true } });
+    const meRef = await req("/api/v1/me", { db, token: referrer.json.token });
+    const code = meRef.json.user.referralCode;
+    const friend = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
+      name: "Friend Two", mobile: "+9779800000002", password: "password123", consent: true,
+      referralCode: code } });
+    expect(friend.status).toBe(201);
+    let refStats = await req("/api/v1/referral/me", { db, token: referrer.json.token });
+    expect(refStats.json.pending).toBe(1);
+    // Save deal -> personalised recommendations mention category
+    await req(`/api/v1/saved/${dealId}`, { db, method: "POST", token: friend.json.token, body: {} });
+    const recs = await req("/api/v1/recommendations", { db, token: friend.json.token });
+    expect(recs.json.personalised).toBe(true);
+    expect(recs.json.deals.some((d: any) => d.id === dealId)).toBe(true);
+    const claim = await req("/api/v1/claims", { db, method: "POST", token: friend.json.token,
+      body: { dealId } });
+    expect(claim.status).toBe(201);
+    const redeem = await req("/api/v1/vendor/orders/redeem", { db, method: "POST", token: vToken,
+      body: { claimCode: `SAVEGARA:${claim.json.claim.claimCode}` } });
+    expect(redeem.json.ok).toBe(true);
+    refStats = await req("/api/v1/referral/me", { db, token: referrer.json.token });
+    expect(refStats.json.rewarded).toBe(1); expect(refStats.json.pointsEarned).toBe(100);
+    const friendMe = await req("/api/v1/me", { db, token: friend.json.token });
+    expect(friendMe.json.user.pointsBalance).toBe(100);
+
+    // Cancel -> refund queue -> finance marks refunded; support role blocked
+    const buyer = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
+      name: "Buyer Three", mobile: "+9779800000003", password: "password123", consent: true } });
+    const claim2 = await req("/api/v1/claims", { db, method: "POST", token: buyer.json.token,
+      body: { dealId } });
+    (db as any).raw.prepare("UPDATE claims SET amount_paid_paisa=50000, payout_status='held' WHERE id=?")
+      .run(claim2.json.claim.id);
+    const cancel = await req(`/api/v1/claims/${claim2.json.claim.id}/cancel`,
+      { db, method: "POST", token: buyer.json.token, body: { reason: "Plans changed" } });
+    expect(cancel.json.refund.status).toBe("refund_due");
+    expect(cancel.json.refund.amountPaisa).toBe(50000);
+    const queue = await req("/api/v1/nexus/refunds", { db, token: nToken });
+    expect(queue.json.refunds).toHaveLength(1);
+    const support = await req("/api/v1/nexus/users", { db, method: "POST", token: nToken, body: {
+      name: "Support Sam", email: "support@savegara.local",
+      password: "support-password-1", role: "support_admin" } });
+    expect(support.status).toBe(201);
+    const sToken = await login("/api/v1/nexus/auth/login",
+      { email: "support@savegara.local", password: "support-password-1" });
+    expect((await req("/api/v1/nexus/categories", { db, method: "POST", token: sToken,
+      body: { name: "Nope Cat" } })).status).toBe(403);
+    expect((await req(`/api/v1/nexus/refunds/${claim2.json.claim.id}/mark-refunded`,
+      { db, method: "POST", token: sToken,
+        body: { method: "eSewa", reference: "X1", confirmSent: true } })).status).toBe(403);
+    const marked = await req(`/api/v1/nexus/refunds/${claim2.json.claim.id}/mark-refunded`,
+      { db, method: "POST", token: nToken,
+        body: { method: "eSewa", reference: "ESEWA123", confirmSent: true } });
+    expect(marked.json.payoutStatus).toBe("refunded");
+    // Analytics revenue + popular
+    const analytics = await req("/api/v1/nexus/analytics", { db, token: nToken });
+    expect(analytics.json.revenue).toBeTruthy();
+    expect(analytics.json.popularDeals.length).toBeGreaterThan(0);
+    // Deactivate hides from public categories
+    await req(`/api/v1/nexus/categories/${sub.json.category.id}`,
+      { db, method: "PATCH", token: nToken, body: { isActive: false } });
+    cats = await req("/api/v1/categories", { db });
+    expect(cats.json.categories.some((c: any) => c.slug === "massage")).toBe(false);
+  });
+});
