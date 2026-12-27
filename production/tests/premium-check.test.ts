@@ -41,11 +41,11 @@ describe("premium check fixes", () => {
     expect(app).toContain("item.offsetWidth + gap");
   });
 
-  it("hero cannot clip and palette stays navy/ivory/coral", () => {
+  it("hero cannot clip and palette stays navy/ivory/champagne", () => {
     expect(css).toContain("translateY(5px)");
     expect(css).not.toContain("translateY(-8px)");
     expect(css).toMatch(/\.sg-hero h1 \.sg-hero-accent \{ color: #FFFFFF/);
-    expect(css).toContain("text-decoration-color: var(--sg-coral)");
+    expect(css).toContain("text-decoration-color: var(--sg-gold)"); // champagne underline (later layer wins)
     // collections are white cards now, not four saturated blocks
     expect(css).toMatch(/\.sg-collection\.c1 \{ background: #fff; border-top-color: var\(--sg-coral\); \}/);
     expect(css).toMatch(/\.sg-collection\.c3 \{ background: #fff; border-top-color: var\(--sg-teal\); \}/);
