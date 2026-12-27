@@ -11,6 +11,7 @@ import { emailResetConfigured, sendPasswordResetEmail, sendEmail } from "./email
 import { pdfResponse } from "./pdf";
 import { generateCopy } from "../shared/copywriter";
 import { encodePlusCode, formatNepalAddress, googleDirectionsUrl } from "../shared/address";
+import { isGoogleShortMapLink, parseLocationInput } from "../shared/location-input";
 import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
 
 type Vars = { session?: import("./lib").SessionUser };
@@ -485,6 +486,7 @@ export const LOCATION_PRESETS = [
   { id: "patan", label: "Patan, Lalitpur", lat: 27.6588, lng: 85.3247 },
   { id: "bhaktapur", label: "Bhaktapur", lat: 27.6710, lng: 85.4298 },
   { id: "kirtipur", label: "Kirtipur", lat: 27.6792, lng: 85.2773 },
+  { id: "balaju", label: "Balaju, Kathmandu", lat: 27.73205, lng: 85.304 },
   { id: "pokhara", label: "Pokhara", lat: 28.2096, lng: 83.9856 },
 ] as const;
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
@@ -4163,6 +4165,55 @@ app.get("/api/v1/vendor/analytics", requireKind("vendor"), async (c) => {
     recommendations,
     note: "Real claims/redemptions only (Kathmandu time). Forecast = last 7 days repeated, labelled as such.",
   });
+});
+// Resolve a pasted Google Maps short link (maps.app.goo.gl) to coordinates.
+// No Maps API key: follow redirects only, exact Google host allowlist,
+// https only, no response body read — not a general URL fetcher.
+const GOOGLE_MAP_HOSTS = new Set(["maps.app.goo.gl", "goo.gl", "www.google.com", "google.com", "maps.google.com"]);
+function googleMapUrlAllowed(u: URL): boolean {
+  if (u.protocol !== "https:" || !GOOGLE_MAP_HOSTS.has(u.hostname.toLowerCase())) return false;
+  if (u.hostname.endsWith("google.com") && !u.pathname.startsWith("/maps")) return false;
+  if (u.hostname === "goo.gl" && !u.pathname.startsWith("/maps")) return false;
+  return true;
+}
+app.post("/api/v1/vendor/location/resolve-link", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({ url: z.string().trim().min(8).max(2048),
+    referenceLat: z.number().min(-90).max(90).optional(),
+    referenceLng: z.number().min(-180).max(180).optional() }));
+  if (isResponse(input)) return input;
+  const reference = input.referenceLat != null && input.referenceLng != null
+    ? { lat: input.referenceLat, lng: input.referenceLng } : undefined;
+  const direct = parseLocationInput(input.url, reference);
+  if (direct) return c.json({ ok: true, pin: direct });
+  if (!isGoogleShortMapLink(input.url))
+    return c.json({ error: "validation",
+      message: "No exact pin in that link. Paste a Google Maps link, Plus Code, or coordinates." }, 422);
+  let current: URL;
+  try { current = new URL(input.url); } catch {
+    return c.json({ error: "validation", message: "That link is not valid." }, 422);
+  }
+  for (let hop = 0; hop < 6; hop++) {
+    if (!googleMapUrlAllowed(current))
+      return c.json({ error: "validation", message: "Only Google Maps links can be resolved." }, 422);
+    let res: Response;
+    try {
+      res = await fetch(current.toString(), { redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+        headers: { accept: "text/html", "user-agent": "SaveGara/1.0 (+https://savegara.com)" } });
+    } catch {
+      return c.json({ error: "unavailable",
+        message: "Could not open that short link. Open it in Google Maps, then copy the full link, Plus Code, or coordinates." }, 502);
+    }
+    const location = res.headers.get("location");
+    await res.body?.cancel().catch(() => {});
+    const candidate = location ? new URL(location, current).toString() : (res.url || current.toString());
+    const parsed = parseLocationInput(candidate, reference);
+    if (parsed) return c.json({ ok: true, pin: parsed });
+    if (!location || res.status < 300 || res.status >= 400) break;
+    current = new URL(location, current);
+  }
+  return c.json({ error: "validation",
+    message: "That short link did not reveal an exact pin. Open it in Google Maps, then copy the full link, Plus Code, or coordinates." }, 422);
 });
 app.get("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
   const rows = await all<any>(c.env.DB, "SELECT * FROM vendor_branches WHERE vendor_id=? ORDER BY is_primary DESC, created_at", c.get("session")!.vendorId);
