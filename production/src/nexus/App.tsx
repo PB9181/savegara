@@ -222,12 +222,12 @@ function Vendors() {
       <tbody>{data.vendors.map((v: any) => <tr key={v.id}>
         <td><strong>{v.businessName}</strong><br /><span className="pt-muted">{v.category ?? "—"} · joined {when(v.createdAt)}</span></td>
         <td><span className={`pt-badge ${v.status === "active" ? "" : "warn"}`}>{v.status.replace("_", " ")}</span></td>
-        <td>{v.contractSigned ? "Signed ✓" : "Not signed"}</td><td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
+        <td>{v.contractSigned ? <>Signed ✓<br /><span className="pt-muted">{v.contractSigner} · {when(v.contractAcceptedAt)} · v{v.contractVersion}</span></> : "Not signed"}</td><td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
         <td>{v.email}<br />{v.mobile}</td>
         <td>{v.status === "pending_approval" && <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve</button>}</td>
       </tr>)}</tbody></table>
       : <p className="pt-empty">No vendors yet. Ground staff onboard the first vendors; they appear here for approval.</p>}
-    <p className="pt-muted">Secure vendor takeover, suspend/request-info and ranking land in the next Nexus step — takeover will be bannered, audited and vendor-visible.</p>
+    <p className="pt-muted">Secure takeover and suspend/reactivate live in CRM + Takeover. Contract shows current-version signature, signer and date.</p>
   </section>;
 }
 

@@ -38,7 +38,7 @@ export function Crm() {
       <div className="pt-list">{vendors.data?.vendors.map((v: any) => (
         <article className="pt-item" key={v.id}>
           <div className="pt-flex"><strong>{v.businessName}</strong><span className="pt-badge">{v.status}</span></div>
-          <p className="pt-muted">{v.email} · {v.mobile} · {v.deals} deals · {v.claims} claims · {v.redeemed} redeemed · contract {v.contractSigned ? "✓" : "—"}</p>
+          <p className="pt-muted">{v.email} · {v.mobile} · {v.deals} deals · {v.claims} claims · {v.redeemed} redeemed · contract {v.contractSigned ? `✓ ${v.contractSigner ?? ""} ${v.contractAcceptedAt ? when(v.contractAcceptedAt) : ""} v${v.contractVersion}` : "— not signed"}</p>
           <button className="pt-btn-ghost" onClick={() => open(v.id)}>Open CRM</button>
         </article>))}</div>
       {detail && <div className="pt-form">
