@@ -1159,14 +1159,19 @@ describe("Self-service password reset by email (Resend)", () => {
     } finally { resend.restore(); }
   });
 
-  it("vendor agreement v2: public text, signup acceptance, re-accept after version change", async () => {
+  it("vendor agreement v2.1 portal sign: public text, signup acceptance, re-accept after version change", async () => {
     const db: any = makeD1();
     const pub = await req("/api/v1/vendor-contract", { db });
     expect(pub.status).toBe(200);
-    expect(pub.json.version).toBe("2.0-draft");
+    expect(pub.json.version).toBe("2.1-draft");
     expect(pub.json.sections.join(" ")).toContain("No binding period");
     expect(pub.json.sections.join(" ")).toContain("pay-at-venue deals have no commission");
     expect(pub.json.summaryNp).toContain("bandhan chhaina");
+    expect(pub.json.onePage.promises.flat().join(" ")).toContain("No binding period");
+    expect(pub.json.fullClauses).toHaveLength(14);
+    expect(pub.json.downloads.onePagePdf).toBe("/contracts/savegara-vendor-contract-one-page.pdf");
+    expect(pub.json.downloads.summaryAndFullPdf).toContain("summary-and-full");
+    expect(pub.json.contentHash).toMatch(/^[0-9a-f]{64}$/);
 
     const reg = await req("/api/v1/vendor/auth/signup", { db, method: "POST", body: {
       businessName: "Growth Spa", ownerName: "Owner", email: "growth@test.local",
@@ -1175,11 +1180,14 @@ describe("Self-service password reset by email (Resend)", () => {
     expect(reg.status).toBe(201);
     const me = await req("/api/v1/vendor/me", { db, token: reg.json.token });
     expect(me.json.vendor.contractSigned).toBe(true);
-    expect(me.json.vendor.contractVersion).toBe("2.0-draft");
+    expect(me.json.vendor.contractVersion).toBe("2.1-draft");
+    expect(me.json.vendor.contractAcceptance.signerName).toBe("Owner");
+    expect(me.json.vendor.contractAcceptance.acceptedAt).toBeTruthy();
+    expect(me.json.vendor.contractAcceptance.contentHash).toBe(pub.json.contentHash);
     const acc = db.raw.prepare(
       "SELECT ca.content_hash, ct.version FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=?")
       .get(reg.json.vendor.id);
-    expect(acc.version).toBe("2.0-draft");
+    expect(acc.version).toBe("2.1-draft");
     expect(acc.content_hash).toMatch(/^[0-9a-f]{64}$/);
 
     // Simulate an older-version-only vendor: current version shows unsigned,
@@ -1193,6 +1201,13 @@ describe("Self-service password reset by email (Resend)", () => {
       body: { signerName: "Owner", contractAccepted: true } });
     expect(accept.status).toBe(200);
     expect(accept.json.contractSigned).toBe(true);
+    expect(accept.json.contractAcceptance.signerName).toBe("Owner");
+    expect(accept.json.contractAcceptance.version).toBe("2.1-draft");
+    // Idempotent re-sign keeps original record, no duplicate row.
+    const again = await req("/api/v1/vendor/contract/accept", { db, method: "POST", token: reg.json.token,
+      body: { signerName: "Someone Else", contractAccepted: true } });
+    expect(again.json.contractAcceptance.signerName).toBe("Owner");
+    expect(db.raw.prepare("SELECT COUNT(*) n FROM contract_acceptances WHERE vendor_id=?").get(reg.json.vendor.id).n).toBe(1);
     const me3 = await req("/api/v1/vendor/me", { db, token: reg.json.token });
     expect(me3.json.vendor.contractSigned).toBe(true);
   });
