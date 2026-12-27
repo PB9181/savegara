@@ -152,11 +152,11 @@ describe("booking journey + Money", () => {
     expect(tl.json.timeline.at(-1)).toMatchObject({ event: "no_show", actorKind: "vendor" });
   });
 
-  it("UI + migration guards: scan, queue tabs, journey, Money purpose", () => {
+  it("UI + migration guards: scan, queue tabs, journey, Payouts in Sales", () => {
     const vendorApp = read("src/vendor/App.tsx");
     for (const needle of ["Scan QR with camera", "BarcodeDetector", "Bookings queue",
-      "Accept all", "JourneyDots", "BookingTimeline", "Money — earnings through SaveGara",
-      "Ready to pay out", "How money moves", "Ledger — every release"])
+      "Accept all", "JourneyDots", "BookingTimeline", "<Payouts />",
+      "To be paid", "Paid to you", "Ledger ("])
       expect(vendorApp).toContain(needle);
     const migration = read("database/migrations/011-booking-journey.sql");
     expect(migration).toContain("booking_events");
