@@ -239,3 +239,32 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   PWA: manifest with 192/512 PNG icons + shortcuts, `/sw.js` service worker
   (offline shell, last-seen public deals; auth/money never cached),
   `/offline.html`, install prompt + offline/update banners (PwaTools).
+
+## Final parity polish (27 Dec 2026, migration 007)
+- `GET /site-status` (public): `{comingSoon, notifications:{inApp,email,
+  push:{available:false,reason}}, points}`. Coming Soon ON (Nexus Dev/QA or
+  settings) gates the customer site and `POST /claims` returns 503
+  `coming_soon`; Vendor/Nexus keep working, signed-in Nexus previews.
+- Points redeem on claim: `POST /claims {redeemPoints}` — 100 pts = NPR 10
+  off, blocks of 100, max 20% of deal total, platform-funded (vendor
+  payable/commission unchanged). Claim carries `pointsRedeemed`,
+  `pointsDiscountPaisa`; decline refunds points automatically.
+  `GET /rewards/me` adds `pointsCatalogue`.
+- Claim emails via Resend (when configured): vendor + customer on
+  claim_new/accepted/declined/redeemed, idempotency-keyed, background
+  (`waitUntil`). Claim response `emailNotification: sent|email_not_configured`.
+- Webhooks delivered: events `claim_new|claim_accepted|claim_declined|
+  claim_redeemed|payout_released`, public-https URLs only (SSRF guard),
+  header `x-savegara-signature: sha256=HMAC_SHA256(SHA256(secret), body)`.
+  Failures retry 1m/5m/15m/1h/4h via cron (`*/5 * * * *`), then `dead` +
+  hook `failing`. `GET /vendor/webhook-deliveries`,
+  `POST /vendor/webhook-deliveries/:id/retry`.
+- PDF reports (dependency-free generator, same auth as CSV):
+  `GET /vendor/export/orders.pdf|money.pdf`,
+  `GET /nexus/export/claims.pdf|payouts.pdf`.
+- Owner Dev/QA (Nexus-only): `GET /nexus/dev` (system checks, launch-gate
+  counts, QA checklist, playbooks), `PATCH /nexus/dev {comingSoon?,qa?}`
+  audited. No demo data seeded into production.
+- Push honest placeholder: `GET /notifications/channels`;
+  `POST /notifications/push/subscribe` → 501 `push_not_connected`
+  (no provider/VAPID yet; nothing stored, nothing faked).

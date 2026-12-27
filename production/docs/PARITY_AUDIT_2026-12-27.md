@@ -24,9 +24,10 @@ means code + tests exist but Silver has not confirmed it live.
   (private R2 documents + Nexus review; hours/holidays on deal page; payout
   AES-GCM encrypted, needs `PAYOUT_ENCRYPTION_KEY` secret added in Cloudflare
   before vendors can save details).
-- **Owner Dev page**: Demo/Test mode, QA checklists, Coming Soon toggle,
-  Launch Command, playbooks (intentionally not in business Nexus, but no
-  production equivalent yet).
+- ~~Owner Dev page~~ — **closed in final polish, 27 Dec 2026**: Nexus
+  Dev/QA tab (system checks, launch-gate counts, QA checklist, playbooks,
+  Coming Soon toggle with visitor gate + claims paused + owner preview).
+  No demo/Test data seeding into production, deliberately.
 - ~~PWA depth~~ — **closed in batch 2** (service worker offline shell +
   last-seen deals, install prompt/iOS steps, update banner, 192/512 icons;
   not yet verified on Silver's phone).
@@ -34,7 +35,7 @@ means code + tests exist but Silver has not confirmed it live.
   sitemap.xml + robots.txt, category/deal deep links, share button.
   Still no SSR/prerender, so crawlers that don't run JS see generic meta.
 - ~~Reports export~~ — **CSV closed in batch 2** (vendor orders/offers/money,
-  Nexus vendors/claims/payouts). PDF reports still missing.
+  Nexus vendors/claims/payouts). ~~PDF reports~~ — **closed in final polish** (vendor orders/money, Nexus claims/payouts).
 - ~~Price-proof flow~~ — **closed in batch 2** (vendor attestation screen +
   Nexus verify queue + customer badge; price change resets).
 - ~~Countdown timers + richer filter UI~~ — **closed in parity batch 1**
@@ -52,12 +53,14 @@ means code + tests exist but Silver has not confirmed it live.
 - **Delivery**: dynamic fee estimates only; no Pathao/inDrive API, vendor
   books rider manually.
 - **Chatbot**: rule-based, grounded in live data — not an AI model.
-- **Webhooks**: created, secret hashed/shown once; delivery worker not
-  connected. API keys + integration offers endpoint exist.
-- **Points**: earn-only (scratch/cashback/community/guarantee); no spend
-  catalogue. Plus: manual verification, promo/early-access/member price
+- ~~**Webhooks**~~ — **delivery closed in final polish**: HMAC-signed
+  POSTs, retry/backoff via cron, manual retry, SSRF guard. API keys +
+  integration offers endpoint exist.
+- ~~**Points**~~ — **redeem closed in final polish**: 100 pts = NPR 10 off
+  claims (max 20%, platform-funded, decline refunds). Plus: manual verification, promo/early-access/member price
   ported.
-- **Notifications**: in-app only; no push, SMS or vendor email alerts yet.
+- **Notifications**: in-app + claim emails via Resend (final polish);
+  push/SMS still not connected, stated honestly in UI/API (501).
 - **Contract**: now portal one-page + full + PDF downloads + digital sign
   with version/hash/signer/date (v2.1-draft) — still a draft needing Nepal
   lawyer review and registration/PAN/support placeholders.
