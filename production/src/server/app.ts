@@ -8,6 +8,7 @@ import {
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
 import { emailResetConfigured, sendPasswordResetEmail } from "./email";
+import { generateCopy } from "../shared/copywriter";
 import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
 
 type Vars = { session?: import("./lib").SessionUser };
@@ -76,7 +77,7 @@ app.get("/api/v1/categories", async (c) => {
 
 // ---------------------------------------------------------------- deals
 const DEAL_SELECT = `
-  SELECT d.*, v.business_name AS vendor_name, v.status AS vendor_status,
+  SELECT d.*, v.business_name AS vendor_name, v.status AS vendor_status, v.opening_hours_json, v.holidays_json,
          cat.slug AS category_slug, cat.name AS category_name,
          b.area AS branch_area, b.city AS branch_city,
          COALESCE((SELECT AVG(rating) FROM reviews r WHERE r.deal_id = d.id AND r.status='published'), 0) AS rating,
@@ -88,22 +89,25 @@ const DEAL_SELECT = `
 
 /** photo_keys_json entries: an https image URL, or "r2:<key>" for a direct
  *  upload in the MEDIA bucket (served by this Worker at /media/<key>). */
-function photoUrlFrom(r: any): string | undefined {
+const MAX_PHOTOS = 8;
+function photoUrlsFrom(r: any): string[] {
   try {
     const keys = JSON.parse(r.photo_keys_json ?? "[]");
-    const first = Array.isArray(keys) ? keys[0] : undefined;
-    if (typeof first !== "string") return undefined;
-    if (first.startsWith("https://")) return first;
-    if (first.startsWith("r2:")) return `/media/${first.slice(3)}`;
-    return undefined;
-  } catch { return undefined; }
+    if (!Array.isArray(keys)) return [];
+    return keys.filter((k: any) => typeof k === "string").map((k: string) =>
+      k.startsWith("https://") ? k : k.startsWith("r2:") ? `/media/${k.slice(3)}` : "")
+      .filter(Boolean).slice(0, MAX_PHOTOS);
+  } catch { return []; }
 }
-
+function photoUrlFrom(r: any): string | undefined { return photoUrlsFrom(r)[0]; }
+function storedPhotos(urls: string[]): string | null {
+  const stored = [...new Set(urls.map((u) => u.trim()).filter(Boolean))]
+    .slice(0, MAX_PHOTOS)
+    .map((u) => u.startsWith("/media/") ? `r2:${u.slice(7)}` : u);
+  return stored.length ? JSON.stringify(stored) : null;
+}
 function storedPhoto(photoUrl: string | undefined): string | null {
-  if (!photoUrl) return null;
-  // Vendor edit form round-trips the resolved /media/<key> URL: keep the key.
-  if (photoUrl.startsWith("/media/")) return JSON.stringify([`r2:${photoUrl.slice(7)}`]);
-  return JSON.stringify([photoUrl]);
+  return photoUrl ? storedPhotos([photoUrl]) : null;
 }
 
 function parseJson(v: any) { try { return v ? JSON.parse(v) : undefined; } catch { return undefined; } }
@@ -123,7 +127,15 @@ function mapDeal(r: any) {
     tokenAmountPaisa: r.token_amount_paisa ?? undefined,
     terms: r.terms_inclusions ?? undefined, redemptionMethod: r.redemption_method ?? undefined,
     cancellationPolicy: r.cancellation_policy ?? undefined,
-    photoUrl, imageUrl: photoUrl,
+    photoUrl, imageUrl: photoUrl, photoUrls: photoUrlsFrom(r),
+    videoUrl: typeof r.video_key === "string" && r.video_key.startsWith("https://") ? r.video_key : undefined,
+    priceProof: {
+      status: r.price_proof_verified_at ? "verified" : r.price_proof_attested_at ? "attested" : "none",
+      attestedAt: r.price_proof_attested_at ?? undefined,
+      verifiedAt: r.price_proof_verified_at ?? undefined,
+      source: r.price_proof_source ?? undefined,
+    },
+    openingHours: parseJson(r.opening_hours_json), holidays: parseJson(r.holidays_json),
     plusOnly: !!r.plus_member_only, earlyAccess: (r.plus_early_access_minutes ?? 0) > 0,
     earlyAccessMinutes: r.plus_early_access_minutes ?? 0,
     earlyAccessUntil: (r.plus_early_access_minutes ?? 0) > 0
@@ -522,7 +534,13 @@ app.get("/api/v1/vendor/me", requireKind("vendor"), async (c) => {
       id: vendor.id, businessName: vendor.business_name, status: vendor.status,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category,
       contractSigned: !!acceptance, contractVersion: CONTRACT_VERSION,
-      contractAcceptance: acceptance,
+      contractAcceptance: acceptance, description: vendor.description ?? undefined,
+      panOrRegistration: vendor.pan_or_registration ?? undefined,
+      openingHours: parseJson(vendor.opening_hours_json), holidays: parseJson(vendor.holidays_json),
+      payout: { method: vendor.payout_method ?? undefined,
+        accountName: vendor.payout_account_name ?? undefined,
+        masked: vendor.payout_masked ?? undefined,
+        configured: !!vendor.payout_details_encrypted },
     },
     role: s.vendorRole,
   });
@@ -567,6 +585,12 @@ const offerCreate = z.object({
   offPeakPricePaisa: z.number().int().positive().optional(),
   bookable: z.boolean().optional(),
   acceptRequired: z.boolean().optional(),
+  photoUrls: z.array(z.string().trim().max(2048).refine(
+    (u) => u.startsWith("https://") || /^\/media\/offers\/[A-Za-z0-9_\-./]+$/.test(u),
+    "Photo URLs must start with https://")).max(8).optional(),
+  videoUrl: z.string().trim().max(2048).refine(
+    (u) => u === "" || /^https:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com)\//.test(u) || /^https:\/\/[^\s]+\.(mp4|webm)(\?[^\s]*)?$/i.test(u),
+    "Video must be an https YouTube/Vimeo link or direct .mp4/.webm URL").optional(),
 });
 
 app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
@@ -587,16 +611,16 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
        normal_price_paisa, deal_price_paisa, quantity_total, payment_mode, token_amount_paisa,
        terms_inclusions, redemption_method, expires_at, photo_keys_json, delivery_mode, delivery_json,
        member_price_paisa, plus_member_only, plus_early_access_minutes, peak_price_paisa, off_peak_price_paisa,
-       bookable, accept_required, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       bookable, accept_required, video_key, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, s.vendorId, category?.id ?? null, input.title, input.description ?? null, status, pausedReason,
     input.normalPricePaisa, input.dealPricePaisa, input.quantityTotal, input.paymentMode,
     input.tokenAmountPaisa ?? null, input.termsInclusions, input.redemptionMethod,
-    input.expiresAt ?? null, storedPhoto(input.photoUrl), input.deliveryMode ?? "visit",
+    input.expiresAt ?? null, input.photoUrls ? storedPhotos(input.photoUrls) : storedPhoto(input.photoUrl), input.deliveryMode ?? "visit",
     JSON.stringify({ areas: input.deliveryAreas ?? null, prepMinutes: input.deliveryPrepMinutes ?? null, freeThresholdPaisa: input.freeDeliveryThresholdPaisa ?? null }),
     input.memberPricePaisa ?? null, input.plusMemberOnly ? 1 : 0, input.plusEarlyAccessMinutes ?? 0,
     input.peakPricePaisa ?? null, input.offPeakPricePaisa ?? null,
-    input.bookable ? 1 : 0, input.acceptRequired ? 1 : 0, now, now);
+    input.bookable ? 1 : 0, input.acceptRequired ? 1 : 0, input.videoUrl || null, now, now);
   await activity(c.env.DB, "vendor", s.vendorId!, status === "live" ? "deal_published" : "deal_created",
     "deal", id, input.title);
   return c.json({ offer: { id, title: input.title, status, pausedReason, photoUrl: input.photoUrl || undefined } }, 201);
@@ -836,12 +860,12 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     normal_price_paisa=?, deal_price_paisa=?, quantity_total=?, payment_mode=?, token_amount_paisa=?,
     terms_inclusions=?, redemption_method=?, expires_at=?, photo_keys_json=?, delivery_mode=?, delivery_json=?,
     member_price_paisa=?, plus_member_only=?, plus_early_access_minutes=?, peak_price_paisa=?, off_peak_price_paisa=?,
-    bookable=?, accept_required=?, updated_at=? WHERE id=?`,
+    bookable=?, accept_required=?, video_key=?, updated_at=? WHERE id=?`,
     input.title ?? deal.title, input.description ?? deal.description, category?.id ?? null, status, pausedReason,
     normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
     input.tokenAmountPaisa ?? deal.token_amount_paisa, input.termsInclusions ?? deal.terms_inclusions,
     input.redemptionMethod ?? deal.redemption_method, input.expiresAt ?? deal.expires_at,
-    input.photoUrl === undefined ? deal.photo_keys_json : storedPhoto(input.photoUrl),
+    input.photoUrls !== undefined ? storedPhotos(input.photoUrls) : input.photoUrl === undefined ? deal.photo_keys_json : storedPhoto(input.photoUrl),
     input.deliveryMode ?? deal.delivery_mode,
     JSON.stringify({ areas: input.deliveryAreas ?? parseJson(deal.delivery_json)?.areas ?? null,
       prepMinutes: input.deliveryPrepMinutes ?? parseJson(deal.delivery_json)?.prepMinutes ?? null,
@@ -852,7 +876,13 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     input.peakPricePaisa ?? deal.peak_price_paisa, input.offPeakPricePaisa ?? deal.off_peak_price_paisa,
     input.bookable === undefined ? deal.bookable : input.bookable ? 1 : 0,
     input.acceptRequired === undefined ? deal.accept_required : input.acceptRequired ? 1 : 0,
+    input.videoUrl === undefined ? deal.video_key : (input.videoUrl || null),
     nowIso(), deal.id);
+  // A changed normal/deal price invalidates the old price-proof attestation.
+  if (normal !== deal.normal_price_paisa || dealPrice !== deal.deal_price_paisa)
+    await run(c.env.DB, `UPDATE deals SET price_proof_attested_at=NULL, price_proof_verified_at=NULL,
+      price_proof_source=NULL, price_proof_evidence_url=NULL, price_proof_note=NULL, price_proof_by=NULL
+      WHERE id=?`, deal.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "deal_updated", "deal", deal.id, input.title ?? deal.title);
   return c.json({ offer: { id: deal.id, status, pausedReason } });
 });
@@ -897,22 +927,27 @@ app.post("/api/v1/vendor/offers/:id/photo", requireKind("vendor"), async (c) => 
   const sniffed = sniffImage(bytes);
   if (!sniffed)
     return c.json({ error: "validation", message: "That file is not a JPEG, PNG or WebP photo" }, 422);
+  let existingCount = 0;
+  try { const prev = JSON.parse(deal.photo_keys_json ?? "[]"); if (Array.isArray(prev)) existingCount = prev.length; } catch { /* ignore */ }
+  if (existingCount >= MAX_PHOTOS)
+    return c.json({ error: "validation", message: `Gallery is full (max ${MAX_PHOTOS} photos) — remove one first` }, 422);
   const key = `offers/${s.vendorId}/${deal.id}/${crypto.randomUUID()}.${sniffed.ext}`;
   await c.env.MEDIA.put(key, bytes, {
     httpMetadata: { contentType: sniffed.contentType, cacheControl: "public, max-age=31536000, immutable" },
     customMetadata: { vendorId: s.vendorId!, dealId: deal.id },
   });
-  // Replace previous photo; delete the old R2 object (best effort).
-  let oldKey: string | undefined;
-  try {
-    const prev = JSON.parse(deal.photo_keys_json ?? "[]")?.[0];
-    if (typeof prev === "string" && prev.startsWith("r2:")) oldKey = prev.slice(3);
-  } catch { /* ignore */ }
+  // Append to the gallery (max 8). Existing tests/single-photo flow keep
+  // working: photoUrl is always the newest upload, photoUrls the full set.
+  let existing: string[] = [];
+  try { const prev = JSON.parse(deal.photo_keys_json ?? "[]"); if (Array.isArray(prev)) existing = prev.filter((k: any) => typeof k === "string"); } catch { /* ignore */ }
+  if (existing.length >= MAX_PHOTOS)
+    return c.json({ error: "validation", message: `Gallery is full (max ${MAX_PHOTOS} photos) — remove one first` }, 422);
+  const allKeys = [...existing, `r2:${key}`];
   await run(c.env.DB, "UPDATE deals SET photo_keys_json=?, updated_at=? WHERE id=?",
-    JSON.stringify([`r2:${key}`]), nowIso(), deal.id);
-  if (oldKey && oldKey !== key) await c.env.MEDIA.delete(oldKey).catch(() => {});
+    JSON.stringify(allKeys), nowIso(), deal.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "deal_photo_uploaded", "deal", deal.id, deal.title);
-  return c.json({ ok: true, photoUrl: `/media/${key}`, imageUrl: `/media/${key}` }, 201);
+  return c.json({ ok: true, photoUrl: `/media/${key}`, imageUrl: `/media/${key}`,
+    photoUrls: photoUrlsFrom({ photo_keys_json: JSON.stringify(allKeys) }) }, 201);
 });
 
 /** Public photo serving from R2. Keys are unguessable UUID paths under
@@ -1015,7 +1050,7 @@ app.get("/api/v1/nexus/money", requireKind("nexus"), async (c) => {
     `SELECT payout_status, COUNT(*) n, COALESCE(SUM(vendor_payable_paisa),0) payable,
             COALESCE(SUM(commission_paisa),0) commission FROM claims GROUP BY payout_status`);
   const queue = await all<any>(c.env.DB,
-    `SELECT cl.id, cl.claim_code, cl.vendor_payable_paisa, cl.commission_paisa, cl.redeemed_at,
+    `SELECT cl.id, cl.vendor_id, cl.claim_code, cl.vendor_payable_paisa, cl.commission_paisa, cl.redeemed_at,
             v.business_name, v.email AS vendor_email, d.title AS deal_title
      FROM claims cl JOIN vendors v ON v.id=cl.vendor_id JOIN deals d ON d.id=cl.deal_id
      WHERE cl.payout_status='released' ORDER BY cl.redeemed_at ASC LIMIT 100`);
@@ -1024,7 +1059,7 @@ app.get("/api/v1/nexus/money", requireKind("nexus"), async (c) => {
      ORDER BY pl.created_at DESC LIMIT 50`);
   return c.json({
     byPayoutStatus: rows.map((r) => ({ status: r.payout_status, count: r.n, vendorPayablePaisa: r.payable, commissionPaisa: r.commission })),
-    payoutQueue: queue.map((r) => ({ claimId: r.id, claimCode: r.claim_code, vendorName: r.business_name,
+    payoutQueue: queue.map((r) => ({ claimId: r.id, vendorId: r.vendor_id, claimCode: r.claim_code, vendorName: r.business_name,
       vendorEmail: r.vendor_email, dealTitle: r.deal_title, vendorPayablePaisa: r.vendor_payable_paisa,
       commissionPaisa: r.commission_paisa, redeemedAt: r.redeemed_at })),
     ledger: ledger.map((l) => ({ id: l.id, vendorName: l.business_name, kind: l.entry_kind,
@@ -3069,6 +3104,422 @@ app.post("/api/v1/vendor/plus/verify-card", requireKind("vendor"), async (c) => 
     }
   }
   return c.json({ ok: false, member: false, message: "Card code not valid now — codes rotate every 5 minutes, ask customer to refresh Rewards." }, 404);
+});
+
+
+// ============================================================ parity batch 2
+// Copywriter (template, honest) · price proof · vendor documents/hours/
+// payout · CSV export · SEO sitemap/robots. Multi-photo/video are in the
+// offer create/patch/photo routes above. Migration: 006-parity-batch2.sql.
+
+// ---- SEO: robots + dynamic sitemap (live deals + categories) ----
+const siteOrigin = (c: any) => (c.env.APP_BASE_URL ?? "https://app.savegara.com").replace(/\/$/, "");
+app.get("/robots.txt", (c) => c.text(
+  `User-agent: *\nAllow: /\nDisallow: /vendor\nDisallow: /nexus\nDisallow: /api/\nSitemap: ${siteOrigin(c)}/sitemap.xml\n`,
+  200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" }));
+app.get("/sitemap.xml", async (c) => {
+  const origin = siteOrigin(c);
+  const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const deals = await all<any>(c.env.DB,
+    `SELECT d.id, d.updated_at FROM deals d JOIN vendors v ON v.id=d.vendor_id
+     WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+       AND (d.expires_at IS NULL OR d.expires_at > ?) ORDER BY d.updated_at DESC LIMIT 500`, nowIso())
+    .catch(() => []);
+  const cats = DEFAULT_CATEGORIES.map(([, , slug]) => slug);
+  const urls = [
+    { loc: `${origin}/`, pri: "1.0" },
+    ...cats.map((slug) => ({ loc: `${origin}/?category=${slug}`, pri: "0.7" })),
+    ...deals.map((d: any) => ({ loc: `${origin}/?deal=${d.id}`, pri: "0.9", lastmod: String(d.updated_at ?? "").slice(0, 10) })),
+  ];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    urls.map((u: any) => `  <url><loc>${esc(u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ""}<priority>${u.pri}</priority></url>`).join("\n") +
+    `\n</urlset>\n`;
+  return c.text(xml, 200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=900" });
+});
+
+// ---- Copywriter: template/rule-based, labelled honestly ----
+app.post("/api/v1/vendor/copywriter", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({
+    title: z.string().trim().min(3).max(160),
+    category: z.string().trim().max(60).optional(),
+    area: z.string().trim().max(60).optional(),
+    normalPricePaisa: z.number().int().positive().optional(),
+    dealPricePaisa: z.number().int().positive().optional(),
+    inclusions: z.string().trim().max(1000).optional(),
+    tone: z.enum(["friendly", "premium", "urgent"]).optional(),
+    language: z.enum(["en", "roman_np"]).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const vendor = await first<any>(c.env.DB, "SELECT business_name FROM vendors WHERE id=?", c.get("session")!.vendorId);
+  const branch = await first<any>(c.env.DB,
+    "SELECT area FROM vendor_branches WHERE vendor_id=? AND is_primary=1", c.get("session")!.vendorId);
+  const result = generateCopy({ ...input, businessName: vendor?.business_name ?? "Your business",
+    area: input.area ?? branch?.area ?? undefined });
+  return c.json({ ...result, engine: "template", aiModel: false });
+});
+
+// ---- Price proof: vendor attests normal price is genuine; Nexus verifies ----
+app.post("/api/v1/vendor/offers/:id/price-proof", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({
+    attested: z.literal(true, { message: "Tick the attestation: normal price is a genuine price you actually charge" }),
+    signerName: z.string().trim().min(2).max(80),
+    source: z.enum(["menu", "price_list", "till_pos", "website", "invoice", "other"]),
+    evidenceUrl: z.string().trim().url().max(2048).refine((u) => u.startsWith("https://"), "Evidence URL must be https").optional(),
+    note: z.string().trim().max(1000).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const deal = await vendorDeal(c, c.req.param("id")!);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  const now = nowIso();
+  await run(c.env.DB, `UPDATE deals SET price_proof_attested_at=?, price_proof_verified_at=NULL,
+    price_proof_source=?, price_proof_evidence_url=?, price_proof_note=?, price_proof_by=?, updated_at=? WHERE id=?`,
+    now, input.source, input.evidenceUrl ?? null, input.note ?? null, input.signerName, now, deal.id);
+  await notify(c.env.DB, "nexus", "nexus", "price_proof", `Price proof: ${deal.title}`,
+    `${input.signerName} attested normal price via ${input.source}`, "deal", deal.id);
+  await activity(c.env.DB, "vendor", c.get("session")!.vendorId!, "price_proof_attested", "deal", deal.id,
+    `${deal.title} normal price attested by ${input.signerName} (${input.source})`);
+  return c.json({ ok: true, priceProof: { status: "attested", attestedAt: now, source: input.source, signerName: input.signerName } });
+});
+app.get("/api/v1/nexus/price-proof", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT d.id, d.title, d.normal_price_paisa, d.deal_price_paisa, d.status,
+            d.price_proof_attested_at, d.price_proof_verified_at, d.price_proof_source,
+            d.price_proof_evidence_url, d.price_proof_note, d.price_proof_by, v.business_name
+     FROM deals d JOIN vendors v ON v.id=d.vendor_id
+     WHERE d.deleted_at IS NULL AND d.price_proof_attested_at IS NOT NULL
+     ORDER BY d.price_proof_verified_at IS NOT NULL, d.price_proof_attested_at DESC LIMIT 100`);
+  return c.json({ items: rows.map((r) => ({ dealId: r.id, title: r.title, vendorName: r.business_name,
+    normalPricePaisa: r.normal_price_paisa, dealPricePaisa: r.deal_price_paisa, dealStatus: r.status,
+    status: r.price_proof_verified_at ? "verified" : "attested", attestedAt: r.price_proof_attested_at,
+    verifiedAt: r.price_proof_verified_at, source: r.price_proof_source,
+    evidenceUrl: r.price_proof_evidence_url, note: r.price_proof_note, signerName: r.price_proof_by })) });
+});
+app.post("/api/v1/nexus/deals/:id/price-proof/verify", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    decision: z.enum(["verified", "rejected"]),
+    note: z.string().trim().max(1000).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const deal = await first<any>(c.env.DB, "SELECT * FROM deals WHERE id=? AND deleted_at IS NULL", c.req.param("id"));
+  if (!deal) return c.json({ error: "not_found", message: "Deal not found" }, 404);
+  if (!deal.price_proof_attested_at)
+    return c.json({ error: "conflict", message: "Vendor has not attested price proof yet" }, 409);
+  const now = nowIso();
+  if (input.decision === "verified")
+    await run(c.env.DB, "UPDATE deals SET price_proof_verified_at=?, updated_at=? WHERE id=?", now, now, deal.id);
+  else
+    await run(c.env.DB, `UPDATE deals SET price_proof_attested_at=NULL, price_proof_verified_at=NULL,
+      price_proof_note=?, updated_at=? WHERE id=?`, input.note ?? "Rejected by Nexus — re-attest with evidence", now, deal.id);
+  await notify(c.env.DB, "vendor", deal.vendor_id, "price_proof_reviewed",
+    input.decision === "verified" ? "Price proof verified ✓" : "Price proof needs redo",
+    `${deal.title}${input.note ? `: ${input.note}` : ""}`, "deal", deal.id);
+  await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId ?? "nexus", "price_proof_reviewed", "deal", deal.id,
+    `${input.decision}: ${deal.title}`);
+  return c.json({ ok: true, decision: input.decision });
+});
+
+// ---- Vendor hours / holidays / PAN / payout (extends business profile) ----
+const dayHours = z.object({
+  closed: z.boolean().optional(),
+  open: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  close: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+}).refine((d) => d.closed || (d.open && d.close && d.close > d.open), "Open/close times needed (close after open), or mark closed");
+const openingHoursSchema = z.object({
+  mon: dayHours.optional(), tue: dayHours.optional(), wed: dayHours.optional(),
+  thu: dayHours.optional(), fri: dayHours.optional(), sat: dayHours.optional(), sun: dayHours.optional(),
+});
+
+async function payoutKey(env: Env): Promise<CryptoKey | null> {
+  if (!env.PAYOUT_ENCRYPTION_KEY || env.PAYOUT_ENCRYPTION_KEY.length < 32) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.PAYOUT_ENCRYPTION_KEY));
+  return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (v: string) => Uint8Array.from(atob(v), (ch) => ch.charCodeAt(0));
+async function encryptPayout(env: Env, plaintext: string): Promise<string | null> {
+  const key = await payoutKey(env);
+  if (!key) return null;
+  const iv = new Uint8Array(12); crypto.getRandomValues(iv);
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext));
+  return `aesgcm:${b64(iv)}:${b64(new Uint8Array(cipher))}`;
+}
+async function decryptPayout(env: Env, stored: string): Promise<string | null> {
+  const key = await payoutKey(env);
+  if (!key || !stored.startsWith("aesgcm:")) return null;
+  const [, ivB64, cipherB64] = stored.split(":");
+  try {
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(ivB64) }, key, unb64(cipherB64));
+    return new TextDecoder().decode(plain);
+  } catch { return null; }
+}
+const maskAccount = (v: string) => {
+  const digits = v.replace(/\D/g, "");
+  return digits.length >= 4 ? `****${digits.slice(-4)}` : "****";
+};
+
+app.patch("/api/v1/vendor/profile-details", requireKind("vendor"), async (c) => {
+  const s = c.get("session")!;
+  const input = await body(c, z.object({
+    panOrRegistration: z.string().trim().max(60).optional(),
+    openingHours: openingHoursSchema.optional(),
+    holidays: z.array(z.string().trim().max(120)).max(60).optional(),
+    payoutMethod: z.enum(["bank", "esewa", "khalti", "fonepay"]).optional(),
+    payoutAccountName: z.string().trim().max(120).optional(),
+    payoutDetails: z.string().trim().min(4).max(300).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const v = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id=?", s.vendorId);
+  if (!v) return c.json({ error: "not_found" }, 404);
+  let encrypted = v.payout_details_encrypted, masked = v.payout_masked;
+  if (input.payoutDetails !== undefined) {
+    if (s.vendorRole !== "owner" && s.vendorRole !== "manager")
+      return c.json({ error: "forbidden", message: "Only vendor owner/manager can change payout details" }, 403);
+    encrypted = await encryptPayout(c.env, input.payoutDetails);
+    if (!encrypted)
+      return c.json({ error: "payout_encryption_not_configured",
+        message: "Payout details are not stored until SaveGara adds the PAYOUT_ENCRYPTION_KEY secret in Cloudflare (32+ characters). Nothing was saved — never send payout details by chat." }, 503);
+    masked = maskAccount(input.payoutDetails);
+  }
+  await run(c.env.DB, `UPDATE vendors SET pan_or_registration=?, opening_hours_json=?, holidays_json=?,
+    payout_method=?, payout_account_name=?, payout_details_encrypted=?, payout_masked=?, updated_at=? WHERE id=?`,
+    input.panOrRegistration ?? v.pan_or_registration,
+    input.openingHours ? JSON.stringify(input.openingHours) : v.opening_hours_json,
+    input.holidays ? JSON.stringify(input.holidays) : v.holidays_json,
+    input.payoutMethod ?? v.payout_method,
+    input.payoutAccountName ?? v.payout_account_name,
+    encrypted, masked, nowIso(), s.vendorId);
+  await activity(c.env.DB, "vendor", s.vendorId!, "profile_details_updated", "vendor", s.vendorId!,
+    Object.keys(input).join(", "));
+  return c.json({ ok: true, payout: { method: input.payoutMethod ?? v.payout_method,
+    accountName: input.payoutAccountName ?? v.payout_account_name, masked, configured: !!encrypted } });
+});
+
+// Nexus reads full payout details only here, audited — never in list views.
+app.get("/api/v1/nexus/vendors/:id/payout-details", requireKind("nexus"), async (c) => {
+  const v = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id=? AND deleted_at IS NULL", c.req.param("id"));
+  if (!v) return c.json({ error: "not_found", message: "Vendor not found" }, 404);
+  if (!v.payout_details_encrypted)
+    return c.json({ configured: false, method: v.payout_method, masked: v.payout_masked,
+      message: "Vendor has not saved payout details yet" });
+  const details = await decryptPayout(c.env, v.payout_details_encrypted);
+  if (!details)
+    return c.json({ error: "payout_decrypt_failed",
+      message: "Cannot decrypt — PAYOUT_ENCRYPTION_KEY secret missing or changed in Cloudflare" }, 503);
+  await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId ?? "nexus", "payout_details_viewed",
+    "vendor", v.id, `Viewed payout details for ${v.business_name}`);
+  return c.json({ configured: true, method: v.payout_method, accountName: v.payout_account_name,
+    masked: v.payout_masked, details });
+});
+
+// ---- Vendor documents (private R2, Nexus review) ----
+const DOC_KINDS = ["registration", "pan", "citizenship", "licence", "bank", "other"] as const;
+function sniffDocument(bytes: Uint8Array): { contentType: string; ext: string } | null {
+  if (bytes.length >= 4 && String.fromCharCode(...bytes.slice(0, 4)) === "%PDF")
+    return { contentType: "application/pdf", ext: "pdf" };
+  return sniffImage(bytes);
+}
+const mapDocument = (r: any) => ({ id: r.id, vendorId: r.vendor_id, vendorName: r.vendor_name,
+  kind: r.kind, originalName: r.original_name, contentType: r.content_type, sizeBytes: r.size_bytes,
+  status: r.status, reviewNote: r.review_note, reviewedAt: r.reviewed_at, createdAt: r.created_at });
+
+app.get("/api/v1/vendor/documents", requireKind("vendor"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    "SELECT * FROM vendor_documents WHERE vendor_id=? ORDER BY created_at DESC", c.get("session")!.vendorId);
+  return c.json({ documents: rows.map(mapDocument),
+    note: "Private: only you and Nexus can open these. Nexus marks each verified/rejected." });
+});
+app.post("/api/v1/vendor/documents", requireKind("vendor"), async (c) => {
+  const s = c.get("session")!;
+  if (!c.env.MEDIA)
+    return c.json({ error: "media_not_connected", message: "Document storage (R2) is not connected yet" }, 503);
+  let form: FormData;
+  try { form = await c.req.formData(); } catch {
+    return c.json({ error: "validation", message: "Upload a PDF/JPEG/PNG/WebP document (max 10 MB)" }, 422);
+  }
+  const kind = String(form.get("kind") ?? "other");
+  if (!(DOC_KINDS as readonly string[]).includes(kind))
+    return c.json({ error: "validation", message: `Kind must be one of ${DOC_KINDS.join(", ")}` }, 422);
+  const file = form.get("document") ?? form.get("file");
+  if (!(file instanceof File) || file.size === 0)
+    return c.json({ error: "validation", message: "Choose a document file (PDF/JPEG/PNG/WebP, max 10 MB)" }, 422);
+  if (file.size > 10 * 1024 * 1024)
+    return c.json({ error: "too_large", message: "Document is over 10 MB" }, 413);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const sniffed = sniffDocument(bytes);
+  if (!sniffed)
+    return c.json({ error: "validation", message: "That file is not a PDF, JPEG, PNG or WebP document" }, 422);
+  const id = newId("doc"), now = nowIso();
+  const key = `documents/${s.vendorId}/${id}.${sniffed.ext}`;
+  await c.env.MEDIA.put(key, bytes, {
+    httpMetadata: { contentType: sniffed.contentType, cacheControl: "private, no-store" },
+    customMetadata: { vendorId: s.vendorId!, documentId: id },
+  });
+  await run(c.env.DB, `INSERT INTO vendor_documents
+    (id, vendor_id, kind, file_key, status, original_name, content_type, size_bytes, created_at)
+    VALUES (?, ?, ?, ?, 'submitted', ?, ?, ?, ?)`,
+    id, s.vendorId, kind, key, file.name.slice(0, 200), sniffed.contentType, file.size, now);
+  await notify(c.env.DB, "nexus", "nexus", "vendor_document", "Vendor document submitted",
+    `${kind} document awaiting Nexus review`, "vendor", s.vendorId!);
+  await activity(c.env.DB, "vendor", s.vendorId!, "document_uploaded", "vendor_document", id, kind);
+  const row = await first<any>(c.env.DB, "SELECT * FROM vendor_documents WHERE id=?", id);
+  return c.json({ document: mapDocument(row) }, 201);
+});
+async function documentForSession(c: any, id: string) {
+  const s = c.get("session");
+  if (!s) return null;
+  const doc = await first<any>(c.env.DB,
+    `SELECT d.*, v.business_name AS vendor_name FROM vendor_documents d
+     JOIN vendors v ON v.id=d.vendor_id WHERE d.id=?`, id);
+  if (!doc) return null;
+  if (s.kind === "vendor" && doc.vendor_id !== s.vendorId) return null;
+  if (s.kind !== "vendor" && s.kind !== "nexus") return null;
+  return doc;
+}
+app.get("/api/v1/documents/:id/download", async (c) => {
+  const doc = await documentForSession(c, c.req.param("id")!);
+  if (!doc) return c.json({ error: "not_found", message: "Document not found" }, 404);
+  if (!c.env.MEDIA) return c.json({ error: "media_not_connected", message: "Document storage is not connected" }, 503);
+  const object = await c.env.MEDIA.get(doc.file_key);
+  if (!object) return c.json({ error: "not_found", message: "Document file missing" }, 404);
+  return new Response(object.body, { headers: {
+    "content-type": doc.content_type ?? "application/octet-stream",
+    "content-disposition": `attachment; filename="${String(doc.original_name ?? doc.id).replace(/["\r\n]/g, "")}"`,
+    "cache-control": "private, no-store", "x-content-type-options": "nosniff",
+  } });
+});
+app.delete("/api/v1/vendor/documents/:id", requireKind("vendor"), async (c) => {
+  const doc = await documentForSession(c, c.req.param("id")!);
+  if (!doc) return c.json({ error: "not_found", message: "Document not found" }, 404);
+  if (doc.status === "verified")
+    return c.json({ error: "conflict", message: "Verified documents stay on record — ask Nexus if it must be replaced" }, 409);
+  await run(c.env.DB, "DELETE FROM vendor_documents WHERE id=?", doc.id);
+  if (c.env.MEDIA) await c.env.MEDIA.delete(doc.file_key).catch(() => {});
+  return c.json({ ok: true });
+});
+app.get("/api/v1/nexus/documents", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT d.*, v.business_name AS vendor_name FROM vendor_documents d
+     JOIN vendors v ON v.id=d.vendor_id ORDER BY d.status='verified', d.created_at DESC LIMIT 200`);
+  return c.json({ documents: rows.map(mapDocument) });
+});
+app.post("/api/v1/nexus/documents/:id/review", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    decision: z.enum(["verified", "rejected"]),
+    note: z.string().trim().max(1000).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const doc = await first<any>(c.env.DB, "SELECT * FROM vendor_documents WHERE id=?", c.req.param("id"));
+  if (!doc) return c.json({ error: "not_found", message: "Document not found" }, 404);
+  const now = nowIso();
+  await run(c.env.DB, `UPDATE vendor_documents SET status=?, reviewed_by=?, reviewed_at=?, review_note=? WHERE id=?`,
+    input.decision, c.get("session")!.nexusUserId ?? "nexus", now, input.note ?? null, doc.id);
+  await notify(c.env.DB, "vendor", doc.vendor_id, "document_reviewed",
+    input.decision === "verified" ? "Document verified ✓" : "Document needs redo",
+    `${doc.kind}${input.note ? `: ${input.note}` : ""}`, "vendor_document", doc.id);
+  await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId ?? "nexus", "document_reviewed",
+    "vendor_document", doc.id, `${input.decision}: ${doc.kind}`);
+  return c.json({ ok: true, decision: input.decision });
+});
+
+// ---- Remove one gallery photo ----
+app.delete("/api/v1/vendor/offers/:id/photo", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({ photoUrl: z.string().trim().min(1).max(2048) }));
+  if (isResponse(input)) return input;
+  const deal = await vendorDeal(c, c.req.param("id")!);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  const stored = input.photoUrl.startsWith("/media/") ? `r2:${input.photoUrl.slice(7)}` : input.photoUrl;
+  let keys: string[] = [];
+  try { const prev = JSON.parse(deal.photo_keys_json ?? "[]"); if (Array.isArray(prev)) keys = prev; } catch { /* ignore */ }
+  if (!keys.includes(stored)) return c.json({ error: "not_found", message: "Photo not in this offer gallery" }, 404);
+  const left = keys.filter((k) => k !== stored);
+  await run(c.env.DB, "UPDATE deals SET photo_keys_json=?, updated_at=? WHERE id=?",
+    left.length ? JSON.stringify(left) : null, nowIso(), deal.id);
+  if (stored.startsWith("r2:") && c.env.MEDIA) await c.env.MEDIA.delete(stored.slice(3)).catch(() => {});
+  return c.json({ ok: true, photoUrls: photoUrlsFrom({ photo_keys_json: JSON.stringify(left) }) });
+});
+
+// ---- CSV export (vendor own data; Nexus platform data) ----
+function csvResponse(filename: string, headers: string[], rows: unknown[][]) {
+  const cell = (v: unknown) => {
+    let text = v == null ? "" : String(v);
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`; // spreadsheet formula guard
+    return `"${text.replaceAll('"', '""')}"`;
+  };
+  const csv = [headers, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
+  return new Response(csv, { headers: {
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="${filename}"`,
+    "cache-control": "private, no-store",
+  } });
+}
+app.get("/api/v1/vendor/export/orders.csv", requireKind("vendor"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT cl.id, cl.created_at, d.title, u.name AS customer, cl.claim_code, cl.status,
+            cl.payment_mode, cl.amount_paid_paisa, cl.balance_due_paisa,
+            cl.vendor_payable_paisa, cl.commission_paisa, cl.payout_status, cl.redeemed_at
+     FROM claims cl JOIN deals d ON d.id=cl.deal_id JOIN users u ON u.id=cl.user_id
+     WHERE cl.vendor_id=? ORDER BY cl.created_at DESC LIMIT 5000`, c.get("session")!.vendorId);
+  return csvResponse("savegara-vendor-orders.csv",
+    ["claim_id","created_at","deal","customer","claim_code","status","payment_mode","paid_npr","balance_due_npr","vendor_payable_npr","commission_npr","payout_status","redeemed_at"],
+    rows.map((r) => [r.id, r.created_at, r.title, r.customer, r.claim_code, r.status, r.payment_mode,
+      r.amount_paid_paisa / 100, r.balance_due_paisa / 100, r.vendor_payable_paisa / 100,
+      r.commission_paisa / 100, r.payout_status, r.redeemed_at]));
+});
+app.get("/api/v1/vendor/export/offers.csv", requireKind("vendor"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT d.id, d.title, d.status, cat.slug AS category, d.normal_price_paisa, d.deal_price_paisa,
+            d.quantity_total, d.quantity_claimed, d.payment_mode, d.expires_at,
+            d.price_proof_attested_at, d.price_proof_verified_at, d.created_at
+     FROM deals d LEFT JOIN categories cat ON cat.id=d.category_id
+     WHERE d.vendor_id=? AND d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 5000`,
+    c.get("session")!.vendorId);
+  return csvResponse("savegara-vendor-offers.csv",
+    ["deal_id","title","status","category","normal_npr","deal_npr","quantity_total","quantity_claimed","payment_mode","expires_at","price_proof_attested_at","price_proof_verified_at","created_at"],
+    rows.map((r) => [r.id, r.title, r.status, r.category, r.normal_price_paisa / 100, r.deal_price_paisa / 100,
+      r.quantity_total, r.quantity_claimed, r.payment_mode, r.expires_at,
+      r.price_proof_attested_at, r.price_proof_verified_at, r.created_at]));
+});
+app.get("/api/v1/vendor/export/money.csv", requireKind("vendor"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    "SELECT * FROM payout_ledger WHERE vendor_id=? ORDER BY created_at DESC LIMIT 5000",
+    c.get("session")!.vendorId);
+  return csvResponse("savegara-vendor-money.csv",
+    ["entry_id","created_at","claim_id","kind","amount_npr","method","reference","note"],
+    rows.map((r) => [r.id, r.created_at, r.claim_id, r.entry_kind, r.amount_paisa / 100, r.method, r.reference, r.note]));
+});
+app.get("/api/v1/nexus/export/vendors.csv", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT v.id, v.business_name, v.owner_name, v.email, v.mobile, v.category, v.status,
+            v.pan_or_registration, v.payout_method, v.payout_masked, v.created_at,
+            (SELECT COUNT(*) FROM deals d WHERE d.vendor_id=v.id AND d.deleted_at IS NULL) deals,
+            (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id) claims
+     FROM vendors v WHERE v.deleted_at IS NULL ORDER BY v.created_at DESC LIMIT 5000`);
+  return csvResponse("savegara-nexus-vendors.csv",
+    ["vendor_id","business","owner","email","mobile","category","status","pan_or_registration","payout_method","payout_masked","joined_at","deals","claims"],
+    rows.map((r) => [r.id, r.business_name, r.owner_name, r.email, r.mobile, r.category, r.status,
+      r.pan_or_registration, r.payout_method, r.payout_masked, r.created_at, r.deals, r.claims]));
+});
+app.get("/api/v1/nexus/export/claims.csv", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT cl.id, cl.created_at, v.business_name, d.title, u.name AS customer, cl.claim_code,
+            cl.status, cl.payment_mode, cl.amount_paid_paisa, cl.commission_paisa,
+            cl.vendor_payable_paisa, cl.balance_due_paisa, cl.payout_status, cl.redeemed_at
+     FROM claims cl JOIN vendors v ON v.id=cl.vendor_id JOIN deals d ON d.id=cl.deal_id
+     JOIN users u ON u.id=cl.user_id ORDER BY cl.created_at DESC LIMIT 5000`);
+  return csvResponse("savegara-nexus-claims.csv",
+    ["claim_id","created_at","vendor","deal","customer","claim_code","status","payment_mode","paid_npr","commission_npr","vendor_payable_npr","balance_due_npr","payout_status","redeemed_at"],
+    rows.map((r) => [r.id, r.created_at, r.business_name, r.title, r.customer, r.claim_code, r.status,
+      r.payment_mode, r.amount_paid_paisa / 100, r.commission_paisa / 100,
+      r.vendor_payable_paisa / 100, r.balance_due_paisa / 100, r.payout_status, r.redeemed_at]));
+});
+app.get("/api/v1/nexus/export/payouts.csv", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT pl.*, v.business_name FROM payout_ledger pl JOIN vendors v ON v.id=pl.vendor_id
+     ORDER BY pl.created_at DESC LIMIT 5000`);
+  return csvResponse("savegara-nexus-payouts.csv",
+    ["entry_id","created_at","vendor","claim_id","kind","amount_npr","method","reference","note"],
+    rows.map((r) => [r.id, r.created_at, r.business_name, r.claim_id, r.entry_kind,
+      r.amount_paisa / 100, r.method, r.reference, r.note]));
 });
 
 export default app;

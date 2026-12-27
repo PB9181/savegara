@@ -11,6 +11,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** Verified sender, e.g. "SaveGara <no-reply@savegara.com>". Plain var. */
   EMAIL_FROM?: string;
+  /** Encrypts vendor payout details at rest (AES-GCM). Cloudflare secret only, 32+ chars. */
+  PAYOUT_ENCRYPTION_KEY?: string;
 }
 
 export type SessionKind = "customer" | "vendor" | "nexus";
