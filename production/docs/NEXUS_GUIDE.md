@@ -13,11 +13,11 @@ twice; every tab says its purpose in one line under the navigation, and
 |---|---|---|
 | **Today** | Headline numbers, pending vendor approvals, Live activity exceptions inbox (critical/important first, auto-archive), notifications history (collapsed) | Every morning; approve new vendors here |
 | **Vendors** | Registry with permanent numbers `SG-V-0001…` (search/filter/sort/CSV). **Manage** on a row = CRM stage + notes, suspend/reactivate, secure takeover, vendor password reset, vendor-visible audit. Subtabs: Review (vendor documents + price-proof verification), Duplicate offer (copy offer to a vendor as paused draft) | Onboarding, vendor problems, checking contract signed |
-| **Customers** | Customer list (claims, points, verified mobile) + password-reset tokens; SaveGara Plus payments to verify/reject; lucky draws + scratch counts | Plus payment submitted; customer locked out; run a draw |
+| **Customers** | Server-filtered/paginated customer segments (Plus/loyal/redeemed/claimed/new) + exception counts (Plus pending, repeat no-show, dormant points, blocked), reset/block; Plus verification; scratch/wheel/prize controls (odds, budget, sponsor/terms, fulfilment) | Plus payment; customer locked out; decide prizes |
 | **Money** | All cash through SaveGara. Payouts & refunds: released vendor payouts (mark paid with method + reference), customer refund queue. Invoices: Nepali-standard vendor invoices (create/issue/email PDF, payments received, credit notes). Exports: claims/payouts CSV+PDF | Pay a vendor, refund a customer, bill a vendor, month-end accounting |
-| **Support** | Support tickets, Purchase Guarantee cases (refund/rebook/points/reject), community spotted deals moderation, reported reviews/deal reports | Customer/vendor complains; guarantee claim |
-| **Insights** | Trends only: revenue (gross/commission/payable/refunds due), daily claims & redemptions, popular deals, top vendors, Plus members, open guarantees | Weekly check — headline numbers live on Today, not repeated here |
-| **Settings** | Categories & subcategories; Nexus team & roles (create/disable admins); My account (change own password, team password resets); Audit log (every sensitive admin action) | Setup changes only |
+| **Support** | Assigned ticket queue (auto category/priority/SLA/least-loaded owner, public reply vs internal note, resolution required), Purchase Guarantee, community moderation, reported reviews/deal reports | Customer/vendor complains; guarantee claim |
+| **Insights** | Filtered insights: period/category/vendor/payment/status/place, previous-period comparison, category/daily/deal/vendor breakdowns aggregated in SQL | Weekly check; investigate one vendor/category |
+| **Settings** | **Company profile first**: legal name/registration/PAN-VAT/address, support/vendor/finance/grievance email+phone, owner (private unless published), bank/eSewa/Khalti/FonePay — entered once for invoices, Plus, footer, support and vendor communication. Then categories, team/roles, account, audit | First setup; company/contact/bank changes |
 | **Dev / QA** (owner) | Coming Soon gate, homepage site text, system checks, launch gates, QA checklist, playbooks, vendor API keys & call logs | Launch control; not daily business |
 
 ## What was merged/removed (27 Dec 2026)
@@ -39,4 +39,6 @@ twice; every tab says its purpose in one line under the navigation, and
 - Notifications on Today collapsed: Live activity is the action inbox,
   notifications are history.
 
-No data or API changed — this was navigation/UI only. No D1 migration.
+Admin operations update (27 Dec 2026, migration 018): central Company
+profile, assigned support/SLA workflow, filtered Customers/Insights and
+scratch/wheel/prize controls. Run migration 018 before deploying.

@@ -20,8 +20,10 @@ before relying on either system for statutory filing.
   Tax Invoice.
 - Seller snapshot on every invoice: legal name, registered address,
   PAN/VAT, registration, email/phone, issued-by, bank/eSewa/Khalti/FonePay
-  payment details. Placeholders remain until Silver enters real details in
-  Nexus → Invoices → SaveGara invoice profile.
+  payment details. Enter real details once in Nexus → Settings → Company
+  profile; Money → Invoices shows the central summary and links there.
+  The same profile feeds Plus payment details, footer, support and vendor
+  communication. Bank/wallet details are not in the public footer.
 - Buyer snapshot: vendor number/name/email/address/PAN where recorded.
 - Invoice/supply/due dates, payment terms, our reference, vendor
   reference/PO, notes, amount in words (NPR, lakh/crore style).

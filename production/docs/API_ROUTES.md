@@ -70,7 +70,8 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 ## Payments / Plus / Rewards — LIVE (manual-payment skeleton)
 - 🌐 `GET /plus/plans` — NPR 299/mo · 2,499/yr (site_settings `plus_prices`
   overrides), perks, manual payment note; payment IDs only if published in
-  site_settings `payment_details`, otherwise honestly "not published yet"
+  central Company profile (Settings → Company profile; legacy
+  `payment_details` fallback), otherwise honestly "not published yet"
 - 👤 `GET /plus/me` — membership + rotating 5-min show-&-save card code
 - 👤 `POST /plus/subscribe` {plan, provider esewa/khalti/fonepay/bank,
   transactionRef} — pending_payment + payment pending_verification; duplicate
@@ -79,13 +80,15 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   manual verify/reject, activates 30/365 days, notify + audit
 - Plus enforced in claims: member-only deals 403 `plus_required` for
   non-members; member price applied for active members
-- 👤 `GET /rewards/me` — points, scratch today, open draw + my entries, Plus
-- 👤 `POST /rewards/scratch` — once/day Asia/Kathmandu; weighted points /
-  draw entry / none; points ledger; 409 if already played
-- 👤 `POST /rewards/draw/enter` — one free entry per open draw
-- 🛡️ `GET /nexus/rewards` · `POST /nexus/draws` ·
-  `POST /nexus/draws/:id/draw-winner` — random over real entries, one winner,
-  winner notified in-app, audited
+- 👤 `GET /rewards/me` — points, scratch enabled/odds/terms, wheel entries,
+  open draw sponsor/prize/terms + my entries, Plus
+- 👤 `POST /rewards/scratch` — once/day Asia/Kathmandu; Nexus-configured
+  odds/prizes, daily points budget guard, draw-entry cap; 409 if played/paused
+- 👤 `POST /rewards/draw/enter` — configured free entries + Plus bonus,
+  per-user cap
+- 🛡️ `GET /nexus/rewards` · `PUT /nexus/rewards/config` (odds must total
+  100%, economics/budget/sponsor/terms) · `POST/PATCH /nexus/draws/:id`
+  (close/reopen, fulfilment) · `POST /nexus/draws/:id/draw-winner`
 - ⚠️ Rewards tables need `database/migrations/001-rewards.sql` run once on
   live D1 (Studio → Run all in sequence; idempotent)
 - 👤 `POST /payments` — submit transaction ID (planned, token/prepay)
@@ -187,11 +190,24 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   `SETUP_TOKEN` secret is temporarily re-added in Cloudflare; all sessions
   revoked, audited; delete the secret again immediately after use
 - 🛡 `GET /nexus/deals` · `PATCH /nexus/deals/:id` — moderation, full editor
-- 🛡 `GET /nexus/customers` · `POST /nexus/customers/:id/verify|block|unblock`
+- 🛡 `GET /nexus/customers?q=&segment=&plus=&verified=&activity=&status=&sort=&page=` —
+  server-side filters, one page, segment/exception summary (10,000+ safe)
+- 🛡 `POST /nexus/customers/:id/status` {status, reason}
 - 🛡 `GET /nexus/payments` · `POST /nexus/payments/:id/verify|reject`
 - 🛡 `GET /nexus/payouts` · `POST /nexus/payouts/:id/mark-paid|refund`
 - 🛡 `GET /nexus/trust` — duplicate/no-show/fraud flags, guarantee cases
-- 🛡 `GET /nexus/support` · `PATCH /nexus/support/:id`
+- 👤/🏪 `POST/GET /support/tickets` — create/see own tickets, public replies
+- 🛡 `GET /nexus/support?view=&q=&category=&priority=&assignee=&page=` —
+  assigned SLA queue + guarantee/community/review/deal-report queues
+- 🛡 `PATCH /nexus/support/:id` — assign/priority/category, public reply,
+  internal note, resolve/close with resolution
+- 🛡 `PATCH /nexus/guarantee/:id` · `POST /nexus/guarantee/:id/resolve`
+- 🛡 `POST /nexus/community/:id/moderate` · `/nexus/reviews/:id/moderate` ·
+  `/nexus/deal-reports/:id/resolve`
+- 🛡 `GET /nexus/analytics?days=&category=&vendorId=&paymentMode=&claimStatus=&city=` —
+  filtered aggregates + previous-period comparison
+- 🛡 `GET/PUT /nexus/company-profile` — central legal/contact/owner/bank/
+  eSewa/Khalti/FonePay profile; public subset in `GET /site-status`
 - 🛡 `GET /nexus/contracts` · `POST /nexus/contracts` — version bump
   notifies vendors to re-accept
 - 🛡 `GET /nexus/api-monitoring` — endpoints, health, latency, errors,
@@ -381,9 +397,10 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   Sales = total revenue incl. venue cash.
 
 ## Nexus invoicing — LIVE (migration 017)
-- 🛡 `GET/PUT /nexus/invoice-profile` — legal name/address/PAN-VAT,
-  VAT-registered flag (13% Nepal VAT only when true; PAN-only = 0%),
-  bank/eSewa/Khalti/FonePay payment details
+- 🛡 `GET/PUT /nexus/company-profile` — enter legal/address/PAN-VAT,
+  contacts and bank/eSewa/Khalti/FonePay once in Settings; invoices read it
+- 🛡 `GET/PUT /nexus/invoice-profile` — compatibility view/write-through to
+  central Company profile (13% VAT only when VAT-registered; PAN-only = 0%)
 - 🛡 `GET /nexus/invoices?q=&status=` — CRM register + summary
   (invoiced/VAT/received/outstanding/overdue/credited)
 - 🛡 `POST /nexus/invoices` — draft or issue; vendor by SG-V number/name,
