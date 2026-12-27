@@ -1,47 +1,59 @@
-/* SaveGara design tokens as CSS variables. Always light.
-   Premium marketplace: professional blue + navy, green primary (trust/money),
-   orange/gold only for discounts & urgency. */
+/* SaveGara design tokens — premium visual identity (27 Dec 2026).
+   Navy #173B57 foundation · warm ivory #F6F5F0 · white cards ·
+   teal #11766F = savings/positive only · coral #B94F32 = discount/promo only.
+   Alternate ivory/white sections, occasional navy banner. Always light. */
 :root {
   color-scheme: light;
 
-  --sg-bg: #f4f7fb;
-  --sg-bg-soft: #eef3f9;
-  --sg-surface: #ffffff;
-  --sg-border: #dde5ee;
-  --sg-text: #0f1f3d;
-  --sg-text-muted: #5a6b82;
-  --sg-navy: #0b2a5b;
-  --sg-navy-deep: #071c3f;
-  --sg-blue: #1463d8;
-  --sg-blue-soft: #e8f0fd;
-  --sg-sky: #38b6e8;
-  --sg-primary: #0a7a4b;
-  --sg-primary-dark: #075e39;
-  --sg-primary-soft: #e6f4ec;
-  --sg-accent: #f26a1b;
-  --sg-accent-dark: #d2540d;
-  --sg-accent-gold: #e8a317;
-  --sg-accent-soft: #fdf0e6;
-  --sg-danger: #c0392b;
-  --sg-warning-bg: #fff8e6;
-  --sg-warning-border: #f0d48a;
-  --sg-success-bg: #e6f4ec;
+  --sg-navy: #173B57;
+  --sg-navy-deep: #102E45;
+  --sg-bg: #F6F5F0;
+  --sg-bg-soft: #FFFFFF;
+  --sg-surface: #FFFFFF;
+  --sg-text: #253342;
+  --sg-text-muted: #52616D;
+  --sg-teal: #11766F;
+  --sg-teal-dark: #0D5F59;
+  --sg-teal-soft: #E3F0EE;
+  --sg-coral: #B94F32;
+  --sg-coral-dark: #9C3F27;
+  --sg-coral-soft: #F8E8E2;
+  --sg-border: #E5E8EB;
+  --sg-footer: #173B57;
+
+  /* legacy aliases remapped onto the identity (no bright blue/green/orange) */
+  --sg-blue: #173B57;
+  --sg-blue-soft: #E9EEF1;
+  --sg-sky: #11766F;
+  --sg-primary: #11766F;
+  --sg-primary-dark: #0D5F59;
+  --sg-primary-soft: #E3F0EE;
+  --sg-accent: #B94F32;
+  --sg-accent-dark: #9C3F27;
+  --sg-accent-gold: #B94F32;
+  --sg-accent-soft: #F8E8E2;
+  --sg-danger: #9C3F27;
+  --sg-warning-bg: #FBF3EC;
+  --sg-warning-border: #E8CDBD;
+  --sg-success-bg: #E3F0EE;
 
   --sg-radius-sm: 10px;
   --sg-radius-md: 14px;
-  --sg-radius-lg: 20px;
+  --sg-radius-lg: 18px;
   --sg-radius-pill: 999px;
 
   --sg-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
     "Noto Sans", sans-serif;
-  --sg-shadow-card: 0 2px 10px rgba(11, 42, 91, 0.07);
-  --sg-shadow-raised: 0 14px 34px rgba(11, 42, 91, 0.16);
+  --sg-shadow-card: 0 1px 2px rgba(23,59,87,.05), 0 6px 18px rgba(23,59,87,.06);
+  --sg-shadow-raised: 0 4px 10px rgba(23,59,87,.08), 0 18px 38px rgba(23,59,87,.13);
   --sg-container: 1240px;
+  --sg-space-section: clamp(36px, 5vw, 56px);
 }
 
 body {
   background: var(--sg-bg);
   color: var(--sg-text);
   font-family: var(--sg-font);
+  line-height: 1.55;
   margin: 0;
 }

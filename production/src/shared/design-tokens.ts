@@ -1,39 +1,39 @@
 /**
- * SaveGara design tokens — always-light premium marketplace (70% premium, 20% lifestyle, 10% playful).
- * Professional blue/white base, navy text, SaveGara green primary,
- * orange/gold only for discounts, urgency and the Grab action.
+ * SaveGara design tokens — premium identity: navy #173B57 + warm ivory
+ * #F6F5F0 foundation, white cards, teal #11766F savings only,
+ * coral #B94F32 discount/promo only (70/20/10).
  * Forced light on every device, including phone dark mode:
  * deals are money, and money needs trust.
  */
 export const tokens = {
   color: {
-    bg: "#f4f7fb",
-    bgSoft: "#eef3f9",
-    surface: "#ffffff",
-    border: "#dde5ee",
-    text: "#0f1f3d", // navy
-    textMuted: "#5a6b82",
-    navy: "#0b2a5b",
-    navyDeep: "#071c3f",
-    blue: "#1463d8",
-    blueSoft: "#e8f0fd",
-    sky: "#38b6e8",
-    primary: "#0a7a4b", // SaveGara green
-    primaryDark: "#075e39",
-    primarySoft: "#e6f4ec",
-    accent: "#f26a1b", // orange: % OFF, ending soon, Grab only
-    accentGold: "#e8a317",
-    accentSoft: "#fdf0e6",
-    danger: "#c0392b",
-    warningBg: "#fff8e6",
-    warningBorder: "#f0d48a",
-    successBg: "#e6f4ec",
+    bg: "#F6F5F0",
+    bgSoft: "#FFFFFF",
+    surface: "#FFFFFF",
+    border: "#E5E8EB",
+    text: "#253342",
+    textMuted: "#52616D",
+    navy: "#173B57",
+    navyDeep: "#102E45",
+    blue: "#173B57",
+    blueSoft: "#E9EEF1",
+    sky: "#11766F",
+    primary: "#11766F", // teal: savings/positive
+    primaryDark: "#0D5F59",
+    primarySoft: "#E3F0EE",
+    accent: "#B94F32", // coral: % OFF / promo only, sparingly
+    accentGold: "#B94F32",
+    accentSoft: "#F8E8E2",
+    danger: "#9C3F27",
+    warningBg: "#FBF3EC",
+    warningBorder: "#E8CDBD",
+    successBg: "#E3F0EE",
   },
   radius: { sm: "10px", md: "14px", lg: "20px", pill: "999px" },
   space: { xs: "4px", sm: "8px", md: "16px", lg: "24px", xl: "32px" },
   font: {
     family:
-      "system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif",
+      "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif",
     sizeBody: "15px",
     sizeSmall: "13px",
     sizeTitle: "20px",
@@ -43,8 +43,8 @@ export const tokens = {
     weightBold: 700,
   },
   shadow: {
-    card: "0 2px 10px rgba(11, 42, 91, 0.07)",
-    raised: "0 14px 34px rgba(11, 42, 91, 0.16)",
+    card: "0 1px 2px rgba(23,59,87,.05), 0 6px 18px rgba(23,59,87,.06)",
+    raised: "0 4px 10px rgba(23,59,87,.08), 0 18px 38px rgba(23,59,87,.13)",
   },
 } as const;
 
