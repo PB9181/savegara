@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, toPaisa, when } from "../shared/portal-api";
+import { PinPicker } from "./PinPicker";
 
 /** Batch D vendor extras: analytics, delivery settings, branches/staff/API,
  *  reviews + bill cashback. Nexus audit stays in Nexus. */
@@ -122,38 +123,45 @@ export function BusinessExtras() {
   const [hookUrl, setHookUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [msg, setMsg] = useState("");
+  const [pinEditorId, setPinEditorId] = useState<string | null>(null);
+  const [draftPin, setDraftPin] = useState<{ lat: number; lng: number } | null>(null);
   const act = async (fn: () => Promise<any>, done: string) => {
     try { const r = await fn(); setMsg(done); return r; } catch (e: any) { setMsg(e.message); }
   };
   return <>
     {msg && <p className="pt-ok">{msg}</p>}
     <section className="pt-card"><h2>Branches</h2>
-      <p className="pt-muted">Nepal free-pin address: drop a GPS pin at your shop + ward/tole/landmark. Plus Code fills itself; Nearby + Google directions then work — no postcode, no paid Maps API.</p>
-      {branches.data?.branches.map((b: any) => <p key={b.id}><strong>{b.name}</strong> · {b.formatted || `${b.area ?? ""} ${b.city}`}
-        {b.lat != null ? ` · 📍 pin set${b.plusCode ? ` (${b.plusCode})` : ""}` : " · ⚠ no pin yet (Nearby shows you without distance)"}
-        <button className="pt-btn-ghost" onClick={() => {
-          if (!navigator.geolocation) { setMsg("No GPS here — use Set coordinates."); return; }
-          navigator.geolocation.getCurrentPosition((pos) => void act(async () => {
-            await api(`/vendor/branches/${b.id}`, { method: "PATCH", body: JSON.stringify(
-              { lat: pos.coords.latitude, lng: pos.coords.longitude }) }); branches.reload();
-          }, "GPS pin saved ✓ Nearby + directions now exact"),
-          () => setMsg("Location denied — allow it at the shop, or type coordinates."), { timeout: 10000 });
-        }}>📍 Drop GPS pin here</button>
-        <button className="pt-btn-ghost" onClick={() => {
-          const landmark = window.prompt("Landmark (e.g. opposite Garden of Dreams gate)", b.landmark ?? "");
-          if (landmark == null) return;
-          const ward = window.prompt("Ward number", b.ward ?? "") ?? b.ward;
-          const tole = window.prompt("Tole", b.tole ?? "") ?? b.tole;
-          void act(async () => { await api(`/vendor/branches/${b.id}`, { method: "PATCH",
-            body: JSON.stringify({ landmark, ward, tole }) }); branches.reload(); }, "Address saved ✓");
-        }}>Ward / tole / landmark</button>
-        <button className="pt-btn-ghost" onClick={() => {
-          const v = window.prompt("Coordinates lat,lng (e.g. 27.7154,85.3123)", b.lat != null ? `${b.lat},${b.lng}` : "");
-          if (!v) return; const [lat, lng] = v.split(",").map((x) => parseFloat(x));
-          void act(async () => { await api(`/vendor/branches/${b.id}`, { method: "PATCH", body: JSON.stringify({ lat, lng }) }); branches.reload(); }, "Coordinates saved ✓ Nearby now includes this branch");
-        }}>Set coordinates</button>
-        {b.isPrimary ? " · primary" : <> <button className="pt-btn-ghost" onClick={() => act(async () => {
-          await api(`/vendor/branches/${b.id}`, { method: "DELETE" }); branches.reload(); }, "Branch deleted")}>Delete</button></>}</p>)}
+      <p className="pt-muted">Set your shop pin from a laptop or phone: search your area (e.g. Balaju), click your exact shop on the map, or paste a Google Maps link / Plus Code / coordinates. Plus Code fills itself; Nearby + directions then work — no postcode, no paid Maps API.</p>
+      {branches.data?.branches.map((b: any) => <div key={b.id} className="pt-branch">
+        <p><strong>{b.name}</strong> · {b.formatted || `${b.area ?? ""} ${b.city}`}
+        {b.lat != null ? ` · 📍 pin set${b.plusCode ? ` (${b.plusCode})` : ""}` : " · ⚠ no pin yet (Nearby cannot show your distance)"}
+        {b.isPrimary ? " · primary" : ""}</p>
+        <div className="pt-offer-actions">
+          <button className="pt-btn-ghost" onClick={() => {
+            if (pinEditorId === b.id) { setPinEditorId(null); return; }
+            setPinEditorId(b.id);
+            setDraftPin(b.lat != null && b.lng != null ? { lat: b.lat, lng: b.lng } : null);
+          }}>{pinEditorId === b.id ? "Close pin editor" : "🗺️ Set pin on map / paste link"}</button>
+          <button className="pt-btn-ghost" onClick={() => {
+            const landmark = window.prompt("Landmark (e.g. opposite Garden of Dreams gate)", b.landmark ?? "");
+            if (landmark == null) return;
+            const ward = window.prompt("Ward number", b.ward ?? "") ?? b.ward;
+            const tole = window.prompt("Tole", b.tole ?? "") ?? b.tole;
+            void act(async () => { await api(`/vendor/branches/${b.id}`, { method: "PATCH",
+              body: JSON.stringify({ landmark, ward, tole }) }); branches.reload(); }, "Address saved ✓");
+          }}>Ward / tole / landmark</button>
+          {!b.isPrimary && <button className="pt-btn-ghost" onClick={() => act(async () => {
+            await api(`/vendor/branches/${b.id}`, { method: "DELETE" }); branches.reload(); }, "Branch deleted")}>Delete</button>}
+        </div>
+        {pinEditorId === b.id && <>
+          <PinPicker value={draftPin} onChange={setDraftPin} initialArea={b.area || b.tole || b.city} />
+          <button className="pt-btn" disabled={!draftPin} onClick={() => draftPin && void act(async () => {
+            await api(`/vendor/branches/${b.id}`, { method: "PATCH",
+              body: JSON.stringify({ lat: draftPin.lat, lng: draftPin.lng }) });
+            branches.reload(); setPinEditorId(null);
+          }, "Shop pin saved ✓ Nearby + directions now exact")}>Save shop pin</button>
+        </>}
+      </div>)}
       <div className="pt-form">
         <div className="pt-row">
           <label>Branch name<input value={branch.name} onChange={(e) => setBranch({ ...branch, name: e.target.value })} /></label>
@@ -167,13 +175,10 @@ export function BusinessExtras() {
         </div>
         <label>Landmark<input value={branch.landmark} onChange={(e) => setBranch({ ...branch, landmark: e.target.value })} placeholder="Near Garden of Dreams gate" /></label>
         <label>Directions note<input value={branch.directionsNote} onChange={(e) => setBranch({ ...branch, directionsNote: e.target.value })} placeholder="Blue gate, ground floor" /></label>
-        <button className="pt-btn-ghost" onClick={() => navigator.geolocation?.getCurrentPosition(
-          (pos) => setBranch((b) => ({ ...b, lat: String(pos.coords.latitude), lng: String(pos.coords.longitude) })),
-          () => setMsg("Location denied — type coordinates instead."), { timeout: 10000 })}>📍 Use my GPS pin</button>
-        <div className="pt-row">
-          <label>Latitude<input type="number" step="any" value={branch.lat} onChange={(e) => setBranch({ ...branch, lat: e.target.value })} placeholder="27.7154" /></label>
-          <label>Longitude<input type="number" step="any" value={branch.lng} onChange={(e) => setBranch({ ...branch, lng: e.target.value })} placeholder="85.3123" /></label>
-        </div>
+        <PinPicker
+          value={branch.lat && branch.lng ? { lat: parseFloat(branch.lat), lng: parseFloat(branch.lng) } : null}
+          onChange={(pin) => setBranch((b) => ({ ...b, lat: String(pin.lat), lng: String(pin.lng) }))}
+          initialArea={branch.area} />
         <button className="pt-btn" onClick={() => act(async () => {
           await post("/vendor/branches", { name: branch.name, area: branch.area, address: branch.address,
             municipality: branch.municipality || undefined, ward: branch.ward || undefined,

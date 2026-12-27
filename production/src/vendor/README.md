@@ -20,7 +20,9 @@ Modules to rebuild from the prototype, in order:
 5. Sales — revenue periods, trend charts, best sellers, plus Payouts
    (to be paid / held / paid / refunded + ledger) on the same page.
    No separate Money tab.
-6. Business — profile/logo/cover, hours/holidays/closures, branches,
+6. Business — profile/logo/cover, hours/holidays/closures, branches
+   (laptop pin picker: search Balaju/area, click exact shop on map, or
+   paste Google Maps link / Plus Code / coordinates; GPS still works),
    delivery settings, documents, contract copy
 7. Customers — reviews/replies, satisfaction, repeat customers
 8. Staff & API — owner/manager/staff/viewer logins, hashed API keys
