@@ -14,16 +14,14 @@ function useLoad<T>(path: string) {
 
 const ROLES = ["nexus_super_admin", "platform_admin", "vendor_manager", "finance_admin", "support_admin"];
 
-/** Admin category management + Nexus team roles + refund queue. */
-export function NexusUpgrade() {
+/** Settings sections (Categories, Team & roles) + Money refund queue.
+ *  Split so each lives under its own tab — no mixed pages. */
+export function Categories() {
   const cats = useLoad<any>("/nexus/categories");
-  const users = useLoad<any>("/nexus/users");
-  const refunds = useLoad<any>("/nexus/refunds");
   const [msg, setMsg] = useState("");
   const [form, setForm] = useState({ name: "", icon: "", parentId: "", imageUrl: "", description: "", sortOrder: "99" });
-  const [member, setMember] = useState({ name: "", email: "", password: "", role: "support_admin" });
   const act = async (fn: () => Promise<any>, done: string) => {
-    try { await fn(); setMsg(done); cats.reload(); users.reload(); refunds.reload(); }
+    try { await fn(); setMsg(done); cats.reload(); }
     catch (e: any) { setMsg(e.message); }
   };
   const list: any[] = cats.data?.categories ?? [];
@@ -75,7 +73,20 @@ export function NexusUpgrade() {
       </div>
     </section>
 
-    <section className="pt-card"><h2>Refund queue</h2>
+  </>;
+}
+
+/** Customer refunds due — Money tab, next to vendor payouts. */
+export function RefundQueue() {
+  const refunds = useLoad<any>("/nexus/refunds");
+  const [msg, setMsg] = useState("");
+  const act = async (fn: () => Promise<any>, done: string) => {
+    try { await fn(); setMsg(done); refunds.reload(); }
+    catch (e: any) { setMsg(e.message); }
+  };
+  return <>
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
+    <section className="pt-card"><h2>Refund queue — customer money back</h2>
       <p className="pt-muted">{refunds.data?.note ?? "Customer cancellations with prepaid money land here."}</p>
       {(refunds.data?.refunds ?? []).length === 0 && <p className="pt-muted">No refunds due 🎉</p>}
       {(refunds.data?.refunds ?? []).map((r: any) => (
@@ -90,6 +101,20 @@ export function NexusUpgrade() {
       ))}
     </section>
 
+  </>;
+}
+
+/** Nexus admins + roles — Settings. Password resets: Settings → My account. */
+export function TeamRoles() {
+  const users = useLoad<any>("/nexus/users");
+  const [msg, setMsg] = useState("");
+  const [member, setMember] = useState({ name: "", email: "", password: "", role: "support_admin" });
+  const act = async (fn: () => Promise<any>, done: string) => {
+    try { await fn(); setMsg(done); users.reload(); }
+    catch (e: any) { setMsg(e.message); }
+  };
+  return <>
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
     <section className="pt-card"><h2>Nexus team &amp; roles</h2>
       <p className="pt-muted">Super Admin creates admins. Finance marks refunds/payouts,
         Vendor Manager manages categories/vendors, Support handles tickets.</p>

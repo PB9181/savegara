@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, when } from "../shared/portal-api";
 import { PortalChangePassword, ResetTokenIssuer } from "../shared/PasswordForms";
 
-/** Batch C Nexus extras: CRM, takeover, analytics, API, support/guarantee. */
+/** Nexus sections: vendor manage (CRM/takeover), customers, insights,
+ *  API monitoring (Dev/QA), audit log (Settings), support, account. */
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
@@ -13,9 +14,10 @@ function useLoad<T>(path: string) {
   return { data, error, reload };
 }
 
-export function Crm() {
-  const vendors = useLoad<any>("/nexus/vendors");
-  const customers = useLoad<any>("/nexus/customers");
+/** CRM + takeover for ONE vendor, opened from the registry "Manage"
+ *  button — the vendor list itself lives only in the registry. */
+export function VendorManage({ vendorId, onClose, onChanged }:
+  { vendorId: string; onClose: () => void; onChanged?: () => void }) {
   const [detail, setDetail] = useState<any>(null);
   const [note, setNote] = useState("");
   const [stage, setStage] = useState("active");
@@ -23,25 +25,22 @@ export function Crm() {
   const [msg, setMsg] = useState("");
   const [takeover, setTakeover] = useState<any>(null);
   const [resetStaffId, setResetStaffId] = useState("");
-  const [resetCustomer, setResetCustomer] = useState<any>(null);
-  async function open(id: string) {
+  const open = useCallback(async (id: string) => {
     try {
       const d = await api<any>(`/nexus/crm/vendors/${id}`);
-      setDetail(d);
+      setDetail(d); setStage(d.crm.stage);
       setResetStaffId(d.staff?.find((x: any) => x.role === "owner")?.id ?? d.staff?.[0]?.id ?? "");
     } catch (e: any) { setMsg(e.message); }
-  }
-  return <>
-    <section className="pt-card"><h2>Vendor CRM</h2>
-      {msg && <p className="pt-ok">{msg}</p>}
-      {vendors.error && <p className="pt-error">{vendors.error}</p>}
-      <div className="pt-list">{vendors.data?.vendors.map((v: any) => (
-        <article className="pt-item" key={v.id}>
-          <div className="pt-flex"><strong>{v.businessName}</strong><span className="pt-badge">{v.status}</span></div>
-          <p className="pt-muted">{v.email} · {v.mobile} · {v.deals} deals · {v.claims} claims · {v.redeemed} redeemed · contract {v.contractSigned ? `✓ ${v.contractSigner ?? ""} ${v.contractAcceptedAt ? when(v.contractAcceptedAt) : ""} v${v.contractVersion}` : "— not signed"}</p>
-          <button className="pt-btn-ghost" onClick={() => open(v.id)}>Open CRM</button>
-        </article>))}</div>
-      {detail && <div className="pt-form">
+  }, []);
+  useEffect(() => { void open(vendorId); }, [open, vendorId]);
+  return <section className="pt-card pt-manage-card">
+    <div className="pt-flex"><h2>Manage vendor{detail ? ` — ${detail.vendor.businessName}` : ""}</h2>
+      <button className="pt-btn-ghost" onClick={onClose}>✕ Close</button></div>
+    <p className="pt-muted">CRM stage &amp; notes, suspend/reactivate, secure takeover,
+      vendor password reset, vendor-visible audit — for this vendor only.</p>
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
+    {!detail && <p className="pt-muted">Loading vendor…</p>}
+    {detail && <div className="pt-form pt-manage">
         <h3>{detail.vendor.businessName} — stage: {detail.crm.stage}</h3>
         <p className="pt-muted">Claims {detail.claims.total} · redeemed {detail.claims.redeemed ?? 0} · commission {npr(detail.claims.commission)} · payable {npr(detail.claims.payable)}</p>
         {detail.notes.map((n: any) => <p key={n.id} className="pt-muted">📝 {n.body} · {when(n.createdAt)}</p>)}
@@ -59,7 +58,7 @@ export function Crm() {
           {["active", "suspended", "pending_approval"].map((st) => (
             <button key={st} className="pt-btn-ghost" disabled={reason.length < 3} onClick={async () => {
               await post(`/nexus/vendors/${detail.vendor.id}/status`, { status: st, reason });
-              setMsg(`Vendor ${st} ✓ (vendor notified, audited)`); vendors.reload(); open(detail.vendor.id);
+              setMsg(`Vendor ${st} ✓ (vendor notified, audited)`); onChanged?.(); open(detail.vendor.id);
             }}>{st}</button>))}
         </div>
         <h3>Secure takeover (Super Admin)</h3>
@@ -87,8 +86,16 @@ export function Crm() {
         {detail.audit.length > 0 && <><h3>Vendor-visible audit</h3>
           {detail.audit.map((a: any) => <p key={a.id} className="pt-muted">{a.action} · {a.reason ?? ""} · {when(a.createdAt)}</p>)}</>}
       </div>}
-    </section>
-    <section className="pt-card"><h2>Customers</h2>
+  </section>;
+}
+
+export function Customers() {
+  const customers = useLoad<any>("/nexus/customers");
+  const [resetCustomer, setResetCustomer] = useState<any>(null);
+  return <section className="pt-card"><h2>Customers</h2>
+    <p className="pt-muted">Everyone who claimed or joined Plus. Reset issues a one-time
+      token the customer uses to set a new password — current passwords are never shown.</p>
+    {customers.error && <p className="pt-error">{customers.error}</p>}
       {customers.data?.customers.length ? <table className="pt-table"><thead><tr><th>Name</th><th>Mobile</th><th>Segment</th><th>Claims</th><th>Points</th><th>Status</th><th></th></tr></thead>
         <tbody>{customers.data.customers.map((u: any) => <tr key={u.id}><td>{u.name}</td><td>{u.mobile}{u.mobileVerified ? " ✓" : ""}</td>
           <td>{u.segment}</td><td>{u.claims} ({u.redeemed} redeemed)</td><td>{u.pointsBalance}</td><td>{u.status}</td>
@@ -97,8 +104,7 @@ export function Crm() {
       {resetCustomer && <ResetTokenIssuer
         endpoint={`/nexus/customers/${resetCustomer.id}/password-reset-token`}
         label={`${resetCustomer.name} (${resetCustomer.mobile})`} />}
-    </section>
-  </>;
+    </section>;
 }
 
 function Takeover({ vendorId, onDone }: { vendorId: string; onDone: (t: any) => void }) {
@@ -116,18 +122,14 @@ function Takeover({ vendorId, onDone }: { vendorId: string; onDone: (t: any) => 
   </div>;
 }
 
-export function AnalyticsApi() {
+export function Analytics() {
   const analytics = useLoad<any>("/nexus/analytics");
-  const monitoring = useLoad<any>("/nexus/api-monitoring");
-  const audit = useLoad<any>("/nexus/audit");
   const f = analytics.data?.funnel;
   return <>
     <section className="pt-card"><h2>Analytics — north star: redemptions/week</h2>
       {analytics.error && <p className="pt-error">{analytics.error}</p>}
       {f && <div className="pt-grid">
-        {[["Customers", f.customers], ["Active vendors", f.active_vendors], ["Live deals", f.live_deals],
-          ["Claims", f.claims], ["Redeemed", f.redeemed], ["Plus active", f.plus_active],
-          ["Open tickets", f.open_tickets], ["Open guarantees", f.open_guarantees]].map(([label, v]: any) => (
+        {[["Plus active members", f.plus_active], ["Open guarantees", f.open_guarantees]].map(([label, v]: any) => (
           <div className="pt-kpi" key={label}><b>{v}</b><span>{label}</span></div>))}
       </div>}
       {analytics.data?.revenue && <div className="pt-grid">
@@ -145,7 +147,14 @@ export function AnalyticsApi() {
         {analytics.data.topVendors.map((v: any) => <p key={v.businessName} className="pt-muted">{v.businessName} · {v.redeemed} redeemed · {v.claims} claims · commission {npr(v.commissionPaisa)}</p>)}</>}
       <p className="pt-muted">{analytics.data?.note}</p>
     </section>
-    <section className="pt-card"><h2>API &amp; integrations</h2>
+
+  </>;
+}
+
+/** Vendor API keys + call logs — Dev/QA (owner), not business admin. */
+export function ApiMonitoring() {
+  const monitoring = useLoad<any>("/nexus/api-monitoring");
+  return     <section className="pt-card"><h2>API &amp; integrations</h2>
       <p className="pt-muted">{monitoring.data?.note}</p>
       {monitoring.data?.keys.length ? monitoring.data.keys.map((k: any) => (
         <p key={k.id}>{k.vendorName} · {k.name} · <code>{k.keyPrefix}…</code> · {k.rateLimitPerMinute}/min
@@ -153,13 +162,17 @@ export function AnalyticsApi() {
       )) : <p className="pt-empty">No vendor API keys yet.</p>}
       {monitoring.data?.logs.length > 0 && <table className="pt-table"><thead><tr><th>When</th><th>Call</th><th>Status</th><th>ms</th></tr></thead>
         <tbody>{monitoring.data.logs.slice(0, 20).map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td><td>{l.method} {l.path}</td><td>{l.statusCode}</td><td>{l.latencyMs}</td></tr>)}</tbody></table>}
-    </section>
-    <section className="pt-card"><h2>Audit log</h2>
+    </section>;
+}
+
+/** Immutable admin action log — Settings. */
+export function AuditLog() {
+  const audit = useLoad<any>("/nexus/audit");
+  return     <section className="pt-card"><h2>Audit log</h2>
       {audit.data?.audit.length ? audit.data.audit.slice(0, 30).map((a: any) => (
         <p key={a.id} className="pt-muted">{a.action} · {a.entityKind} {a.entityId} · {a.reason ?? ""} · {when(a.createdAt)}</p>
       )) : <p className="pt-empty">No audited actions yet.</p>}
-    </section>
-  </>;
+    </section>;
 }
 
 export function Support() {
@@ -227,7 +240,7 @@ export function AccountSecurity() {
         (once Resend is configured — docs/EMAIL_PASSWORD_RESET.md); token issuance below is the fallback.</p>
     </section>
     <PortalChangePassword minLength={12} />
-    <section className="pt-card"><h2>Nexus team password resets (Super Admin)</h2>
+    <section className="pt-card"><h2>Team password resets (Super Admin)</h2>
       {users.error && <p className="pt-muted">Team list/reset issuance is Super Admin only. {users.error}</p>}
       {users.data?.users.map((u: any) => <p key={u.id}>
         <strong>{u.name}</strong> · {u.email} · {u.role.replaceAll("_", " ")} · {u.status}{" "}

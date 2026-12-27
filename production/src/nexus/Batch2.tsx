@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when } from "../shared/portal-api";
 
-/** Parity batch 2 Nexus UI: document + price-proof review, CSV export. */
-export function NexusBatch2() {
+/** Vendors → Review (documents + price proof) and Money → Exports. */
+export function NexusReview() {
   const [docs, setDocs] = useState<any[]>([]);
   const [proofs, setProofs] = useState<any[]>([]);
   const [msg, setMsg] = useState(""); const [error, setError] = useState("");
@@ -56,7 +56,14 @@ export function NexusBatch2() {
         </div>
       </article>)}</div> : <p className="pt-empty">No price-proof attestations yet.</p>}
     </section>
-    <section className="pt-card"><h2>Export CSV / PDF</h2>
+  </>;
+}
+
+/** All exports in one place — Money tab. */
+export function NexusExports() {
+  return <section className="pt-card"><h2>Export CSV / PDF</h2>
+      <p className="pt-muted">Vendor registry CSV (with filters) is on Vendors → Registry.
+        These are the money/claims exports for accounting.</p>
       <div className="pt-flex">
         <a className="pt-btn-ghost" href="/api/v1/nexus/export/vendors.csv">Vendors CSV</a>
         <a className="pt-btn-ghost" href="/api/v1/nexus/export/claims.csv">Claims CSV</a>
@@ -64,9 +71,8 @@ export function NexusBatch2() {
         <a className="pt-btn-ghost" href="/api/v1/nexus/export/claims.pdf">Claims PDF</a>
         <a className="pt-btn-ghost" href="/api/v1/nexus/export/payouts.pdf">Payouts PDF</a>
       </div>
-      <p className="pt-muted">Payout account numbers are never in CSV — masked only. Full details open per-vendor in Money, audited.</p>
-    </section>
-  </>;
+      <p className="pt-muted">Payout account numbers are never in CSV — masked only. Full details open per-vendor in Money → Payouts, audited.</p>
+    </section>;
 }
 
 /** Audited full payout details for one vendor (Money tab). */

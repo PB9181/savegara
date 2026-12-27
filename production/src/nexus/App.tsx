@@ -1,18 +1,33 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when, type Notification } from "../shared/portal-api";
-import { AccountSecurity, AnalyticsApi, Crm, Support } from "./Extras";
+import { AccountSecurity, Analytics, ApiMonitoring, AuditLog, Customers, Support, VendorManage } from "./Extras";
 import { PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
-import { NexusBatch2, PayoutDetailsButton } from "./Batch2";
+import { NexusExports, NexusReview, PayoutDetailsButton } from "./Batch2";
 import { DevQa } from "./DevQa";
-import { NexusUpgrade } from "./Upgrade";
+import { Categories, RefundQueue, TeamRoles } from "./Upgrade";
 import { NexusInvoices } from "./Invoices";
 
-type Tab = "overview" | "vendors" | "categories" | "crm" | "money" | "invoices" | "rewards" | "analytics" | "support" | "dev" | "account";
+type Tab = "today" | "vendors" | "customers" | "money" | "support" | "insights" | "settings" | "dev";
+
+/** One place per job — no duplicated lists. Old tabs merged:
+ *  Categories & Roles + Account + Audit -> Settings; CRM vendor list ->
+ *  Vendors registry "Manage"; Invoices + refund queue + exports -> Money;
+ *  Plus & Rewards -> Customers; API monitoring -> Dev/QA. */
+const TABS: { id: Tab; label: string; purpose: string }[] = [
+  { id: "today", label: "Today", purpose: "What needs you now: pending approvals, exceptions inbox, headline numbers." },
+  { id: "vendors", label: "Vendors", purpose: "Vendor registry (SG-V numbers). Manage = CRM stage, notes, suspend, takeover, password reset. Review = documents + price proof. Duplicate = copy an offer to a vendor." },
+  { id: "customers", label: "Customers", purpose: "Customer list + password resets, SaveGara Plus payment verification, lucky draws & scratch." },
+  { id: "money", label: "Money", purpose: "All cash through SaveGara: vendor payouts, customer refunds, vendor invoices, CSV/PDF exports." },
+  { id: "support", label: "Support", purpose: "Tickets, Purchase Guarantee cases, community deals, reported reviews." },
+  { id: "insights", label: "Insights", purpose: "Trends only: daily claims/redemptions, popular deals, top vendors, revenue. (Today has the headline numbers.)" },
+  { id: "settings", label: "Settings", purpose: "Categories, Nexus team & roles, your account/password, audit log." },
+  { id: "dev", label: "Dev / QA", purpose: "Owner only: Coming Soon gate, site text, system checks, launch gates, QA checklist, API keys & logs." },
+];
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
   const [checked, setChecked] = useState(false);
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Tab>("today");
   const check = useCallback(async () => {
     try { await api("/nexus/overview"); setNexus(true); } catch { setNexus(null); } finally { setChecked(true); }
   }, []);
@@ -27,24 +42,72 @@ export default function App() {
           <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setNexus(null); }}>Sign out</button></div>
       </header>
       <nav className="pt-tabs" aria-label="Nexus">
-        {(["overview", "vendors", "categories", "crm", "money", "invoices", "rewards", "analytics", "support", "dev", "account"] as Tab[]).map((t) => (
-          <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ overview: "Overview", vendors: "Vendors", categories: "Categories & Roles", crm: "CRM + Takeover", money: "Money / payouts", invoices: "Invoices", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee", dev: "Dev / QA", account: "Account" }[t]}
+        {TABS.map((t) => (
+          <button key={t.id} className={`pt-tab ${tab === t.id ? "active" : ""}`}
+            aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+            {t.label}
           </button>))}
       </nav>
-      {tab === "overview" && <Overview />}
-      {tab === "vendors" && <><Vendors /><NexusOffers /><NexusBatch2 /></>}
-      {tab === "categories" && <NexusUpgrade />}
-      {tab === "money" && <Money />}
-      {tab === "invoices" && <NexusInvoices />}
-      {tab === "rewards" && <Rewards />}
-      {tab === "crm" && <Crm />}
-      {tab === "analytics" && <AnalyticsApi />}
+      <p className="pt-tab-purpose">{TABS.find((t) => t.id === tab)?.purpose}</p>
+      {tab === "today" && <Overview go={setTab} />}
+      {tab === "vendors" && <VendorsTab />}
+      {tab === "customers" && <><Customers /><Rewards /></>}
+      {tab === "money" && <MoneyTab />}
       {tab === "support" && <Support />}
-      {tab === "dev" && <DevQa />}
-      {tab === "account" && <AccountSecurity />}
+      {tab === "insights" && <Analytics />}
+      {tab === "settings" && <SettingsTab />}
+      {tab === "dev" && <><DevQa /><ApiMonitoring /></>}
     </main>
   );
+}
+
+function SubTabs<T extends string>({ items, value, onChange, label }:
+  { items: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string }) {
+  return <div className="pt-flex pt-subtabs" role="tablist" aria-label={label}>
+    {items.map((i) => <button key={i.id} role="tab" aria-selected={value === i.id}
+      className={`pt-tab ${value === i.id ? "active" : ""}`} onClick={() => onChange(i.id)}>{i.label}</button>)}
+  </div>;
+}
+
+function VendorsTab() {
+  const [sub, setSub] = useState<"registry" | "review" | "duplicate">("registry");
+  return <>
+    <SubTabs label="Vendors sections" value={sub} onChange={setSub} items={[
+      { id: "registry", label: "Registry & manage" },
+      { id: "review", label: "Review: documents & price proof" },
+      { id: "duplicate", label: "Duplicate offer" }]} />
+    {sub === "registry" && <Vendors />}
+    {sub === "review" && <NexusReview />}
+    {sub === "duplicate" && <NexusOffers />}
+  </>;
+}
+
+function MoneyTab() {
+  const [sub, setSub] = useState<"queues" | "invoices" | "exports">("queues");
+  return <>
+    <SubTabs label="Money sections" value={sub} onChange={setSub} items={[
+      { id: "queues", label: "Payouts & refunds" },
+      { id: "invoices", label: "Invoices" },
+      { id: "exports", label: "Exports" }]} />
+    {sub === "queues" && <><Money /><RefundQueue /></>}
+    {sub === "invoices" && <NexusInvoices />}
+    {sub === "exports" && <NexusExports />}
+  </>;
+}
+
+function SettingsTab() {
+  const [sub, setSub] = useState<"categories" | "team" | "account" | "audit">("categories");
+  return <>
+    <SubTabs label="Settings sections" value={sub} onChange={setSub} items={[
+      { id: "categories", label: "Categories" },
+      { id: "team", label: "Team & roles" },
+      { id: "account", label: "My account" },
+      { id: "audit", label: "Audit log" }]} />
+    {sub === "categories" && <Categories />}
+    {sub === "team" && <TeamRoles />}
+    {sub === "account" && <AccountSecurity />}
+    {sub === "audit" && <AuditLog />}
+  </>;
 }
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -174,7 +237,7 @@ function useLoad<T>(path: string) {
   return { data, error, reload };
 }
 
-function Overview() {
+function Overview({ go }: { go: (t: Tab) => void }) {
   const { data, error, reload } = useLoad<any>("/nexus/overview");
   const notes = useLoad<{ notifications: Notification[]; unread: number }>("/notifications");
   const [msg, setMsg] = useState("");
@@ -202,7 +265,16 @@ function Overview() {
       </div> : <p className="pt-empty">No pending approvals. Nothing needs Nexus right now.</p>}
     </section>
     <LiveActivity />
-    <section className="pt-card"><h2>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</h2>
+    <details className="pt-card pt-guide"><summary><strong>Where is everything? — Nexus guide</strong></summary>
+      <table className="pt-table"><thead><tr><th>Tab</th><th>Use it for</th><th></th></tr></thead>
+      <tbody>{TABS.map((t) => <tr key={t.id}><td><strong>{t.label}</strong></td><td>{t.purpose}</td>
+        <td><button className="pt-btn-ghost" onClick={() => go(t.id)}>Open</button></td></tr>)}</tbody></table>
+      <p className="pt-muted">Merged so nothing is listed twice: CRM is now Vendors → Manage,
+        refund queue + invoices + exports are under Money, Plus &amp; draws under Customers,
+        categories/team/account/audit under Settings, API keys under Dev/QA.</p>
+    </details>
+    <details className="pt-card"><summary><strong>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</strong>
+      <span className="pt-muted"> — history; Live activity above is the action inbox</span></summary>
       <p className="pt-muted">History of what happened. The “Pending approval” counter above is the current
         number waiting now — a vendor-approval notice clears itself once you approve/reject, so the two cannot disagree.</p>
       {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n) => (
@@ -211,7 +283,7 @@ function Overview() {
             onClick={async () => { await post(`/notifications/${n.id}/dismiss`, {}).catch(() => {}); notes.reload(); }}>✕</button>}</div>
           <p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
       </div> : <p className="pt-empty">No notifications yet.</p>}
-    </section>
+    </details>
   </>;
 }
 
@@ -349,6 +421,7 @@ function Vendors() {
   const params = new URLSearchParams({ q, status, category, contract, sort });
   const { data, error, reload } = useLoad<any>(`/nexus/vendors?${params}`);
   const [msg, setMsg] = useState("");
+  const [manageId, setManageId] = useState<string | null>(null);
   async function approve(id: string, name: string) {
     try { await post(`/nexus/vendors/${id}/approve`, {}); setMsg(`${name} approved ✓`); reload(); }
     catch (e: any) { setMsg(e.message); }
@@ -388,10 +461,17 @@ function Vendors() {
         <td>{v.contractSigned ? <>Signed ✓<br /><span className="pt-muted">{v.contractSigner} · {when(v.contractAcceptedAt)}</span></> : "Not signed"}</td>
         <td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
         <td>{v.email}<br /><span className="pt-muted">{v.mobile}</span></td>
-        <td>{v.status === "pending_approval" &&
-          <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve</button>}</td>
+        <td><div className="pt-flex">
+          {v.status === "pending_approval" &&
+            <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve</button>}
+          <button className="pt-btn-ghost" aria-expanded={manageId === v.id}
+            onClick={() => setManageId(manageId === v.id ? null : v.id)}>
+            {manageId === v.id ? "✕ Close" : "Manage"}</button>
+        </div></td>
       </tr>)}</tbody></table></div>
       : <p className="pt-empty">{data?.total ? "No vendors match these filters." : "No vendors yet."}</p>}
+    {manageId && <VendorManage key={manageId} vendorId={manageId}
+      onClose={() => setManageId(null)} onChanged={reload} />}
   </section>;
 }
 
