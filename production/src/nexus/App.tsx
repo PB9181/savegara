@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when, type Notification } from "../shared/portal-api";
 import { AccountSecurity, AnalyticsApi, Crm, Support } from "./Extras";
 import { PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
+import { NexusBatch2, PayoutDetailsButton } from "./Batch2";
 
 type Tab = "overview" | "vendors" | "crm" | "money" | "rewards" | "analytics" | "support" | "account";
 
@@ -30,7 +31,7 @@ export default function App() {
           </button>))}
       </nav>
       {tab === "overview" && <Overview />}
-      {tab === "vendors" && <Vendors />}
+      {tab === "vendors" && <><Vendors /><NexusBatch2 /></>}
       {tab === "money" && <Money />}
       {tab === "rewards" && <Rewards />}
       {tab === "crm" && <Crm />}
@@ -265,7 +266,8 @@ function Money() {
               <option value="fonepay">FonePay</option><option value="cash">Cash</option></select></label>
             <label>Reference<input value={f.reference} onChange={(e) => set({ reference: e.target.value })} placeholder="Bank/wallet txn ref" /></label>
           </div>
-          <button className="pt-btn" disabled={f.reference.trim().length < 3} onClick={() => void markPaid(q)}>Mark paid out</button>
+          <div className="pt-flex"><PayoutDetailsButton vendorId={q.vendorId} vendorName={q.vendorName} />
+          <button className="pt-btn" disabled={f.reference.trim().length < 3} onClick={() => void markPaid(q)}>Mark paid out</button></div>
         </article>;
       })}</div> : <p className="pt-empty">No released payouts waiting.</p>}
       {data.ledger?.length ? <><h3>Recent ledger</h3>
