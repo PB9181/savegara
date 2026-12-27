@@ -28,6 +28,7 @@ export interface Deal {
   expiresAt?: string;
   paymentMode: PaymentMode;
   bookable?: boolean;
+  acceptRequired?: boolean;
   bookableSlots?: { id: string; label: string; capacityLeft: number }[];
   terms?: string;
   redemptionMethod?: string;
@@ -81,11 +82,17 @@ async function getJson<T>(path: string): Promise<T> {
 export interface DealFilters {
   search?: string;
   category?: string;
-  sort?: "trending" | "discount" | "ending" | "newest" | "price_low";
+  sort?: "trending" | "discount" | "ending" | "newest" | "price_low" | "price_high" | "rating";
   maxPricePaisa?: number;
+  minPricePaisa?: number;
   minDiscountPct?: number;
   deliveryOnly?: boolean;
   plusOnly?: boolean;
+  area?: string;
+  paymentMode?: string;
+  bookableOnly?: boolean;
+  endingWithinHours?: number;
+  minRating?: number;
 }
 
 export async function fetchDeals(filters: DealFilters = {}): Promise<DealsResult> {
@@ -98,6 +105,12 @@ export async function fetchDeals(filters: DealFilters = {}): Promise<DealsResult
   if (filters.minDiscountPct) q.set("min_discount", String(filters.minDiscountPct));
   if (filters.deliveryOnly) q.set("delivery", "1");
   if (filters.plusOnly) q.set("plus", "1");
+  if (filters.minPricePaisa) q.set("min_price_paisa", String(filters.minPricePaisa));
+  if (filters.area) q.set("area", filters.area);
+  if (filters.paymentMode) q.set("payment_mode", filters.paymentMode);
+  if (filters.bookableOnly) q.set("bookable", "1");
+  if (filters.endingWithinHours) q.set("ending_within_hours", String(filters.endingWithinHours));
+  if (filters.minRating) q.set("min_rating", String(filters.minRating));
   try {
     const data = await getJson<{ deals: Deal[] }>(`/deals?${q.toString()}`);
     return { deals: data.deals ?? [], source: "api" };
@@ -145,6 +158,8 @@ export interface Claim {
   expiresAt?: string | null;
   createdAt?: string;
   delivery?: { partner: string; feePaisa: number; status: string; address?: string };
+  slot?: { date: string; startsAt: string; endsAt?: string };
+  vendorId?: string;
 }
 
 export class ApiError extends Error {
