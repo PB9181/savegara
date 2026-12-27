@@ -202,8 +202,13 @@ function Overview() {
     </section>
     <LiveActivity />
     <section className="pt-card"><h2>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</h2>
+      <p className="pt-muted">History of what happened. The “Pending approval” counter above is the current
+        number waiting now — a vendor-approval notice clears itself once you approve/reject, so the two cannot disagree.</p>
       {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n) => (
-        <article className="pt-item" key={n.id}><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
+        <article className="pt-item" key={n.id}><div className="pt-flex"><strong>{n.title}</strong>
+          {(n as any).dismissible && <button className="pt-btn-ghost" aria-label={`Dismiss ${n.title}`}
+            onClick={async () => { await post(`/notifications/${n.id}/dismiss`, {}).catch(() => {}); notes.reload(); }}>✕</button>}</div>
+          <p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
       </div> : <p className="pt-empty">No notifications yet.</p>}
     </section>
   </>;
@@ -482,12 +487,39 @@ function Rewards() {
 
 function NexusOffers() {
   const { data, error, reload } = useLoad<any>("/nexus/offers");
+  const [open, setOpen] = useState(false);
   const [targets, setTargets] = useState<Record<string,string>>({});
   const [msg, setMsg] = useState("");
-  return <section className="pt-card"><h2>Offers — duplicate to vendor</h2>
-    <p className="pt-muted">Copy creates a paused draft for the chosen vendor. They review price, dates and price proof before publishing.</p>
+  const [q, setQ] = useState(""); const [status, setStatus] = useState("all");
+  const [vendorFilter, setVendorFilter] = useState("all"); const [shown, setShown] = useState(10);
+  const offers: any[] = data?.offers ?? [];
+  const filtered = offers.filter((o) =>
+    (status === "all" || o.status === status) &&
+    (vendorFilter === "all" || o.vendorId === vendorFilter) &&
+    (!q.trim() || `${o.title} ${o.vendorName}`.toLowerCase().includes(q.trim().toLowerCase())));
+  return <section className="pt-card">
+    <div className="pt-flex"><h2>Offers — duplicate to vendor</h2>
+      <button className="pt-btn-ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {open ? "✕ Close" : `Open (${offers.length} offers)`}</button></div>
+    {!open && <p className="pt-muted">Copy an offer to the same or another vendor as a paused draft.
+      Open only when you need it — filters inside keep the list short.</p>}
+    {open && <>
+    <p className="pt-muted">Copy creates a paused draft for the chosen vendor. They review price, dates and
+      price proof, then publish themselves (only if approved + contract signed).</p>
     {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error">{error}</p>}
-    {data?.offers.length ? <div className="pt-list">{data.offers.map((o:any)=>
+    <div className="pt-row">
+      <label>Search<input value={q} onChange={(e) => { setQ(e.target.value); setShown(10); }}
+        placeholder="Offer or vendor name…" /></label>
+      <label>Status<select value={status} onChange={(e) => { setStatus(e.target.value); setShown(10); }}>
+        <option value="all">All statuses</option><option value="live">Live</option>
+        <option value="paused">Paused / draft</option><option value="ended">Ended</option></select></label>
+      <label>From vendor<select value={vendorFilter} onChange={(e) => { setVendorFilter(e.target.value); setShown(10); }}>
+        <option value="all">All vendors</option>
+        {(data?.vendors ?? []).map((v: any) => <option key={v.id} value={v.id}>{v.businessName}</option>)}
+      </select></label>
+    </div>
+    <p className="pt-muted">{filtered.length} of {offers.length} offers match.</p>
+    {filtered.length ? <div className="pt-list">{filtered.slice(0, shown).map((o:any)=>
       <article className="pt-item" key={o.id}>
         <div className="pt-flex"><strong>{o.title}</strong><span className="pt-badge">{o.status}</span></div>
         <p className="pt-muted">{o.vendorName} · {npr(o.dealPricePaisa)} · {o.quantityLeft}/{o.quantityTotal} left</p>
@@ -503,6 +535,9 @@ function NexusOffers() {
             } catch(e:any){ setMsg(e.message); }
           }}>⧉ Duplicate offer</button>
         </div>
-      </article>)}</div> : <p className="pt-empty">No offers yet.</p>}
+      </article>)}</div> : <p className="pt-empty">No offers match these filters.</p>}
+    {filtered.length > shown && <button className="pt-btn-ghost" onClick={() => setShown(shown + 10)}>
+      Show 10 more ({filtered.length - shown} hidden)</button>}
+    </>}
   </section>;
 }

@@ -24,6 +24,9 @@ export function NexusBatch2() {
   return <>
     {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
     <section className="pt-card"><h2>Vendor documents — review</h2>
+      <p className="pt-muted">What vendors were asked for: registration + PAN/VAT for most; sector licence only
+        where the trade needs one; citizenship only for unregistered individuals; bank proof only when the payout
+        name differs. Nothing is required just to create drafts — verify what they uploaded, reject with a reason.</p>
       {docs.length ? <div className="pt-list">{docs.map((d) => <article className="pt-item" key={d.id}>
         <div className="pt-flex"><strong>{d.vendorName} · {d.kind.replace("_", " ")}</strong>
           <span className={`pt-badge ${d.status === "verified" ? "" : "warn"}`}>{d.status}</span></div>
@@ -36,7 +39,10 @@ export function NexusBatch2() {
       </article>)}</div> : <p className="pt-empty">No vendor documents submitted yet.</p>}
     </section>
     <section className="pt-card"><h2>Price proof — verify normal prices</h2>
-      <p className="pt-muted">Vendor attests the strikethrough price is genuine. Verify against menu/evidence before trusting the badge.</p>
+      <p className="pt-muted"><strong>Price proof</strong> = vendor's signed statement that the normal
+        (strikethrough) price is genuinely charged, with where it is shown (menu / price list / till /
+        their own website or social page / invoice). “Website” means the vendor's own page, never SaveGara.
+        Verify against that evidence before the customer-facing badge appears; reject inflated prices.</p>
       {proofs.length ? <div className="pt-list">{proofs.map((p) => <article className="pt-item" key={p.dealId}>
         <div className="pt-flex"><strong>{p.title}</strong>
           <span className={`pt-badge ${p.status === "verified" ? "" : "warn"}`}>{p.status}</span></div>
