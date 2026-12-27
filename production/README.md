@@ -7,6 +7,8 @@ Kathmandu Valley first. https://savegara.com
 
 **Admin access + strict Nearby + filter audit (27 Dec 2026, no migration): visible 🔐 Admin link (customer header/mobile/footer/profile + Vendor Portal, /nexus alias /admin); Nearby moved into highlighted homepage section (nav page removed, ?tab=nearby scrolls there), strict radius — unpinned deals hidden unless explicitly shown separately; Top rated explained as verified-redeemed reviews with min-rating filter; filter fixes (search/area widened, ending-soon null-expiry last, sort in URL, clear-all).**
 
+**Vendor laptop pin picker (27 Dec 2026, no migration): Business → Branches → Set pin on map / paste link — search Balaju/area, click the exact shop on the OpenStreetMap embed (drag/zoom), or paste a Google Maps link (incl. maps.app.goo.gl short links resolved server-side), full/short Plus Code, or coordinates. No Google Maps API key/billing; place search local-first with one explicit, cached, Nepal-only Nominatim search tap as fallback.**
+
 **Nepal free-pin addressing + landing fixes (27 Dec 2026, migration 009): GPS pin + ward/tole/landmark + Plus Code, customer saved addresses, Nearby unlocated fallback, category consistency/backfill, deep links, Nexus hidden from public header/footer. No postcode, no paid Maps API (free Google directions links; GOOGLE_MAPS_API_KEY optional later).**
 
 **Design (27 Dec 2026): clean premium identity — indigo #443B78, lavender #B8AED8, lavender-white #F5F3FA, charcoal #29283A, white cards; quiet text navigation with fine lavender underline (no bold filled pills), category icons on solid indigo tiles, lavender discount badge with charcoal text; carousel arrows, View All links, reduced-motion-safe reveal. 70% premium + 20% lifestyle + 10% playful.**
