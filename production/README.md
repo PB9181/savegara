@@ -155,3 +155,5 @@ production/
 8. Data migration from prototype, E2E test, DNS cutover.
 
 Each step is tested in practice with real accounts before moving on.
+
+Vendor agreement (growth-first, no binding period, draft for Nepal lawyer review): `docs/VENDOR_AGREEMENT.md`, version in `src/shared/vendor-contract.ts`.
