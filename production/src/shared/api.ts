@@ -33,10 +33,12 @@ export interface Deal {
   expiresAt?: string;
   paymentMode: PaymentMode;
   bookable?: boolean;
-  acceptRequired?: boolean;
   bookableSlots?: { id: string; label: string; capacityLeft: number }[];
+  description?: string;
   terms?: string;
   redemptionMethod?: string;
+  cancellationPolicy?: string;
+  acceptRequired?: boolean;
   plusOnly?: boolean;
   earlyAccess?: boolean;
   deliveryAvailable?: boolean;
