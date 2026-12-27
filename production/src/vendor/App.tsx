@@ -15,6 +15,8 @@ export default function App() {
   const [me, setMe] = useState<VendorMe | null>(null);
   const [checked, setChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("bookings");
+  const [company, setCompany] = useState<any>(null);
+  useEffect(() => { api<any>("/site-status").then((d) => setCompany(d.company)).catch(() => {}); }, []);
   const loadMe = useCallback(async () => {
     try { setMe(await api<VendorMe>("/vendor/me")); } catch { setMe(null); } finally { setChecked(true); }
   }, []);
@@ -50,6 +52,11 @@ export default function App() {
       {tab === "sales" && <><Analytics /><Payouts /></>}
       {tab === "business" && <div className="pt-business">
         <p className="pt-muted pt-business-intro">Essentials first. Open a section only when you need it.</p>
+        {company && (company.vendorEmail || company.vendorPhone || company.supportEmail || company.supportPhone) &&
+          <p className="pt-alert">SaveGara vendor support:{" "}
+            {company.vendorEmail || company.supportEmail}
+            {(company.vendorPhone || company.supportPhone) ? ` · ${company.vendorPhone || company.supportPhone}` : ""}
+            {company.supportHours ? ` · ${company.supportHours}` : ""}</p>}
         <Business me={me} reload={loadMe} />
         <details className="pt-collapse"><summary>Hours, payout, documents & exports</summary><BusinessDetails me={me} reload={loadMe} /></details>
         <details className="pt-collapse"><summary>Password</summary><PortalChangePassword /></details>
