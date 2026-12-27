@@ -390,7 +390,7 @@ app.get("/api/v1/deals", async (c) => {
   const where = ["d.status = 'live'", "v.status = 'active'", "d.deleted_at IS NULL",
     "(d.expires_at IS NULL OR d.expires_at > ?)"];
   const params: unknown[] = [nowIso()];
-  if (q.search) { where.push("(d.title LIKE ? OR d.description LIKE ? OR v.business_name LIKE ?)"); const s = `%${q.search}%`; params.push(s, s, s); }
+  if (q.search) { where.push("(d.title LIKE ? OR d.description LIKE ? OR v.business_name LIKE ? OR cat.name LIKE ? OR b.area LIKE ? OR b.city LIKE ? OR b.tole LIKE ? OR b.municipality LIKE ?)"); const s = `%${q.search}%`; params.push(s, s, s, s, s, s, s, s); }
   const catSlugs = (q.category ?? "").split(",").map((x) => x.trim()).filter((x) => x && x !== "all");
   if (catSlugs.length) {
     // Multi-category + subcategory roll-up: parent includes its children;
@@ -409,7 +409,7 @@ app.get("/api/v1/deals", async (c) => {
     { where.push("d.normal_price_paisa > 0 AND (1.0 - CAST(d.deal_price_paisa AS REAL)/d.normal_price_paisa)*100 >= ?"); params.push(+q.min_discount); }
   if (q.delivery === "1") where.push("d.delivery_mode IN ('delivery','both')");
   if (q.plus === "1") where.push("(d.plus_member_only = 1 OR d.member_price_paisa IS NOT NULL)");
-  if (q.area) { where.push("b.area LIKE ?"); params.push(`%${q.area}%`); }
+  if (q.area) { const s = `%${q.area}%`; where.push("(b.area LIKE ? OR b.city LIKE ? OR b.tole LIKE ? OR b.municipality LIKE ? OR b.address LIKE ?)"); params.push(s, s, s, s, s); }
   if (q.min_price_paisa && Number.isFinite(+q.min_price_paisa)) { where.push("d.deal_price_paisa >= ?"); params.push(+q.min_price_paisa); }
   if (q.payment_mode && ["pay_at_venue","token","full_prepay"].includes(q.payment_mode)) { where.push("d.payment_mode = ?"); params.push(q.payment_mode); }
   if (q.bookable === "1") where.push("d.bookable = 1");
@@ -420,11 +420,11 @@ app.get("/api/v1/deals", async (c) => {
   if (q.min_rating && Number.isFinite(+q.min_rating)) { where.push("COALESCE((SELECT AVG(rating) FROM reviews r WHERE r.deal_id=d.id AND r.status='published'),0) >= ?"); params.push(+q.min_rating); }
   const order = {
     discount: "CAST(d.deal_price_paisa AS REAL)/NULLIF(d.normal_price_paisa,0) ASC",
-    ending: "d.expires_at ASC",
+    ending: "(d.expires_at IS NULL) ASC, d.expires_at ASC",
     newest: "d.created_at DESC",
     price_low: "d.deal_price_paisa ASC",
     price_high: "d.deal_price_paisa DESC",
-    rating: "rating DESC, review_count DESC",
+    rating: "(review_count > 0) DESC, rating DESC, review_count DESC, d.created_at DESC",
     trending: "d.quantity_claimed DESC, d.created_at DESC",
     savings: "(d.normal_price_paisa - d.deal_price_paisa) DESC",
     popularity: "(d.quantity_claimed + saved_count) DESC, d.created_at DESC",
@@ -487,8 +487,10 @@ app.get("/api/v1/deals/nearby", async (c) => {
     .filter((d) => d.distanceKm <= radiusKm)
     .sort((a, b) => a.distanceKm - b.distanceKm)
     .slice(0, Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50)));
-  // Fallback: live deals whose vendor has not dropped a pin yet still show
-  // (area-matched first, no fake distance) instead of an empty Nearby.
+  // STRICT radius: only pinned deals inside the radius are "nearby".
+  // Unpinned deals are NOT mixed in (a Thamel deal must never appear for
+  // Pokhara/Kirtipur 1 mile). They are returned only on explicit
+  // include_unlocated=1, for a separate, clearly-labelled section.
   const unlocatedRows = await all<any>(c.env.DB,
     `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
        AND (d.expires_at IS NULL OR d.expires_at > ?) AND (b.lat IS NULL OR b.lng IS NULL)
@@ -498,10 +500,13 @@ app.get("/api/v1/deals/nearby", async (c) => {
       areaMatch: !!areaWord && [r.branch_area, r.branch_tole, r.branch_municipality, r.branch_city]
         .some((x: any) => x && String(x).toLowerCase().includes(areaWord)) }))
     .sort((a: any, b: any) => Number(b.areaMatch) - Number(a.areaMatch));
+  const includeUnlocated = q.include_unlocated === "1";
   return c.json({ deals, radiusKm, centre: { lat, lng, label: preset?.label },
     pins: deals.map((d) => ({ dealId: d.id, title: d.title, lat: d.latitude, lng: d.longitude,
       distanceKm: d.distanceKm })),
-    unlocatedDeals, unlocatedLiveDeals: unlocatedDeals.length,
+    strictRadius: true,
+    unlocatedDeals: includeUnlocated ? unlocatedDeals : [],
+    unlocatedLiveDeals: unlocatedDeals.length,
     privacy: "Coordinates used for this search only; not stored." });
 });
 // Personalised recommendations: saved/claimed categories first, then
@@ -3399,7 +3404,8 @@ app.get("/api/v1/deals/:id/reviews", async (c) => {
   const avg = rows.length ? rows.reduce((s, r) => s + r.rating, 0) / rows.length : 0;
   return c.json({ reviews: rows.map((r) => ({ id: r.id, rating: r.rating, body: r.body, vendorReply: r.vendor_reply,
     customerName: r.customer_name, verified: !!r.claim_id, createdAt: r.created_at })),
-    averageRating: Math.round(avg * 10) / 10, count: rows.length });
+    averageRating: Math.round(avg * 10) / 10, count: rows.length,
+    howRatingsWork: "Only a customer who claimed and redeemed this deal can rate it (1-5 stars, once per claim). No redemption, no review — vendors cannot rate themselves." });
 });
 app.post("/api/v1/claims/:id/review", requireKind("customer"), async (c) => {
   const input = await body(c, z.object({ rating: z.number().int().min(1).max(5), body: z.string().trim().max(1000).optional() }));
