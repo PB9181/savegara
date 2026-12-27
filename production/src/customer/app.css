@@ -524,7 +524,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 
 /* ---------- premium visual identity polish (27 Dec 2026) ----------
-   Navy #173B57 · ivory #F6F5F0 · white cards · teal #11766F savings ·
+   Navy #173B57 · ivory #F7F5EF · white cards · teal #11766F savings ·
    coral #B94F32 discount/promo only. Flat colour, no saturated gradients;
    sections alternate ivory/white with occasional navy banners. */
 body { line-height: 1.55; }
@@ -548,7 +548,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-banner { background: #fff; border-color: var(--sg-border); }
 
 .sg-hero { background: var(--sg-navy); border-radius: 24px; box-shadow: var(--sg-shadow-raised); }
-.sg-hero::before, .sg-hero::after { border-color: rgba(246,245,240,.14); }
+.sg-hero::before, .sg-hero::after { border-color: rgba(247,245,239,.14); }
 .sg-hero h1 { font-weight: 800; }
 .sg-hero h1 .sg-hero-accent { background: none; color: #A9DAD4; -webkit-text-fill-color: #A9DAD4; }
 .sg-hero p.sg-hero-sub { color: #D7E2E9; }
@@ -557,7 +557,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-search input::placeholder { color: var(--sg-text-muted); }
 .sg-search button { background: var(--sg-coral); box-shadow: none; font-weight: 800; }
 .sg-search button:hover { background: var(--sg-coral-dark); }
-.sg-trust-chips span { background: rgba(246,245,240,.1); border-color: rgba(246,245,240,.24); color: #F6F5F0; }
+.sg-trust-chips span { background: rgba(247,245,239,.1); border-color: rgba(247,245,239,.24); color: #F7F5EF; }
 .sg-hero-card { box-shadow: 0 16px 34px rgba(16,46,69,.24); animation-duration: 9s; }
 .sg-hero-card strong { color: var(--sg-navy); }
 .sg-hero-card .sg-hero-save { color: var(--sg-teal-dark); }
@@ -574,7 +574,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-cat-tile { border-radius: 16px; color: var(--sg-navy); }
 .sg-cat-tile:hover { transform: translateY(-2px); border-color: #C9D4DB; }
 .sg-cat-tile .sg-cat-icon { background: var(--sg-bg); }
-.sg-cat-tile.active .sg-cat-icon { background: rgba(246,245,240,.16); }
+.sg-cat-tile.active .sg-cat-icon { background: rgba(247,245,239,.16); }
 .sg-chip { color: var(--sg-navy); }
 .sg-chip:hover { border-color: var(--sg-navy); color: var(--sg-navy); }
 .sg-chip.active { background: var(--sg-navy); border-color: var(--sg-navy); box-shadow: none; }
@@ -615,7 +615,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-footer .sg-logo em { color: #A9DAD4; }
 .sg-footer-alerts button { background: var(--sg-coral); box-shadow: none; }
 .sg-footer-alerts button:hover { background: var(--sg-coral-dark); }
-.sg-footer-trust span { color: #F6F5F0; border-color: rgba(246,245,240,.3); }
+.sg-footer-trust span { color: #F7F5EF; border-color: rgba(247,245,239,.3); }
 .sg-chat-fab { background: var(--sg-navy); box-shadow: var(--sg-shadow-raised); font-weight: 800; }
 .sg-chat-msg { background: var(--sg-bg); }
 .sg-chat-deal { border-color: var(--sg-teal); }
@@ -690,7 +690,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-hero h1 .sg-hero-accent { color: #FFFFFF; -webkit-text-fill-color: #FFFFFF;
   text-decoration: underline; text-decoration-color: var(--sg-coral);
   text-decoration-thickness: 5px; text-underline-offset: 8px; }
-.sg-eyebrow { color: #F6F5F0; }
+.sg-eyebrow { color: #F7F5EF; }
 
 /* Collections: one premium system — white cards, navy text, single accent bar. */
 .sg-collection { background: #fff; color: var(--sg-navy);
@@ -707,7 +707,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center;
   background: var(--sg-bg); transform: none;
   filter: drop-shadow(0 1px 1px rgba(23,59,87,.4)) saturate(1.15); }
-.sg-collection.c4::after { background: rgba(246,245,240,.14); }
+.sg-collection.c4::after { background: rgba(247,245,239,.14); }
 
 /* Category icons: darker tile + shadow so pale emoji (tooth, cutlery) read. */
 .sg-cat-tile .sg-cat-icon { background: #DCE7EE;
@@ -763,3 +763,46 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-hero-card { animation: none; }
   .sg-reveal { opacity: 1; transform: none; transition: none; }
 }
+
+/* ---------- champagne gold accent (27 Dec 2026) ----------
+   Deep navy #173B57 dominant · ivory #F7F5EF · white #FFFFFF ·
+   charcoal #253342 · secondary #52616D · teal #11766F savings ·
+   champagne gold #D6B878 ONLY for small premium highlights: dividers,
+   selected icon/category accents, subtle borders and hover detail.
+   No gold body text, no gold surfaces, no metallic/gold gradients,
+   no black-and-gold luxury look. Discount badge stays coral/white
+   for maximum contrast and visibility. */
+.sg-header { box-shadow: 0 1px 0 rgba(214,184,120,.55), 0 6px 18px rgba(23,59,87,.05); }
+.sg-logo-mark { box-shadow: inset 0 0 0 1.5px rgba(214,184,120,.85); }
+.sg-main-nav button.active { box-shadow: inset 0 -3px 0 var(--sg-gold); }
+.sg-bottom-nav button.active { box-shadow: inset 0 3px 0 var(--sg-gold); }
+.sg-hero { border: 1px solid rgba(214,184,120,.45); }
+.sg-hero h1 .sg-hero-accent { text-decoration-color: var(--sg-gold); }
+.sg-eyebrow i { background: var(--sg-teal); box-shadow: 0 0 0 2px rgba(214,184,120,.75); }
+.sg-trust-chips span { border-color: rgba(214,184,120,.5); }
+.sg-search:focus-within { box-shadow: 0 0 0 3px rgba(214,184,120,.55), 0 14px 30px rgba(16,46,69,.28); }
+.sg-section-title::after {
+  content: ""; display: block; width: 44px; height: 3px; margin-top: 8px;
+  border-radius: var(--sg-radius-pill); background: var(--sg-gold);
+}
+.sg-cat-tile:hover, .sg-cat-card:hover { border-color: rgba(214,184,120,.9); }
+.sg-cat-tile.active .sg-cat-icon { box-shadow: 0 0 0 2px var(--sg-gold); }
+.sg-chip:hover { border-color: rgba(214,184,120,.95); }
+.sg-chip.active { box-shadow: inset 0 -3px 0 var(--sg-gold); }
+.sg-collection:hover { border-color: rgba(214,184,120,.9); }
+.sg-collection.c4 { border-top-color: var(--sg-gold); }
+.sg-deal-card:hover {
+  border-color: rgba(214,184,120,.95);
+  box-shadow: 0 4px 10px rgba(23,59,87,.08), 0 18px 38px rgba(23,59,87,.13),
+    0 0 0 1px rgba(214,184,120,.45);
+}
+.sg-off-badge { background: var(--sg-coral); color: #fff;
+  border: 1.5px solid rgba(214,184,120,.9); }
+.sg-view-all:hover { border-color: var(--sg-gold); }
+.sg-rail-arrow:hover { border-color: var(--sg-gold); }
+.sg-btn-primary:hover, .sg-btn-grab:hover { box-shadow: inset 0 -3px 0 rgba(214,184,120,.9), var(--sg-shadow-card); }
+.sg-steps li, .sg-why-grid > div { border: 1px solid rgba(214,184,120,.4); }
+.sg-plus-band { border: 1px solid rgba(214,184,120,.55); box-shadow: inset 0 3px 0 var(--sg-gold); }
+.sg-footer { border-top: 3px solid var(--sg-gold); }
+.sg-footer-trust span { border-color: rgba(214,184,120,.55); }
+.sg-scratch-prize { border-color: var(--sg-gold); }
