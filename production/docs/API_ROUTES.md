@@ -292,3 +292,20 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   merchant approval).
 - Nexus roles: `POST /nexus/users`, `PATCH /nexus/users/:id {role,status}`
   (super admin only, last-super guard). Analytics adds revenue + popular deals.
+
+- Nepal free-pin addressing (009, no postcode, no paid Maps API):
+  address = GPS pin + municipality/ward/tole/area + landmark + directions
+  note + Plus Code (computed locally, `src/shared/address.ts`). Deal payload
+  `address{formatted,plusCode,directionsUrl,...}` (free Google directions
+  link). Vendor branches accept `{municipality,ward,tole,landmark,
+  directionsNote,lat,lng}`; Plus Code derived server-side. Customer saved
+  addresses: `GET/POST /addresses`, `PATCH/DELETE /addresses/:id`
+  (customer-only; default flag; formatted + directionsUrl). Delivery claim
+  accepts `deliveryAddressId` (snapshot + distance from branch pin) or
+  structured `deliveryLandmark/Ward/Tole/Lat/Lng`. Nearby also returns
+  `unlocatedDeals[]` (pin not added yet; area-matched first, no fake
+  distance). `GET /locations/presets` reports `googleMaps.apiConfigured`
+  (optional `GOOGLE_MAPS_API_KEY` later; free monthly caps then per-1,000 —
+  set quotas/budget alerts before enabling). Category filter accepts a
+  comma list (`category=dental,health`); deals list returns `totalLive`.
+  Migration 009 backfills uncategorised deals into a real category by title.
