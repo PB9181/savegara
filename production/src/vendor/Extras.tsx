@@ -90,7 +90,7 @@ export function BusinessExtras() {
   const reviews = useLoad<any>("/vendor/reviews");
   const cashback = useLoad<any>("/vendor/cashback");
   const audit = useLoad<any>("/vendor/audit");
-  const [branch, setBranch] = useState({ name: "", area: "", address: "", lat: "", lng: "" });
+  const [branch, setBranch] = useState({ name: "", area: "", address: "", municipality: "", ward: "", tole: "", landmark: "", directionsNote: "", lat: "", lng: "" });
   const [member, setMember] = useState({ name: "", email: "", password: "", role: "staff" });
   const [keyName, setKeyName] = useState("");
   const deliveries = useLoad<any>("/vendor/webhook-deliveries");
@@ -103,9 +103,25 @@ export function BusinessExtras() {
   return <>
     {msg && <p className="pt-ok">{msg}</p>}
     <section className="pt-card"><h2>Branches</h2>
-      <p className="pt-muted">Add latitude/longitude so your deals appear in Nearby search. Tip: open Google Maps, long-press your shop, copy the coordinates.</p>
-      {branches.data?.branches.map((b: any) => <p key={b.id}><strong>{b.name}</strong> · {b.area ?? ""} {b.city}
-        {b.lat != null ? ` · 📍 ${b.lat}, ${b.lng}` : " · ⚠ no coordinates (hidden from Nearby)"}
+      <p className="pt-muted">Nepal free-pin address: drop a GPS pin at your shop + ward/tole/landmark. Plus Code fills itself; Nearby + Google directions then work — no postcode, no paid Maps API.</p>
+      {branches.data?.branches.map((b: any) => <p key={b.id}><strong>{b.name}</strong> · {b.formatted || `${b.area ?? ""} ${b.city}`}
+        {b.lat != null ? ` · 📍 pin set${b.plusCode ? ` (${b.plusCode})` : ""}` : " · ⚠ no pin yet (Nearby shows you without distance)"}
+        <button className="pt-btn-ghost" onClick={() => {
+          if (!navigator.geolocation) { setMsg("No GPS here — use Set coordinates."); return; }
+          navigator.geolocation.getCurrentPosition((pos) => void act(async () => {
+            await api(`/vendor/branches/${b.id}`, { method: "PATCH", body: JSON.stringify(
+              { lat: pos.coords.latitude, lng: pos.coords.longitude }) }); branches.reload();
+          }, "GPS pin saved ✓ Nearby + directions now exact"),
+          () => setMsg("Location denied — allow it at the shop, or type coordinates."), { timeout: 10000 });
+        }}>📍 Drop GPS pin here</button>
+        <button className="pt-btn-ghost" onClick={() => {
+          const landmark = window.prompt("Landmark (e.g. opposite Garden of Dreams gate)", b.landmark ?? "");
+          if (landmark == null) return;
+          const ward = window.prompt("Ward number", b.ward ?? "") ?? b.ward;
+          const tole = window.prompt("Tole", b.tole ?? "") ?? b.tole;
+          void act(async () => { await api(`/vendor/branches/${b.id}`, { method: "PATCH",
+            body: JSON.stringify({ landmark, ward, tole }) }); branches.reload(); }, "Address saved ✓");
+        }}>Ward / tole / landmark</button>
         <button className="pt-btn-ghost" onClick={() => {
           const v = window.prompt("Coordinates lat,lng (e.g. 27.7154,85.3123)", b.lat != null ? `${b.lat},${b.lng}` : "");
           if (!v) return; const [lat, lng] = v.split(",").map((x) => parseFloat(x));
@@ -120,15 +136,28 @@ export function BusinessExtras() {
         </div>
         <label>Address<input value={branch.address} onChange={(e) => setBranch({ ...branch, address: e.target.value })} /></label>
         <div className="pt-row">
+          <label>Municipality<input value={branch.municipality} onChange={(e) => setBranch({ ...branch, municipality: e.target.value })} placeholder="Kathmandu Metropolitan" /></label>
+          <label>Ward<input value={branch.ward} onChange={(e) => setBranch({ ...branch, ward: e.target.value })} placeholder="26" /></label>
+          <label>Tole<input value={branch.tole} onChange={(e) => setBranch({ ...branch, tole: e.target.value })} placeholder="Jyatha" /></label>
+        </div>
+        <label>Landmark<input value={branch.landmark} onChange={(e) => setBranch({ ...branch, landmark: e.target.value })} placeholder="Near Garden of Dreams gate" /></label>
+        <label>Directions note<input value={branch.directionsNote} onChange={(e) => setBranch({ ...branch, directionsNote: e.target.value })} placeholder="Blue gate, ground floor" /></label>
+        <button className="pt-btn-ghost" onClick={() => navigator.geolocation?.getCurrentPosition(
+          (pos) => setBranch((b) => ({ ...b, lat: String(pos.coords.latitude), lng: String(pos.coords.longitude) })),
+          () => setMsg("Location denied — type coordinates instead."), { timeout: 10000 })}>📍 Use my GPS pin</button>
+        <div className="pt-row">
           <label>Latitude<input type="number" step="any" value={branch.lat} onChange={(e) => setBranch({ ...branch, lat: e.target.value })} placeholder="27.7154" /></label>
           <label>Longitude<input type="number" step="any" value={branch.lng} onChange={(e) => setBranch({ ...branch, lng: e.target.value })} placeholder="85.3123" /></label>
         </div>
         <button className="pt-btn" onClick={() => act(async () => {
           await post("/vendor/branches", { name: branch.name, area: branch.area, address: branch.address,
+            municipality: branch.municipality || undefined, ward: branch.ward || undefined,
+            tole: branch.tole || undefined, landmark: branch.landmark || undefined,
+            directionsNote: branch.directionsNote || undefined,
             city: "Kathmandu Valley",
             lat: branch.lat ? parseFloat(branch.lat) : undefined,
             lng: branch.lng ? parseFloat(branch.lng) : undefined });
-          setBranch({ name: "", area: "", address: "", lat: "", lng: "" }); branches.reload();
+          setBranch({ name: "", area: "", address: "", municipality: "", ward: "", tole: "", landmark: "", directionsNote: "", lat: "", lng: "" }); branches.reload();
         }, "Branch added ✓")}>Add branch</button>
       </div>
     </section>
