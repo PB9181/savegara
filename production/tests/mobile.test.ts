@@ -9,9 +9,9 @@ describe("mobile UI system", () => {
   it("one gutter and calm header/hero on mobile", () => {
     expect(mobile).toContain("--sg-mobile-gutter: 16px");
     expect(mobile).toMatch(/\.sg-utility-bar \{ display: none; \}/);
-    expect(mobile).toMatch(/\.sg-hero-card:nth-child\(n\+2\) \{ display: none; \}/);
-    expect(mobile).toMatch(/\.sg-trust-chips span:nth-child\(n\+3\) \{ display: none; \}/);
-    expect(mobile).toMatch(/\.sg-hero h1 \{ font-size: 30px/);
+    expect(mobile).toMatch(/\.sg-hero-visual \{ display: none; \}/);
+    expect(mobile).toMatch(/\.sg-trust-chips \{ display: none; \}/);
+    expect(mobile).toMatch(/\.sg-hero h1 \{ font-size: 28px/);
   });
   it("section heads never wrap and rails are touch-first", () => {
     expect(mobile).toMatch(/\.sg-section-head \{ flex-wrap: nowrap/);
@@ -39,5 +39,19 @@ describe("mobile UI system", () => {
     expect(mobile).toMatch(/\.sg-bottom-nav \{ left: 0; right: 0; transform: none; width: 100%/);
     expect(mobile).toMatch(/\.sg-bottom-nav button \{ flex: 1; min-height: 54px/);
     expect(mobile).toContain("env(safe-area-inset-bottom)");
+  });
+  it("visible-fix: mobile entry row, icon Ask, obvious filters, image shape", () => {
+    expect(app).toContain("sg-mobile-links");
+    expect(app).toContain("Rewards &amp; Plus</button>");
+    expect(app).toContain("Sell on SaveGara</button>");
+    expect(app).toContain('placeholder="Search spa, food, dental…"');
+    expect(app).toContain("Show filters");
+    expect(app).toContain('aria-controls="sg-filters"');
+    expect(app).toContain("width={640} height={480}");
+    expect(app).toContain("!selected && <AskSaveGara");
+    expect(mobile).toMatch(/\.sg-chat-fab \{ width: 54px; height: 54px/);
+    expect(mobile).toMatch(/\.sg-chat-label \{ display: none; \}/);
+    expect(mobile).toMatch(/\.sg-filter-toggle \{ border: 1\.5px solid var\(--sg-brand\)/);
+    expect(css).toMatch(/\.sg-mobile-links \{ display: none; \}/);
   });
 });

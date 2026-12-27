@@ -74,6 +74,12 @@ describe("SaveGara API v1", () => {
     expect(detail.json.deal.bookableSlots[0].capacityLeft).toBe(4);
   });
 
+  it("guest /me is 200 user:null, presented bad token still 401", async () => {
+    const guest = await req("/api/v1/me");
+    expect(guest.status).toBe(200); expect(guest.json.user).toBeNull();
+    expect((await req("/api/v1/me", { token: "not-a-session" })).status).toBe(401);
+  });
+
   it("validation rejects bad signup", async () => {
     const res = await req("/api/v1/auth/customer/signup", {
       method: "POST", body: { name: "X", mobile: "123", password: "short", consent: false },
