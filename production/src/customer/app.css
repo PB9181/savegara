@@ -88,3 +88,7 @@ button { font: inherit; cursor: pointer; }
 .sg-faq summary{font-weight:700;cursor:pointer}
 
 .sg-ok { background: var(--sg-primary-soft); border: 1px solid var(--sg-primary); color: var(--sg-primary-dark); border-radius: var(--sg-radius-md); padding: 10px 12px; font-weight: 600; }
+.sg-filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:10px 2px}
+.sg-filter-grid label{display:grid;gap:4px;font-size:13px;font-weight:600;color:var(--sg-text)}
+.sg-filter-grid input,.sg-filter-grid select{padding:9px;border:1px solid var(--sg-border);border-radius:10px;background:#fff;color:var(--sg-text)}
+.sg-check{display:flex!important;align-items:center;gap:8px}

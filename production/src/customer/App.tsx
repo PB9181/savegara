@@ -39,6 +39,8 @@ import {
 import { Community, DealReviews, MyExtras, ReviewClaim } from "./Extras";
 import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiPost } from "../shared/api";
+import { QrCode } from "../shared/QrCode";
+import { ClaimMessages } from "../shared/ClaimMessages";
 
 type Tab = "home" | "deals" | "rewards" | "wallet" | "profile";
 
@@ -47,7 +49,24 @@ const QUICK_FILTERS = [
   { id: "discount", label: "Biggest steals" },
   { id: "ending", label: "Ending soon" },
   { id: "newest", label: "Newest" },
+  { id: "price_low", label: "Price low → high" },
+  { id: "rating", label: "Top rated" },
 ] as const;
+
+export function Countdown({ expiresAt }: { expiresAt?: string }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!expiresAt) return null;
+  const ms = Date.parse(expiresAt) - now;
+  if (ms <= 0) return <span>Expired</span>;
+  const d = Math.floor(ms / 86400000), h = Math.floor(ms / 3600000) % 24,
+    m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60;
+  const text = d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m ${sec}s` : `${m}m ${sec}s`;
+  return <span aria-label={`Ends in ${text}`}>⏳ Ends in {text}</span>;
+}
 
 export default function App() {
   const goVendor = () => { window.location.href = "/vendor"; };
@@ -58,6 +77,12 @@ export default function App() {
   const [sort, setSort] = useState<(typeof QUICK_FILTERS)[number]["id"]>("trending");
   const [deliveryOnly, setDeliveryOnly] = useState(false);
   const [plusOnly, setPlusOnly] = useState(false);
+  const [area, setArea] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [minDiscount, setMinDiscount] = useState("");
+  const [paymentMode, setPaymentMode] = useState("");
+  const [bookableOnly, setBookableOnly] = useState(false);
+  const [endingHours, setEndingHours] = useState("");
   const [result, setResult] = useState<DealsResult | null>(null);
   const [selected, setSelected] = useState<Deal | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
@@ -69,11 +94,15 @@ export default function App() {
 
   useEffect(() => {
     let live = true;
-    fetchDeals({ search, category, sort, deliveryOnly, plusOnly }).then((r) => {
+    fetchDeals({ search, category, sort, deliveryOnly, plusOnly, area: area || undefined,
+      maxPricePaisa: maxPrice ? Math.round(parseFloat(maxPrice) * 100) : undefined,
+      minDiscountPct: minDiscount ? parseFloat(minDiscount) : undefined,
+      paymentMode: paymentMode || undefined, bookableOnly,
+      endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) setResult(r);
     });
     return () => { live = false; };
-  }, [search, category, sort, deliveryOnly, plusOnly, refreshKey]);
+  }, [search, category, sort, deliveryOnly, plusOnly, area, maxPrice, minDiscount, paymentMode, bookableOnly, endingHours, refreshKey]);
 
   useEffect(() => {
     fetchMe()
@@ -108,6 +137,10 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("deal");
+    if (id) fetchDealDetail(id).then(setSelected).catch(() => {});
+  }, []);
   const onClaimed = () => {
     setRefreshKey((k) => k + 1);
     void loadClaims();
@@ -192,6 +225,21 @@ export default function App() {
                 {c.icon} {c.label}
               </button>
             ))}
+          </div>
+
+          <div className="sg-filter-grid" aria-label="More filters">
+            <label>Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
+            <label>Max price NPR<input type="number" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
+            <label>Min discount %<input type="number" min="0" max="99" value={minDiscount} onChange={(e) => setMinDiscount(e.target.value)} placeholder="Any" /></label>
+            <label>Payment<select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
+              <option value="">Any payment</option><option value="pay_at_venue">Pay at venue</option>
+              <option value="token">Token via SaveGara</option><option value="full_prepay">Full prepay</option></select></label>
+            <label>Ending<select value={endingHours} onChange={(e) => setEndingHours(e.target.value)}>
+              <option value="">Any time</option><option value="24">Next 24 hours</option>
+              <option value="72">Next 3 days</option><option value="168">Next 7 days</option></select></label>
+            <label className="sg-check"><input type="checkbox" checked={bookableOnly} onChange={(e) => setBookableOnly(e.target.checked)} /> Bookable slots</label>
+            {(area || maxPrice || minDiscount || paymentMode || bookableOnly || endingHours) &&
+              <button className="sg-btn-ghost" onClick={() => { setArea(""); setMaxPrice(""); setMinDiscount(""); setPaymentMode(""); setBookableOnly(false); setEndingHours(""); }}>Clear filters</button>}
           </div>
 
           <section aria-label="Deals">
@@ -287,9 +335,11 @@ export default function App() {
                     <h3>{cl.dealTitle}</h3>
                     <p className="sg-muted">
                       {cl.vendorName ? `${cl.vendorName} · ` : ""}
-                      {cl.status === "issued" ? "Accepted — you're entitled" : cl.status}
-                      {cl.expiresAt ? ` · expires ${new Date(cl.expiresAt).toLocaleDateString()}` : ""}
+                      {cl.status === "issued" ? "Accepted — you're entitled ✓" : cl.status === "pending_acceptance" ? "Waiting vendor acceptance" : cl.status}
+                      {cl.slot ? ` · ${cl.slot.date} ${cl.slot.startsAt}` : ""}
+                      {cl.expiresAt ? <> · <Countdown expiresAt={cl.expiresAt} /></> : ""}
                     </p>
+                    <QrCode value={`SAVEGARA:${cl.claimCode}`} label={`Show QR or code ${cl.claimCode} at venue`} />
                     <p className="sg-claim-code">{cl.claimCode}</p>
                     <p>
                       {cl.paymentMode === "pay_at_venue"
@@ -297,6 +347,7 @@ export default function App() {
                         : `Balance due ${formatNpr(cl.balanceDuePaisa)}`}
                     </p>
                     {cl.delivery && <p className="sg-muted">🛵 Delivery {cl.delivery.status} · {cl.delivery.partner.replaceAll("_", " ")} · fee {formatNpr(cl.delivery.feePaisa)}</p>}
+                    <ClaimMessages claimId={cl.id} />
                     <ReviewClaim claim={cl} />
                   </article>
                 ))
@@ -439,7 +490,7 @@ function DealCard({
           </span>
         </p>
         <p className="sg-muted">
-          {deal.quantityLeft} left
+          {deal.quantityLeft} left{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
           {deal.paymentMode === "pay_at_venue"
             ? " · Pay at venue"
             : deal.paymentMode === "token"
