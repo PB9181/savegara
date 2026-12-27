@@ -28,7 +28,7 @@ export default function App() {
       <header className="pt-header">
         <a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a>
         <div className="pt-flex">
-          <span className={`pt-badge ${me.vendor.status === "active" ? "" : "warn"}`}>{me.vendor.businessName} · {me.vendor.status.replace("_", " ")}</span>
+          <span className={`pt-badge ${me.vendor.status === "active" ? "" : "warn"}`}>{me.vendor.vendorNumber ? `${me.vendor.vendorNumber} · ` : ""}{me.vendor.businessName} · {me.vendor.status.replace("_", " ")}</span>
           <a className="pt-btn-ghost" href="/nexus">🔐 Admin</a>
           <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setMe(null); }}>Sign out</button>
         </div>
