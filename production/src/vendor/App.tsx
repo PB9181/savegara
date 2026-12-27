@@ -9,7 +9,7 @@ import { ClaimMessages } from "../shared/ClaimMessages";
 import { QrCode, downloadPoster } from "../shared/QrCode";
 import { Copywriter, PriceProof, BusinessDetails } from "./Batch2";
 
-type Tab = "today" | "offers" | "sales" | "money" | "business";
+type Tab = "today" | "offers" | "sales" | "business";
 
 export default function App() {
   const [me, setMe] = useState<VendorMe | null>(null);
@@ -35,16 +35,15 @@ export default function App() {
       {me.vendor.status !== "active" && <p className="pt-alert" role="status">Pending Nexus approval — you can prepare offers now; they go live after approval. Contract {me.vendor.contractSigned ? "signed ✓" : "not signed yet"}.</p>}
       {me.vendor.status === "active" && !me.vendor.contractSigned && <p className="pt-alert" role="status">New vendor agreement v{CONTRACT_VERSION} — no fee, no binding period, no exclusivity. Please review and accept it in the Business tab.</p>}
       <nav className="pt-tabs" aria-label="Vendor Portal">
-        {(["today", "offers", "sales", "money", "business"] as Tab[]).map((t) => (
+        {(["today", "offers", "sales", "business"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ today: "Today bookings", offers: "Offers", sales: "Sales", money: "Money", business: "Business" }[t]}
+            {{ today: "Today bookings", offers: "Offers", sales: "Sales", business: "Business" }[t]}
           </button>
         ))}
       </nav>
       {tab === "today" && <Today />}
       {tab === "offers" && <Offers />}
-      {tab === "sales" && <Analytics />}
-      {tab === "money" && <Money />}
+      {tab === "sales" && <><Analytics /><Payouts /></>}
       {tab === "business" && <div className="pt-business">
         <p className="pt-muted pt-business-intro">Essentials first. Open a section only when you need it.</p>
         <Business me={me} reload={loadMe} />
@@ -724,48 +723,32 @@ function Poster({ offer }: { offer: Offer }) {
   </div>;
 }
 
-function Money() {
+function Payouts() {
   const { data, error } = useLoad<any>("/vendor/money");
   const sum = data?.summary;
-  return <section className="pt-card"><h2>Money — earnings through SaveGara</h2>
+  return <section className="pt-card"><h2>Payouts</h2>
     {error && <p className="pt-error">{error}</p>}
     {data && sum && <>
-      <p className="pt-muted">{data.purpose}</p>
       <div className="pt-grid">
-        <div className="pt-kpi"><b>{npr(sum.readyToPayOutPaisa)}</b>
-          <span>Ready to pay out · {sum.readyCount} redeemed claim(s) — Nexus sends this to you</span></div>
-        <div className="pt-kpi"><b>{npr(sum.heldPaisa)}</b>
-          <span>Held safely · {sum.heldCount} booking(s) not yet redeemed</span></div>
-        <div className="pt-kpi"><b>{npr(sum.paidOutPaisa)}</b>
-          <span>Already paid to you · {sum.paidOutCount} payout(s)</span></div>
-        <div className="pt-kpi"><b>{npr(sum.refundedPaisa)}</b>
-          <span>Refunded to customers · {sum.refundedCount} refund(s)
-            {sum.refundDueCount ? ` · ${npr(sum.refundDuePaisa)} refund queued` : ""}</span></div>
+        <div className="pt-kpi"><b>{npr(sum.readyToPayOutPaisa)}</b><span>To be paid · {sum.readyCount}</span></div>
+        <div className="pt-kpi"><b>{npr(sum.heldPaisa)}</b><span>Held · {sum.heldCount} not redeemed yet</span></div>
+        <div className="pt-kpi"><b>{npr(sum.paidOutPaisa)}</b><span>Paid to you · {sum.paidOutCount}</span></div>
+        <div className="pt-kpi"><b>{npr(sum.refundedPaisa)}</b><span>Refunded · {sum.refundedCount}{sum.refundDueCount ? ` · ${npr(sum.refundDuePaisa)} queued` : ""}</span></div>
       </div>
-      <p className="pt-muted">Sales connection: {sum.redeemedCount} redeemed sale(s) worth {npr(sum.redeemedSalesPaisa)} in total,
-        of which {npr(sum.collectedAtVenuePaisa)} is collected by you at the venue (never enters Money).
-        Commission on token/prepay so far: {npr(sum.commissionPaisa)} — shown before you publish, never invoiced after.
-        Full revenue charts live in the Sales tab.</p>
-      <div className={`pt-alert ${data.payoutDestination.configured ? "pt-ok" : ""}`} role="status">
-        <strong>Payout destination:</strong>{" "}
-        {data.payoutDestination.configured
-          ? `${data.payoutDestination.method ?? "saved"} ${data.payoutDestination.masked ?? ""} — `
-          : "not saved yet — "}
-        {data.payoutDestination.action}</div>
-      <h3>How money moves</h3>
-      <ol className="pt-money-flow">{data.flow.map((f: any) =>
-        <li key={f.step}><strong>{f.step}</strong><span>{f.what}</span></li>)}</ol>
-      <p className="pt-muted">{data.note}</p>
-      <h3>Ledger — every release, payout and refund</h3>
-      {data.ledger.length ? <div className="pt-table-wrap"><table className="pt-table">
-        <thead><tr><th>When</th><th>Entry</th><th>Deal / code</th><th>Amount</th><th>Method / reference</th></tr></thead>
-        <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td>
-          <td>{l.kind.replaceAll("_", " ")}</td>
-          <td>{l.dealTitle ?? "—"}{l.claimCode ? ` · ${l.claimCode}` : ""}{l.note ? <><br /><span className="pt-muted">{l.note}</span></> : null}</td>
-          <td>{npr(l.amountPaisa)}</td>
-          <td>{l.method ? `${l.method}${l.reference ? ` · ${l.reference}` : ""}` : "—"}</td></tr>)}</tbody>
-        </table></div>
-        : <p className="pt-empty">No ledger entries yet. Redeem a token/prepay booking and its release appears here automatically.</p>}
+      {!data.payoutDestination.configured
+        ? <p className="pt-alert" role="status">Add payout details in Business so SaveGara can pay you.</p>
+        : <p className="pt-muted">Payout to: {data.payoutDestination.method ?? "saved"} {data.payoutDestination.masked ?? ""}</p>}
+      <details className="pt-collapse"><summary>Ledger ({data.ledger.length})</summary>
+        {data.ledger.length ? <div className="pt-table-wrap"><table className="pt-table">
+          <thead><tr><th>When</th><th>Entry</th><th>Deal / code</th><th>Amount</th><th>Method / ref</th></tr></thead>
+          <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td>
+            <td>{l.kind.replaceAll("_", " ")}</td>
+            <td>{l.dealTitle ?? "—"}{l.claimCode ? ` · ${l.claimCode}` : ""}</td>
+            <td>{npr(l.amountPaisa)}</td>
+            <td>{l.method ? `${l.method}${l.reference ? ` · ${l.reference}` : ""}` : "—"}</td></tr>)}</tbody>
+          </table></div>
+          : <p className="pt-empty">Nothing yet.</p>}
+      </details>
     </>}
   </section>;
 }

@@ -17,13 +17,11 @@ Modules to rebuild from the prototype, in order:
    redemption method, Plus flags), paused reasons with Fix buttons,
    publish/pause/resume/duplicate/delete; aligned media/price/stock cards
 4. Orders — claim history, fulfilment status, cancellations, no-shows
-5. Sales — today/week/month/quarter/year, peak vs off-peak, hourly
-   heatmap, best day/hour, offer performance, AOV, conversion, repeat
-   customers, forecast + off-peak recommendations. Real redemptions
-   only, honest empty states at zero.
-6. Money — held/released/paid, commission, settlement, statement CSV
-7. Business — profile/logo/cover, hours/holidays/closures, branches,
+5. Sales — revenue periods, trend charts, best sellers, plus Payouts
+   (to be paid / held / paid / refunded + ledger) on the same page.
+   No separate Money tab.
+6. Business — profile/logo/cover, hours/holidays/closures, branches,
    delivery settings, documents, contract copy
-8. Customers — reviews/replies, satisfaction, repeat customers
-9. Staff & API — owner/manager/staff/viewer logins, hashed API keys
+7. Customers — reviews/replies, satisfaction, repeat customers
+8. Staff & API — owner/manager/staff/viewer logins, hashed API keys
    shown once, webhooks, integration requests

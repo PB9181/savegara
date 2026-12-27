@@ -190,9 +190,9 @@ export function BusinessDetails({ me, reload }: { me: any; reload: () => void })
       <div className="pt-flex">
         <a className="pt-btn-ghost" href="/api/v1/vendor/export/orders.csv">Orders CSV</a>
         <a className="pt-btn-ghost" href="/api/v1/vendor/export/offers.csv">Offers CSV</a>
-        <a className="pt-btn-ghost" href="/api/v1/vendor/export/money.csv">Money CSV</a>
+        <a className="pt-btn-ghost" href="/api/v1/vendor/export/money.csv">Payouts CSV</a>
         <a className="pt-btn-ghost" href="/api/v1/vendor/export/orders.pdf">Orders PDF</a>
-        <a className="pt-btn-ghost" href="/api/v1/vendor/export/money.pdf">Money PDF</a>
+        <a className="pt-btn-ghost" href="/api/v1/vendor/export/money.pdf">Payouts PDF</a>
       </div>
     </section>
   </>;

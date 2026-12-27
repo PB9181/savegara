@@ -19,7 +19,7 @@ export function Analytics() {
   if (!data) return <section className="pt-card"><p className="pt-muted">Loading analytics…</p></section>;
   const maxHour = Math.max(1, ...data.hourly.map((h: any) => h.redeemed));
   const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  return <section className="pt-card"><h2>Sales intelligence</h2>
+  return <section className="pt-card"><h2>Sales</h2>
     <div className="pt-grid">
       {[["Today", data.periods.today], ["7 days", data.periods.week], ["30 days", data.periods.month],
         ["Quarter", data.periods.quarter], ["Year", data.periods.year], ["Total", data.periods.total]].map(([label, p]: any) => (
@@ -27,12 +27,10 @@ export function Analytics() {
       <div className="pt-kpi"><b>{npr(data.averageOrderPaisa)}</b><span>Average order</span></div>
       <div className="pt-kpi"><b>{data.conversionPct}%</b><span>Claim → redeemed</span></div>
       <div className="pt-kpi"><b>{data.repeatCustomers}</b><span>Repeat customers</span></div>
-      <div className="pt-kpi"><b>{data.forecastNext7DaysRedeemed}</b><span>Forecast next 7d redeemed</span></div>
     </div>
     <SalesCharts data={data} />
-    <h3>Peak vs off-peak (Kathmandu)</h3>
-    <p>🌆 Peak 17:00–21:00: {data.peak.redeemed} redeemed · {npr(data.peak.salesPaisa)}<br />
-       🌤️ Off-peak: {data.offPeak.redeemed} redeemed · {npr(data.offPeak.salesPaisa)}</p>
+    <p className="pt-muted">Peak 17:00–21:00: {data.peak.redeemed} redeemed · {npr(data.peak.salesPaisa)}<br />
+       Off-peak: {data.offPeak.redeemed} redeemed · {npr(data.offPeak.salesPaisa)}</p>
     <h3>Hourly heatmap</h3>
     <div className="pt-heat">{data.hourly.map((h: any) => (
       <div key={h.hour} title={`${h.hour}:00 — ${h.redeemed} redeemed`}
@@ -45,9 +43,6 @@ export function Analytics() {
         <strong>{npr(o.salesPaisa)} · {o.sharePct}%</strong></div>)}</div></>}
     {data.byOffer.length > 0 && <table className="pt-table"><thead><tr><th>Offer</th><th>Claims</th><th>Redeemed</th><th>Sales</th></tr></thead>
       <tbody>{data.byOffer.map((o: any) => <tr key={o.title}><td>{o.title}</td><td>{o.claims}</td><td>{o.redeemed}</td><td>{npr(o.salesPaisa)}</td></tr>)}</tbody></table>}
-    <h3>Recommendations</h3>
-    <ul>{data.recommendations.map((r: string) => <li key={r}>{r}</li>)}</ul>
-    <p className="pt-muted">{data.note}</p>
   </section>;
 }
 
