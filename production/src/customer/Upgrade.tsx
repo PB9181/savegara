@@ -5,6 +5,11 @@ import {
   type ApiCategory, type Deal, type SavedAddress,
 } from "../shared/api";
 import { encodePlusCode } from "../shared/address";
+import {
+  RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit,
+  parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
+  type NearbyRadiusState,
+} from "../shared/interface";
 
 /** Nearby deals: GPS (permission-first, coordinates never stored by the
  *  server), preset areas for searching elsewhere, radius in miles or km,
@@ -13,9 +18,17 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
   const [presets, setPresets] = useState<{ id: string; label: string }[]>([]);
   const [preset, setPreset] = useState("thamel");
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [unit, setUnit] = useState<"mi" | "km">("mi");
-  const [radius, setRadius] = useState(5);
-  const [custom, setCustom] = useState("");
+  // Radius selection is by preset index (physical distance), persisted so
+  // unit switches and reloads keep the same selection highlighted.
+  const [radiusState, setRadiusState] = useState<NearbyRadiusState>(() => {
+    try { return parseStoredNearbyRadius(window.localStorage.getItem(NEARBY_RADIUS_STORAGE_KEY)); }
+    catch { return parseStoredNearbyRadius(null); }
+  });
+  const { unit, presetIdx, custom } = radiusState;
+  useEffect(() => {
+    try { window.localStorage.setItem(NEARBY_RADIUS_STORAGE_KEY, serializeNearbyRadius(radiusState)); }
+    catch { /* private mode: selection simply won't persist */ }
+  }, [radiusState]);
   const [deals, setDeals] = useState<Deal[] | null>(null);
   const [, setUnlocated] = useState(0);
   const [unlocatedDeals, setUnlocatedDeals] = useState<Deal[]>([]);
@@ -30,11 +43,11 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
 
   const search = async (useCoords: { lat: number; lng: number } | null, presetId: string) => {
     setBusy(true); setMsg("");
-    const r = custom ? parseFloat(custom) : radius;
+    const { value: r, unit: rUnit } = effectiveRadius(radiusState);
     try {
       const result = await fetchNearby(useCoords
-        ? { ...useCoords, ...(unit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
-        : { preset: presetId, ...(unit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
+        ? { ...useCoords, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
+        : { preset: presetId, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
       setDeals(result.deals); setUnlocated(result.unlocatedLiveDeals); setUnlocatedDeals(result.unlocatedDeals ?? []);
       if (!result.deals.length)
         setMsg("No located deals inside that radius yet — try a bigger radius or another area.");
@@ -77,37 +90,36 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
         Your GPS is used only to calculate distances for this search — SaveGara
         does not store your location. Or search another area.
       </p>
-      <div className="sg-row">
-        <button className="sg-btn-primary" disabled={busy} onClick={useGps}>
+      <div className="sg-row sg-nearby-controls">
+        <button className="sg-btn-primary" disabled={busy} aria-busy={busy} onClick={useGps}>
           {busy ? "Locating…" : "Use my GPS location"}
         </button>
-        <label>Or area{" "}
-          <select value={preset} onChange={(e) => { setPreset(e.target.value); setCoords(null); }}>
+        <label className="sg-nearby-area">Or area{" "}
+          <select className="sg-nearby-select" value={preset} disabled={busy}
+            onChange={(e) => { setPreset(e.target.value); setCoords(null); }}>
             {presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
         </label>
-        <button className="sg-btn-ghost" disabled={busy}
+        <button className="sg-btn-ghost" disabled={busy} aria-busy={busy}
           onClick={() => void search(coords, preset)}>Search {coords ? "from my GPS" : "this area"}</button>
       </div>
       <div className="sg-chip-rail" aria-label="Radius">
-        {[1, 3, 5, 10, 25].map((r) => (
-          <button key={r} aria-pressed={radius === r && !custom}
-            className={radius === r && !custom ? "sg-chip active" : "sg-chip"}
-            onClick={() => { setRadius(r); setCustom(""); }}>{r} {unit}</button>
+        {RADIUS_PRESETS_MI.map((_, idx) => (
+          <button key={idx} aria-pressed={presetIdx === idx && !custom} disabled={busy}
+            className={presetIdx === idx && !custom ? "sg-chip active" : "sg-chip"}
+            onClick={() => setRadiusState((s) => ({ ...s, presetIdx: idx, custom: "" }))}>
+            {presetLabel(idx, unit)}</button>
         ))}
-        <button className="sg-chip" aria-label="Switch radius unit (converts the value)"
-          onClick={() => {
-            const toKm = unit === "mi";
-            const conv = (v: number) => Math.round(v * (toKm ? 1.609344 : 1 / 1.609344) * 10) / 10;
-            setRadius(conv(radius));
-            if (custom) setCustom(String(conv(parseFloat(custom) || 0)));
-            setUnit(toKm ? "km" : "mi");
-          }}>
+        <button className="sg-chip" disabled={busy}
+          aria-label="Switch radius unit (same distance, converted label)"
+          onClick={() => setRadiusState((s) => switchRadiusUnit(s))}>
           Unit: {unit === "mi" ? "miles" : "km"} ⇄
         </button>
         <input type="number" min="0.1" step="0.5" placeholder={`Custom ${unit}`}
-          value={custom} onChange={(e) => setCustom(e.target.value)}
-          aria-label={`Custom radius in ${unit}`} style={{ width: 110 }} />
+          className="sg-nearby-custom" disabled={busy}
+          value={custom}
+          onChange={(e) => setRadiusState((s) => ({ ...s, custom: e.target.value }))}
+          aria-label={`Custom radius in ${unit}`} />
       </div>
       {msg && <p className="sg-muted" role="status">{msg}</p>}
       {deals && deals.length > 0 && (

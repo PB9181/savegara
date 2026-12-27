@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
   CATEGORIES,
@@ -45,6 +45,7 @@ import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { AddressBook, Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
+import { planRails } from "../shared/interface";
 
 type Tab = "home" | "deals" | "nearby" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -72,6 +73,45 @@ export function Countdown({ expiresAt }: { expiresAt?: string }) {
     m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60;
   const text = d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m ${sec}s` : `${m}m ${sec}s`;
   return <span aria-label={`Ends in ${text}`}>⏳ Ends in {text}</span>;
+}
+
+/** Horizontal rail with visible scroll arrows + edge fade, so clipped
+ *  chips/tiles read as scrollable instead of cut off. Arrows appear only
+ *  on the side that can still scroll. */
+function ScrollRail({ className, ariaLabel, children }: {
+  className: string; ariaLabel: string; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+  const update = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    setCanLeft(el.scrollLeft > 4);
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+  useEffect(() => {
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  });
+  const nudge = (dir: 1 | -1) =>
+    ref.current?.scrollBy({ left: dir * Math.max(240, ref.current.clientWidth * 0.7), behavior: "smooth" });
+  return (
+    <div className="sg-rail-wrap">
+      {canLeft && (
+        <button type="button" className="sg-rail-arrow left" aria-label={`Scroll ${ariaLabel} left`}
+          onClick={() => nudge(-1)}>‹</button>
+      )}
+      <div ref={ref} className={className} aria-label={ariaLabel} onScroll={update}>
+        {children}
+      </div>
+      {canRight && (
+        <button type="button" className="sg-rail-arrow right" aria-label={`Scroll ${ariaLabel} right`}
+          onClick={() => nudge(1)}>›</button>
+      )}
+    </div>
+  );
 }
 
 export default function App() {
@@ -222,6 +262,34 @@ export default function App() {
     setRefreshKey((k) => k + 1);
     void loadClaims();
   };
+  // Home/logo = fresh start: clear every filter/search/sort, close any open
+  // deal, back to top. (Previously it only set the tab, so a category or
+  // search stayed applied and the page stayed scrolled down.)
+  const goHome = () => {
+    setTab("home");
+    setCategory("all");
+    setSearch("");
+    setSort("trending");
+    setDeliveryOnly(false);
+    setPlusOnly(false);
+    setArea("");
+    setMaxPrice("");
+    setMinDiscount("");
+    setPaymentMode("");
+    setBookableOnly(false);
+    setEndingHours("");
+    setSelected(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const filtersActive = Boolean(search) || category !== "all" || deliveryOnly || plusOnly ||
+    Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
+    bookableOnly || Boolean(endingHours);
+  const rails = planRails({
+    filtersActive,
+    sortIsDefault: sort === "trending",
+    totalLive: result?.totalLive ?? deals.length,
+    biggest, flash, recommended: recommended.deals,
+  });
 
   return (
     <main className="sg-shell">
@@ -233,13 +301,13 @@ export default function App() {
           </div>
         </div>
         <div className="sg-header-inner">
-          <button className="sg-logo" onClick={() => setTab("home")} aria-label="SaveGara home">
+          <button className="sg-logo" onClick={goHome} aria-label="SaveGara home">
             <span className="sg-logo-mark">S</span>
             <span>Save<em>Gara</em><small>Save gara · Nepal</small></span>
           </button>
           <nav className="sg-main-nav" aria-label="Main">
             {([["home", "Home"], ["nearby", "Nearby"], ["categories", "Categories"], ["deals", "Deals"], ["rewards", "Rewards & Plus"], ["wallet", "My Deals"]] as [Tab, string][]).map(([id, label]) => (
-              <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}
+              <button key={id} className={tab === id ? "active" : ""} onClick={() => (id === "home" ? goHome() : setTab(id))}
                 aria-current={tab === id ? "page" : undefined}>{label}</button>
             ))}
           </nav>
@@ -327,7 +395,7 @@ export default function App() {
             </div>
           </section>
 
-          <div className="sg-chip-rail" aria-label="Quick filters">
+          <ScrollRail className="sg-chip-rail" ariaLabel="Quick filters">
             {QUICK_FILTERS.map((f) => (
               <button
                 key={f.id} aria-pressed={sort === f.id}
@@ -349,9 +417,9 @@ export default function App() {
             >
               Plus
             </button>
-          </div>
+          </ScrollRail>
 
-          <div className="sg-cat-tiles" aria-label="Categories">
+          <ScrollRail className="sg-cat-tiles" ariaLabel="Categories">
             {(apiCats.length
               ? [{ slug: "all", label: "All", icon: "🎟️" },
                  ...apiCats.filter((c) => !c.parentId).map((c) => ({ slug: c.slug, label: c.name, icon: c.icon ?? "🎟️" }))]
@@ -367,7 +435,7 @@ export default function App() {
                 {c.label}
               </button>
             ))}
-          </div>
+          </ScrollRail>
 
           {tab === "home" && (
             <section aria-label="Curated collections">
@@ -463,38 +531,38 @@ export default function App() {
             )}
           </section>
 
-          {tab === "home" && biggest.some((d) => !deals.some((x) => x.id === d.id)) && (
+          {tab === "home" && rails.biggest.length > 0 && (
             <section aria-label="Biggest discounts">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">🔥 Biggest discounts</h2>
                 <p className="sg-section-sub">Highest % off right now, calculated from real prices.</p>
               </div></div>
-              <div className="sg-deal-grid">{biggest.map((deal) => (
+              <div className="sg-deal-grid">{rails.biggest.map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
               </div>
             </section>
           )}
-          {tab === "home" && flash.length > 0 && (
+          {tab === "home" && rails.flash.length > 0 && (
             <section aria-label="Flash deals">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">⚡ Flash deals</h2>
                 <p className="sg-section-sub">Short window, countdown running — when it's gone, it's gone.</p>
               </div></div>
-              <div className="sg-deal-grid">{flash.map((deal) => (
+              <div className="sg-deal-grid">{rails.flash.map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
               </div>
             </section>
           )}
-          {tab === "home" && recommended.deals.some((d) => !deals.some((x) => x.id === d.id)) && (
+          {tab === "home" && rails.recommended.length > 0 && (
             <section aria-label="Recommended for you">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">✨ {recommended.personalised ? "Recommended for you" : "You may like"}</h2>
                 <p className="sg-section-sub">{recommended.personalised
                   ? "From categories you saved or claimed." : "Biggest discounts and popular deals."}</p>
               </div></div>
-              <div className="sg-deal-grid">{recommended.deals.slice(0, 6).map((deal) => (
+              <div className="sg-deal-grid">{rails.recommended.slice(0, 6).map((deal) => (
                 <div key={deal.id}>{deal.reason && <p className="sg-muted">{deal.reason}</p>}
                   <DealCard deal={deal} saved={saved.has(deal.id)}
                     onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} /></div>))}
@@ -646,7 +714,7 @@ export default function App() {
         <div className="sg-footer-inner">
           <div className="sg-footer-grid">
             <div>
-              <button className="sg-logo" onClick={() => setTab("home")} aria-label="SaveGara home">
+              <button className="sg-logo" onClick={goHome} aria-label="SaveGara home">
                 <span className="sg-logo-mark">S</span>
                 <span>Save<em>Gara</em></span>
               </button>
@@ -719,7 +787,7 @@ export default function App() {
           <button
             key={id}
             className={tab === id ? "active" : ""}
-            onClick={() => setTab(id)}
+            onClick={() => (id === "home" ? goHome() : setTab(id))}
             aria-current={tab === id ? "page" : undefined}
           >
             <span aria-hidden>{icon}</span>
