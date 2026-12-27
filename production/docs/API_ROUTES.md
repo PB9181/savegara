@@ -309,3 +309,9 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   set quotas/budget alerts before enabling). Category filter accepts a
   comma list (`category=dental,health`); deals list returns `totalLive`.
   Migration 009 backfills uncategorised deals into a real category by title.
+
+## Vendor improvements (27 Dec 2026)
+- `POST /vendor/offers/:id/duplicate {title?,copySlots?}` — own offer only; paused copy, claimed/price-proof reset, categories + future slots copied.
+- `GET /nexus/offers`; `POST /nexus/offers/:id/duplicate {targetVendorId?,title?,copySlots?}` — Nexus copy to same/another vendor, paused draft, vendor notified, Nexus audit.
+- `GET /vendor/analytics` also returns `daily[14]`, `weekly[8]`, `monthly[6]`, `bestSellers[]` with share, and `trends`.
+- Vendor Business UI no longer shows Nexus audit; audit remains in Nexus.
