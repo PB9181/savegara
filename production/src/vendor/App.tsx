@@ -5,6 +5,8 @@ import { Analytics, BusinessExtras, DeliverySettings } from "./Extras";
 import { PortalChangePassword, PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
 import { CONTRACT_SECTIONS, CONTRACT_VERSION } from "../shared/vendor-contract";
 import { ContractPanel } from "./ContractPanel";
+import { ClaimMessages } from "../shared/ClaimMessages";
+import { QrCode, downloadPoster } from "../shared/QrCode";
 
 type Tab = "today" | "offers" | "sales" | "money" | "business";
 
@@ -146,8 +148,18 @@ function Today() {
       {!list.length ? <p className="pt-empty">No bookings yet. When a customer claims, you get an in-app notification here in real time — customer, deal, code and balance due.</p> :
         <div className="pt-list">{list.map((o) => (
           <article className="pt-item" key={o.id}><div className="pt-flex"><strong>{o.dealTitle}</strong><span className={`pt-badge ${o.status === "redeemed" ? "" : "warn"}`}>{o.status}</span></div>
-            <p className="pt-muted">{o.customerName} · party {o.partySize} · code {o.claimCode} · {when(o.createdAt)}<br />
+            <p className="pt-muted">{o.customerName} · party {o.partySize} · code {o.claimCode} · {when(o.createdAt)}{o.slot ? ` · slot ${o.slot.date} ${o.slot.startsAt}` : ""}<br />
             {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus}</p>
+            {o.status === "pending_acceptance" && <div className="pt-flex">
+              <button className="pt-btn" onClick={async () => { try { await post(`/vendor/orders/${o.id}/accept`, {}); setMsg("Booking accepted ✓ customer entitled"); orders.reload(); } catch (e: any) { setError(e.message); } }}>Accept booking</button>
+              <button className="pt-btn-ghost" onClick={async () => {
+                const reason = window.prompt("Reason for declining (customer sees this):");
+                if (!reason) return;
+                try { await post(`/vendor/orders/${o.id}/decline`, { reason }); setMsg("Booking declined — quantity/slot restored"); orders.reload(); }
+                catch (e: any) { setError(e.message); }
+              }}>Decline</button>
+            </div>}
+            <ClaimMessages claimId={o.id} />
             {(o as any).delivery && <p className="pt-muted">🛵 {(o as any).delivery.address} · {(o as any).delivery.partner.replaceAll("_", " ")} · fee {npr((o as any).delivery.feePaisa)} · {(o as any).delivery.status}{" "}
               {["accepted", "dispatched", "delivered"].map((st) => <button key={st} className="pt-btn-ghost" onClick={async () => { await patch(`/vendor/orders/${o.id}/delivery`, { status: st }); orders.reload(); }}>{st}</button>)}</p>}
           </article>
@@ -161,7 +173,7 @@ function Today() {
   </>;
 }
 
-const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "" };
+const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: false, acceptRequired: false };
 
 function Offers() {
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
@@ -186,7 +198,7 @@ function Offers() {
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
       quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
-      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "" });
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function save(publish: boolean) {
@@ -201,7 +213,8 @@ function Offers() {
       memberPricePaisa: f.memberPrice ? toPaisa(f.memberPrice) : undefined, plusMemberOnly: f.plusOnly,
       plusEarlyAccessMinutes: parseInt(f.earlyMins) || 0,
       peakPricePaisa: f.peakPrice ? toPaisa(f.peakPrice) : undefined,
-      offPeakPricePaisa: f.offPeakPrice ? toPaisa(f.offPeakPrice) : undefined };
+      offPeakPricePaisa: f.offPeakPrice ? toPaisa(f.offPeakPrice) : undefined,
+      bookable: f.bookable, acceptRequired: f.acceptRequired };
     setBusy(true);
     try {
       const r = editing ? await patch<any>(`/vendor/offers/${editing}`, body) : await post<any>("/vendor/offers", body);
@@ -256,6 +269,11 @@ function Offers() {
           <label>Plus early access (minutes)<input type="number" min="0" value={f.earlyMins} onChange={set("earlyMins")} /></label>
         </div>
         <label className="pt-check"><input type="checkbox" checked={f.plusOnly} onChange={(e) => setF({ ...f, plusOnly: e.target.checked })} /> Plus member-only deal</label>
+        <div className="pt-flex">
+          <label className="pt-check"><input type="checkbox" checked={f.bookable} onChange={(e) => setF({ ...f, bookable: e.target.checked })} /> Bookable time slots</label>
+          <label className="pt-check"><input type="checkbox" checked={f.acceptRequired} onChange={(e) => setF({ ...f, acceptRequired: e.target.checked })} /> I accept/decline each booking</label>
+        </div>
+        <p className="pt-muted">Save offer first, then add dates/times/capacity under My offers → Time slots.</p>
         <div className="pt-row">
           <label>Peak price (NPR, optional)<input type="number" min="1" value={f.peakPrice} onChange={set("peakPrice")} /></label>
           <label>Off-peak price (NPR, optional)<input type="number" min="1" value={f.offPeakPrice} onChange={set("offPeakPrice")} /></label>
@@ -280,10 +298,72 @@ function Offers() {
           <p className="pt-muted"><s>{npr(o.normalPricePaisa)}</s> <strong>{npr(o.dealPricePaisa)}</strong> · {o.quantityLeft}/{o.quantityTotal} left · {o.paymentMode.replaceAll("_", " ")}</p>
           {o.status !== "live" && <p className="pt-alert">Not live yet — {o.pausedReason ?? "paused"}. <button className="pt-btn-ghost" onClick={() => edit(o)}>Fix</button></p>}
           <button className="pt-btn-ghost" onClick={() => edit(o)}>Edit</button>
+          <SlotManager offer={o} />
+          <Poster offer={o} />
         </article>))}</div>
         : <p className="pt-empty">No offers yet — create your first above.</p>}
     </section>
   </>;
+}
+
+function SlotManager({ offer }: { offer: Offer }) {
+  const [open, setOpen] = useState(false);
+  const [slots, setSlots] = useState<any[]>([]);
+  const [f, setF] = useState({ date: "", startsAt: "10:00", endsAt: "11:00", capacity: "4" });
+  const [msg, setMsg] = useState("");
+  const load = useCallback(async () => {
+    try { const r = await api<any>(`/vendor/offers/${offer.id}/slots`); setSlots(r.slots); }
+    catch (e: any) { setMsg(e.message); }
+  }, [offer.id]);
+  useEffect(() => { if (open) void load(); }, [open, load]);
+  return <div style={{ marginTop: 10 }}>
+    <button className="pt-btn-ghost" onClick={() => setOpen((v) => !v)}>{open ? "Hide time slots" : "🕐 Time slots"}</button>
+    {open && <div className="pt-form" style={{ marginTop: 8 }}>
+      {msg && <p className="pt-ok">{msg}</p>}
+      {slots.length ? slots.map((sl) => <p key={sl.id} className="pt-muted">
+        {sl.date} {sl.startsAt}{sl.endsAt ? `–${sl.endsAt}` : ""} · {sl.booked}/{sl.capacity} booked · {sl.capacityLeft} left{" "}
+        <button className="pt-btn-ghost" onClick={async () => {
+          const cap = window.prompt("New capacity", String(sl.capacity)); if (!cap) return;
+          try { await patch(`/vendor/offers/${offer.id}/slots/${sl.id}`, { capacity: parseInt(cap) }); load(); }
+          catch (e: any) { setMsg(e.message); }
+        }}>Capacity</button>
+        <button className="pt-btn-ghost" onClick={async () => {
+          try { await api(`/vendor/offers/${offer.id}/slots/${sl.id}`, { method: "DELETE" }); load(); }
+          catch (e: any) { setMsg(e.message); }
+        }}>Delete</button>
+      </p>) : <p className="pt-empty">No slots yet.</p>}
+      <div className="pt-row">
+        <label>Date<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+        <label>Starts<input type="time" value={f.startsAt} onChange={(e) => setF({ ...f, startsAt: e.target.value })} /></label>
+        <label>Ends<input type="time" value={f.endsAt} onChange={(e) => setF({ ...f, endsAt: e.target.value })} /></label>
+        <label>Capacity<input type="number" min="1" value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value })} /></label>
+      </div>
+      <button className="pt-btn" onClick={async () => {
+        try {
+          await post(`/vendor/offers/${offer.id}/slots`, { date: f.date, startsAt: f.startsAt,
+            endsAt: f.endsAt || undefined, capacity: parseInt(f.capacity) || 0 });
+          setMsg("Slot added ✓ customers can book it"); load();
+        } catch (e: any) { setMsg(e.message); }
+      }}>Add slot</button>
+    </div>}
+  </div>;
+}
+
+function Poster({ offer }: { offer: Offer }) {
+  const [open, setOpen] = useState(false);
+  const url = `${window.location.origin}/?deal=${offer.id}`;
+  return <div style={{ marginTop: 8 }}>
+    <button className="pt-btn-ghost" onClick={() => setOpen((v) => !v)}>{open ? "Hide QR poster" : "QR poster"}</button>
+    {open && <div style={{ textAlign: "center", padding: 16, border: "1px solid #d9e2dc", borderRadius: 16, marginTop: 8 }}>
+      <h3>SaveGara</h3><p><strong>{offer.title}</strong></p>
+      <p>{npr(offer.dealPricePaisa)} <s>{npr(offer.normalPricePaisa)}</s></p>
+      <QrCode value={url} size={220} label={`Scan to open ${offer.title}`} />
+      <p className="pt-muted">Scan to grab this deal<br />{url}</p>
+      <button className="pt-btn" onClick={() => void downloadPoster({
+        title: offer.title, businessName: offer.vendorName ?? "SaveGara vendor",
+        priceText: npr(offer.dealPricePaisa), url })}>Download printable poster PNG</button>
+    </div>}
+  </div>;
 }
 
 function Money() {
