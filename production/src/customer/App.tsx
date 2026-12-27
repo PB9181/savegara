@@ -96,7 +96,10 @@ function ScrollRail({ className, ariaLabel, children }: {
     return () => window.removeEventListener("resize", update);
   });
   const nudge = (dir: 1 | -1) =>
-    ref.current?.scrollBy({ left: dir * Math.max(240, ref.current.clientWidth * 0.7), behavior: "smooth" });
+    ref.current?.scrollBy({
+      left: dir * Math.max(240, ref.current.clientWidth * 0.7),
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
   return (
     <div className="sg-rail-wrap">
       {canLeft && (
@@ -112,6 +115,29 @@ function ScrollRail({ className, ariaLabel, children }: {
       )}
     </div>
   );
+}
+
+/** Tasteful fade-in when a section enters the viewport. Falls back to
+ *  visible immediately without IntersectionObserver / reduced motion. */
+function Reveal({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined" ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => { if (entries.some((e) => e.isIntersecting)) { setVisible(true); io.disconnect(); } },
+      { threshold: 0.08, rootMargin: "0px 0px -40px 0px" },
+    );
+    io.observe(el);
+    const fallback = window.setTimeout(() => setVisible(true), 1200);
+    return () => { io.disconnect(); window.clearTimeout(fallback); };
+  }, []);
+  return <div ref={ref} className={visible ? "sg-reveal is-visible" : "sg-reveal"}>{children}</div>;
 }
 
 export default function App() {
@@ -419,6 +445,15 @@ export default function App() {
             </button>
           </ScrollRail>
 
+          <div className="sg-section-head">
+            <div>
+              <h2 className="sg-section-title">Browse categories</h2>
+              <p className="sg-section-sub">Grocery, food, beauty, travel and more — tap to filter.</p>
+            </div>
+            <button type="button" className="sg-view-all" onClick={() => setTab("categories")}>
+              View All Categories →
+            </button>
+          </div>
           <ScrollRail className="sg-cat-tiles" ariaLabel="Categories">
             {(apiCats.length
               ? [{ slug: "all", label: "All", icon: "🎟️" },
@@ -438,7 +473,7 @@ export default function App() {
           </ScrollRail>
 
           {tab === "home" && (
-            <section aria-label="Curated collections">
+            <Reveal><section aria-label="Curated collections">
               <div className="sg-section-head">
                 <div>
                   <h2 className="sg-section-title">Collections for today</h2>
@@ -467,7 +502,7 @@ export default function App() {
                   <span>Claim before everyone else</span>
                 </button>
               </div>
-            </section>
+            </section></Reveal>
           )}
 
           <div className="sg-filter-grid" aria-label="More filters">
@@ -495,6 +530,10 @@ export default function App() {
                   : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}
                   {category !== "all" && <> · <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button></>}</p>
               </div>
+              <button type="button" className="sg-view-all"
+                onClick={() => { setCategory("all"); setSearch(""); setTab("deals"); }}>
+                View All Deals →
+              </button>
             </div>
             {result === null ? (
               <div className="sg-deal-grid" aria-label="Loading deals">
@@ -532,44 +571,56 @@ export default function App() {
           </section>
 
           {tab === "home" && rails.biggest.length > 0 && (
-            <section aria-label="Biggest discounts">
+            <Reveal><section aria-label="Biggest discounts">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">🔥 Biggest discounts</h2>
                 <p className="sg-section-sub">Highest % off right now, calculated from real prices.</p>
-              </div></div>
-              <div className="sg-deal-grid">{rails.biggest.map((deal) => (
+              </div>
+              <button type="button" className="sg-view-all"
+                onClick={() => { setSort("discount"); setCategory("all"); setTab("deals"); }}>
+                View All Deals →
+              </button></div>
+              <ScrollRail className="sg-deal-rail" ariaLabel="Biggest discounts">{rails.biggest.map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
-              </div>
-            </section>
+              </ScrollRail>
+            </section></Reveal>
           )}
           {tab === "home" && rails.flash.length > 0 && (
-            <section aria-label="Flash deals">
+            <Reveal><section aria-label="Flash deals">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">⚡ Flash deals</h2>
                 <p className="sg-section-sub">Short window, countdown running — when it's gone, it's gone.</p>
-              </div></div>
-              <div className="sg-deal-grid">{rails.flash.map((deal) => (
+              </div>
+              <button type="button" className="sg-view-all"
+                onClick={() => { setSort("ending"); setCategory("all"); setTab("deals"); }}>
+                View All Deals →
+              </button></div>
+              <ScrollRail className="sg-deal-rail" ariaLabel="Flash deals">{rails.flash.map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
-              </div>
-            </section>
+              </ScrollRail>
+            </section></Reveal>
           )}
           {tab === "home" && rails.recommended.length > 0 && (
-            <section aria-label="Recommended for you">
+            <Reveal><section aria-label="Recommended for you">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">✨ {recommended.personalised ? "Recommended for you" : "You may like"}</h2>
                 <p className="sg-section-sub">{recommended.personalised
                   ? "From categories you saved or claimed." : "Biggest discounts and popular deals."}</p>
-              </div></div>
-              <div className="sg-deal-grid">{rails.recommended.slice(0, 6).map((deal) => (
+              </div>
+              <button type="button" className="sg-view-all"
+                onClick={() => { setCategory("all"); setTab("deals"); }}>
+                View All Deals →
+              </button></div>
+              <ScrollRail className="sg-deal-rail" ariaLabel="Recommended deals">{rails.recommended.slice(0, 6).map((deal) => (
                 <div key={deal.id}>{deal.reason && <p className="sg-muted">{deal.reason}</p>}
                   <DealCard deal={deal} saved={saved.has(deal.id)}
                     onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} /></div>))}
-              </div>
-            </section>
+              </ScrollRail>
+            </section></Reveal>
           )}
-          <section className="sg-panel">
+          <Reveal><section className="sg-panel">
             <h2>How it works</h2>
             <ol className="sg-steps">
               <li>Find a deal near you</li>
@@ -577,9 +628,9 @@ export default function App() {
               <li>Get your code in Wallet</li>
               <li>Show code, save money</li>
             </ol>
-          </section>
+          </section></Reveal>
 
-          <section className="sg-plus-band">
+          <Reveal><section className="sg-plus-band">
             <h2>⭐ SaveGara Plus</h2>
             <p>
               Deals sabai bhanda agadi — members get early access, member-only
@@ -589,7 +640,7 @@ export default function App() {
             <button className="sg-btn-primary" onClick={() => setTab("rewards")}>
               See Plus &amp; Rewards
             </button>
-          </section>
+          </section></Reveal>
           <Community user={user} onNeedAuth={() => setTab("profile")} />
           <LandingInfo onVendor={goVendor} onPlus={() => setTab("rewards")}
             onCategory={(slug) => { setCategory(slug); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
