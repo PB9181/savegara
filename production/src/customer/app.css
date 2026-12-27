@@ -944,3 +944,87 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-search button { background: var(--sg-brand); color: #fff; }
 .sg-search button:hover { background: var(--sg-brand-deep); }
 .sg-error { color: var(--sg-danger); border-color: #E5B8B2; background: #FDF1F0; }
+
+/* ---------- recommended layout (27 Dec 2026) ----------
+   Landing: compact 4-card rows, featured deal, category carousels.
+   Detail: gallery/info column + sticky buy box, FAQ, related rails.
+   Colours unchanged (indigo/lavender system). */
+.sg-deal-grid { grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.sg-deal-grid .sg-deal-card { max-width: none; }
+.sg-deal-card { border-radius: 16px; }
+.sg-deal-media { aspect-ratio: 4/3; }
+.sg-deal-body { padding: 13px 14px 14px; gap: 5px; }
+.sg-deal-body h3 { font-size: 15.5px; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; min-height: 2.6em; }
+.sg-deal-vendor { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-price-row strong { font-size: 20px; }
+.sg-deal-meta { font-size: 12.5px; }
+.sg-deal-rail { grid-auto-columns: minmax(230px, 272px); gap: 16px; }
+.sg-see-all { text-align: center; margin: 20px 0 4px; }
+@media (max-width: 1024px) { .sg-deal-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 760px) {
+  .sg-deal-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .sg-deal-body h3 { font-size: 14px; }
+  .sg-price-row strong { font-size: 17px; }
+  .sg-save-amt { display: none; }
+  .sg-deal-rail { grid-auto-columns: minmax(200px, 72vw); }
+}
+.sg-featured { display: grid; grid-template-columns: 1.25fr 1fr; background: #fff;
+  border: 1px solid var(--sg-border); border-radius: 20px; overflow: hidden;
+  box-shadow: var(--sg-shadow-card); margin-top: 16px; }
+.sg-featured-media { position: relative; min-height: 280px; background: var(--sg-bg);
+  display: grid; place-items: center; }
+.sg-featured-media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sg-featured-body { padding: clamp(20px, 3vw, 34px); display: flex; flex-direction: column;
+  gap: 10px; justify-content: center; align-items: flex-start; }
+.sg-featured-body h3 { margin: 0; font-size: clamp(22px, 2.6vw, 30px); line-height: 1.2;
+  letter-spacing: -.02em; color: var(--sg-brand); }
+.sg-featured-desc { margin: 0; color: var(--sg-text-muted); line-height: 1.55;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 760px) {
+  .sg-featured { grid-template-columns: 1fr; }
+  .sg-featured-media { min-height: 200px; }
+}
+
+/* Deal detail */
+.sg-sheet-wide { max-width: 1080px; }
+.sg-breadcrumb { margin: 0 44px 14px 0; color: var(--sg-text-muted); font-size: 13.5px; font-weight: 600; }
+.sg-breadcrumb button { border: 0; background: none; padding: 0; font: inherit;
+  color: var(--sg-brand); cursor: pointer; }
+.sg-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 28px; align-items: start; }
+.sg-detail-main { min-width: 0; }
+.sg-detail-main h2 { margin: 6px 0 4px; font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: -.02em; color: var(--sg-brand); }
+.sg-detail-main h3 { margin: 24px 0 8px; color: var(--sg-brand); }
+.sg-detail-main p { line-height: 1.6; }
+.sg-inclusions { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.sg-inclusions ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.sg-inclusions li { line-height: 1.45; }
+.sg-faqs details { border: 1px solid var(--sg-border); border-radius: 14px;
+  padding: 13px 16px; margin-bottom: 9px; background: #fff; }
+.sg-faqs summary { cursor: pointer; font-weight: 700; color: var(--sg-brand); }
+.sg-faqs p { margin: 9px 0 2px; color: var(--sg-text-muted); }
+.sg-buy-box { position: sticky; top: 14px; background: var(--sg-bg);
+  border: 1px solid var(--sg-border); border-radius: 20px; padding: 20px;
+  display: flex; flex-direction: column; gap: 10px; }
+.sg-buy-box h3 { margin: 8px 0 2px; color: var(--sg-brand); }
+.sg-buy-box .sg-price-row strong { font-size: 30px; }
+.sg-buy-cta { width: 100%; padding: 15px 20px; font-size: 16px; }
+.sg-slot-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.sg-guarantee { font-size: 13px; border-top: 1px solid var(--sg-border); padding-top: 12px; }
+.sg-mobile-buybar { display: none; }
+@media (max-width: 900px) {
+  .sg-detail-layout { grid-template-columns: 1fr; }
+  .sg-buy-box { position: static; }
+  .sg-inclusions { grid-template-columns: 1fr; }
+  .sg-sheet-wide { padding-bottom: 96px; }
+  .sg-mobile-buybar { display: flex; position: sticky; bottom: 0; z-index: 5;
+    align-items: center; justify-content: space-between; gap: 14px;
+    background: #fff; border-top: 1px solid var(--sg-border);
+    margin: 18px -26px -26px; padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); }
+  .sg-mobile-buybar strong { font-size: 20px; color: var(--sg-brand); }
+  .sg-mobile-buybar s { color: var(--sg-text-muted); }
+  .sg-mobile-buybar small { display: block; color: var(--sg-text-muted); font-weight: 600; }
+  .sg-mobile-buybar .sg-btn-grab { padding: 13px 22px; white-space: nowrap; }
+}

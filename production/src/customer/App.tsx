@@ -46,6 +46,7 @@ import { ClaimMessages } from "../shared/ClaimMessages";
 import { AddressBook, Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
+import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
 
 type Tab = "home" | "deals" | "nearby" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -333,6 +334,10 @@ export default function App() {
   const filtersActive = Boolean(search) || category !== "all" || deliveryOnly || plusOnly ||
     Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
     bookableOnly || Boolean(endingHours);
+  const featured = tab === "home" && !filtersActive && deals.length >= 4
+    ? (biggest[0] ?? deals[0]) : null;
+  const homeGrid = homeGridDeals(deals, featured?.id ?? null);
+  const categoryRails = tab === "home" && !filtersActive ? groupCategoryRails(deals) : [];
   const rails = planRails({
     filtersActive,
     sortIsDefault: sort === "trending",
@@ -566,6 +571,34 @@ export default function App() {
               <button className="sg-btn-ghost" onClick={() => { setArea(""); setMaxPrice(""); setMinDiscount(""); setPaymentMode(""); setBookableOnly(false); setEndingHours(""); }}>Clear filters</button>}
           </div>
 
+          {featured && (
+            <Reveal><section aria-label="Featured deal">
+              <div className="sg-section-head"><div>
+                <h2 className="sg-section-title">⭐ Featured deal</h2>
+                <p className="sg-section-sub">Our pick right now — biggest saving, verified code.</p>
+              </div></div>
+              <article className="sg-featured">
+                <div className="sg-featured-media">
+                  {(featured.photoUrl || featured.imageUrl)
+                    ? <img src={featured.photoUrl || featured.imageUrl} alt={featured.title} />
+                    : <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>}
+                  {discountPct(featured) > 0 && <span className="sg-off-badge">{discountPct(featured)}% OFF</span>}
+                </div>
+                <div className="sg-featured-body">
+                  <p className="sg-deal-vendor">{featured.vendorName}{featured.area ? ` · 📍 ${featured.area}` : ""}
+                    {featured.rating ? <> · <span className="sg-rating">★ {featured.rating}</span> ({featured.reviewCount ?? 0})</> : ""}</p>
+                  <h3>{featured.title}</h3>
+                  {featured.description && <p className="sg-featured-desc">{featured.description}</p>}
+                  <p className="sg-price-row"><s>{formatNpr(featured.normalPricePaisa)}</s>{" "}
+                    <strong>{formatNpr(featured.dealPricePaisa)}</strong>
+                    <span className="sg-save-amt">You save {formatNpr(featured.normalPricePaisa - featured.dealPricePaisa)}</span></p>
+                  <p className="sg-deal-meta"><span className={featured.quantityLeft <= 5 ? "sg-urgent" : undefined}>{featured.quantityLeft} left</span>
+                    {featured.expiresAt ? <> · <Countdown expiresAt={featured.expiresAt} /></> : ""}</p>
+                  <button className="sg-btn-grab" onClick={() => void openDeal(featured)}>Grab this deal</button>
+                </div>
+              </article>
+            </section></Reveal>
+          )}
           <section aria-label="Deals" id="sg-deals">
             <div className="sg-section-head">
               <div>
@@ -605,8 +638,9 @@ export default function App() {
                 </>)}
               </div>
             ) : (
+              <>
               <div className="sg-deal-grid">
-                {deals.map((deal) => (
+                {(tab === "home" && !filtersActive ? homeGrid.visible : deals).map((deal) => (
                   <DealCard
                     key={deal.id}
                     deal={deal}
@@ -616,6 +650,13 @@ export default function App() {
                   />
                 ))}
               </div>
+              {tab === "home" && !filtersActive && homeGrid.hiddenCount > 0 && (
+                <p className="sg-see-all"><button type="button" className="sg-view-all"
+                  onClick={() => { setCategory("all"); setSearch(""); setTab("deals"); }}>
+                  See all {result.totalLive ?? deals.length} deals →
+                </button></p>
+              )}
+              </>
             )}
           </section>
 
@@ -669,6 +710,23 @@ export default function App() {
               </ScrollRail>
             </section></Reveal>
           )}
+          {categoryRails.map((rail) => (
+            <Reveal key={rail.slug}><section aria-label={`${CATEGORIES.find((c) => c.slug === rail.slug)?.label ?? rail.slug} deals`}>
+              <div className="sg-section-head"><div>
+                <h2 className="sg-section-title">{CATEGORIES.find((c) => c.slug === rail.slug)?.icon ?? "🎟️"}{" "}
+                  {CATEGORIES.find((c) => c.slug === rail.slug)?.label ?? rail.slug}</h2>
+                <p className="sg-section-sub">More in this category — swipe or use the arrows.</p>
+              </div>
+              <button type="button" className="sg-view-all"
+                onClick={() => { setCategory(rail.slug); setTab("deals"); }}>
+                View All →
+              </button></div>
+              <ScrollRail className="sg-deal-rail" ariaLabel={`${rail.slug} deals`}>{rail.deals.map((deal) => (
+                <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
+                  onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
+              </ScrollRail>
+            </section></Reveal>
+          ))}
           {tab === "home" && (<>
           <Reveal><section className="sg-panel">
             <h2>How it works</h2>
@@ -871,6 +929,9 @@ export default function App() {
           onClose={() => setSelected(null)}
           onClaimed={onClaimed}
           onGoWallet={() => { setSelected(null); setTab("wallet"); }}
+          saved={saved}
+          onToggleSave={toggleSave}
+          onOpenDeal={(d) => void openDeal(d)}
         />
       )}
 
@@ -1301,7 +1362,7 @@ function OpeningHours({ deal }: { deal: Deal }) {
 }
 
 function DealDetail({
-  deal, user, onUser, onClose, onClaimed, onGoWallet,
+  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal,
 }: {
   deal: Deal;
   user: Customer | null;
@@ -1309,6 +1370,9 @@ function DealDetail({
   onClose: () => void;
   onClaimed: () => void;
   onGoWallet: () => void;
+  saved: Set<string>;
+  onToggleSave: (d: Deal) => void;
+  onOpenDeal: (d: Deal) => void;
 }) {
   const [slotId, setSlotId] = useState<string | null>(null);
   const [step, setStep] = useState<"detail" | "auth" | "otp" | "done">("detail");
@@ -1325,6 +1389,15 @@ function DealDetail({
   const [dSpeed, setDSpeed] = useState("standard");
   const [quote, setQuote] = useState<any>(null);
   const [usePoints, setUsePoints] = useState(false);
+  const [related, setRelated] = useState<Deal[]>([]);
+  useEffect(() => {
+    setStep("detail"); setSlotId(null); setClaim(null); setError("");
+    const slug = deal.categories?.[0] ?? deal.category;
+    if (!slug || slug === "all") { setRelated([]); return; }
+    fetchDealsApi({ category: slug, sort: "discount" })
+      .then((r) => setRelated(r.deals.filter((d) => d.id !== deal.id).slice(0, 8)))
+      .catch(() => setRelated([]));
+  }, [deal.id]);
   const pointsBalance = user?.pointsBalance ?? 0;
   const maxPointsDiscount = Math.floor(deal.dealPricePaisa * 0.2 / 1000) * 1000;
   const pointsDiscount = usePoints
@@ -1333,6 +1406,21 @@ function DealDetail({
   const slots = deal.bookableSlots ?? [];
   const needsSlot = slots.length > 0;
   const needsVerified = deal.paymentMode !== "pay_at_venue";
+  const inclusions = parseInclusions(deal.terms);
+  const faqs = buildDealFaqs({
+    paymentMode: deal.paymentMode,
+    priceText: formatNpr(deal.dealPricePaisa),
+    normalPriceText: formatNpr(deal.normalPricePaisa),
+    quantityLeft: deal.quantityLeft,
+    expiresText: deal.expiresAt ? `ends ${new Date(deal.expiresAt).toLocaleDateString()}` : undefined,
+    hasSlots: needsSlot,
+    acceptRequired: deal.acceptRequired,
+    deliveryAvailable: deal.deliveryAvailable,
+    cancellationPolicy: deal.cancellationPolicy,
+    vendorName: deal.vendorName,
+  });
+  const moreFromVendor = related.filter((d) => d.vendorName === deal.vendorName);
+  const similar = related.filter((d) => d.vendorName !== deal.vendorName);
 
   const doClaim = async () => {
     setError(""); setBusy(true);
@@ -1361,7 +1449,8 @@ function DealDetail({
   const grab = (u: Customer | null) => {
     setError("");
     if (needsSlot && !slotId) {
-      setError("Pick a time slot first — tap one of the times above.");
+      setError("Pick a time slot first — tap one of the times in the buy box.");
+      document.getElementById("sg-buy-box")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     if (!u) { setStep("auth"); return; }
@@ -1369,156 +1458,230 @@ function DealDetail({
     void doClaim();
   };
 
+  const grabLabel = busy
+    ? "Claiming…"
+    : !user
+      ? "Grab deal — create free account"
+      : needsVerified && !user.mobileVerified
+        ? "Grab deal — verify mobile to claim"
+        : "Grab deal — get my code";
+
   return (
     <div className="sg-sheet-backdrop" role="dialog" aria-modal="true" aria-label={deal.title}>
-      <div className="sg-sheet">
+      <div className="sg-sheet sg-sheet-wide">
         <button className="sg-sheet-close" onClick={onClose} aria-label="Close">✕</button>
-        <DealMedia deal={deal} />
-        <h2>{deal.title}</h2>
-        <p className="sg-muted">{deal.vendorName} · {deal.address?.formatted || `${deal.area}, ${deal.city}`}
-          {deal.address?.landmark ? ` · near ${deal.address.landmark}` : ""}
-          {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></>}</p>
-        <p className="sg-price-row">
-          <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
-          <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
-          <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>
+        <p className="sg-breadcrumb">
+          <button onClick={onClose}>Deals</button> ›{" "}
+          {CATEGORIES.find((c) => c.slug === (deal.categories?.[0] ?? deal.category))?.label ?? "Deal"} ›{" "}
+          <span>{deal.vendorName}</span>
         </p>
-        {deal.priceProof?.status === "verified" && <p><span className="sg-off-badge inline">✓ Price proof verified by SaveGara</span></p>}
-        {deal.priceProof?.status === "attested" && <p className="sg-muted">Normal price attested by vendor{deal.priceProof.source ? ` (${deal.priceProof.source.replace("_", " ")})` : ""} — SaveGara verification pending.</p>}
-        <OpeningHours deal={deal} />
-        <p>
-          {deal.quantityLeft} of {deal.quantityTotal} left ·{" "}
-          {deal.paymentMode === "pay_at_venue"
-            ? "Pay at venue — claim with your free account, no subscription needed"
-            : "Money passes through SaveGara first; vendor is paid after redemption"}
-        </p>
-
-        {step === "done" && claim ? (
-          <div className="sg-form">
-            <p><strong>🎉 Offer accepted — you're entitled.</strong></p>
-            <p className="sg-muted">Show this code at {deal.vendorName}:</p>
-            <p className="sg-claim-code">{claim.claimCode}</p>
-            <p>
-              {claim.paymentMode === "pay_at_venue"
-                ? `Pay ${formatNpr(claim.balanceDuePaisa)} at the venue.`
-                : `Balance due ${formatNpr(claim.balanceDuePaisa)}.`}
-              {claim.pointsRedeemed ? ` ${claim.pointsRedeemed} points redeemed (-${formatNpr(claim.pointsDiscountPaisa ?? 0)}).` : ""}
-              {claim.quantityLeft != null ? ` ${claim.quantityLeft} left after your claim.` : ""}
-            </p>
-            <button className="sg-btn-grab" onClick={onGoWallet}>View in Wallet</button>
-            <button className="sg-btn-ghost" onClick={onClose}>Keep browsing</button>
-          </div>
-        ) : step === "auth" ? (
-          <>
-            <h3>One quick account, then your code</h3>
-            <p className="sg-muted">
-              Free account keeps limited deals fair — one active claim per deal.
-              No subscription needed for this deal.
-            </p>
-            {error && <p className="sg-error" role="alert">{error}</p>}
-            <AuthForm
-              onDone={(u) => {
-                onUser(u);
-                if (needsVerified && !u.mobileVerified) setStep("otp");
-                else void doClaim();
-              }}
-            />
-            <button className="sg-btn-ghost" onClick={() => setStep("detail")}>Back to deal</button>
-          </>
-        ) : step === "otp" && user ? (
-          <>
-            <h3>Verify mobile to claim</h3>
-            {error && <p className="sg-error" role="alert">{error}</p>}
-            <OtpVerify
-              user={user}
-              actionLabel="Verify & claim deal"
-              onVerified={(u) => { onUser(u); void doClaim(); }}
-            />
-            <button className="sg-btn-ghost" onClick={() => setStep("detail")}>Back to deal</button>
-          </>
-        ) : (
-          <>
-            {needsSlot && (
-              <>
-                <h3>Pick a time slot</h3>
-                <div className="sg-chip-rail">
-                  {slots.map((s) => (
-                    <button
-                      key={s.id}
-                      disabled={s.capacityLeft <= 0}
-                      className={slotId === s.id ? "sg-chip active" : "sg-chip"}
-                      onClick={() => setSlotId(s.id)}
-                    >
-                      {s.label}{s.capacityLeft <= 0 ? " · FULL" : ` · ${s.capacityLeft} left`}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {deal.deliveryAvailable && (
-              <div className="sg-form">
-                <h3>Visit or delivery?</h3>
-                <div className="sg-row">
-                  {deal.deliveryMode !== "delivery" && <button className={fulfillment === "visit" ? "sg-chip active" : "sg-chip"} onClick={() => setFulfillment("visit")}>Visit venue</button>}
-                  <button className={fulfillment === "delivery" ? "sg-chip active" : "sg-chip"} onClick={() => setFulfillment("delivery")}>🛵 Delivery</button>
-                </div>
-                {fulfillment === "delivery" && <>
-                  {savedAddrs.length > 0 && <label>Saved address (pin + landmark)<select value={dAddressId}
-                    onChange={(e) => { setDAddressId(e.target.value);
-                      const a = savedAddrs.find((x) => x.id === e.target.value);
-                      if (a) setDAddress(a.formatted); }}>
-                    <option value="">Type address instead…</option>
-                    {savedAddrs.map((a) => <option key={a.id} value={a.id}>{a.label} — {a.formatted}</option>)}
-                  </select></label>}
-                  <label>Delivery address<input value={dAddress} onChange={(e) => { setDAddress(e.target.value); setDAddressId(""); }} placeholder="Tole, area, ward, landmark (no postcode needed)" /></label>
-                  <div className="sg-row">
-                    <label>Distance (km)<input type="number" min="0.5" step="0.5" value={dKm} onChange={(e) => setDKm(e.target.value)} /></label>
-                    <label>Rider<select value={dPartner} onChange={(e) => setDPartner(e.target.value)}>
-                      <option value="cheapest">Cheapest</option><option value="pathao">Pathao</option>
-                      <option value="indrive">inDrive</option><option value="business_rider">Business rider</option></select></label>
-                    <label>Speed<select value={dSpeed} onChange={(e) => setDSpeed(e.target.value)}>
-                      <option value="standard">Standard</option><option value="express">Express</option></select></label>
-                  </div>
-                  <button className="sg-btn-primary" onClick={async () => {
-                    try { setQuote((await deliveryQuote(deal.id, parseFloat(dKm) || 1, dPartner, dSpeed)).quote); }
-                    catch (e) { setError(e instanceof Error ? e.message : "Quote failed"); }
-                  }}>Estimate delivery fee</button>
-                  {quote && <p className="sg-banner">{quote.partner.replaceAll("_", " ")} · {quote.feePaisa === 0 ? "FREE delivery" : formatNpr(quote.feePaisa)} · ~{quote.etaMinutes} min{quote.peak ? " · peak hour" : ""}<br /><span className="sg-muted">{quote.note}</span></p>}
-                </>}
+        <div className="sg-detail-layout">
+          <div className="sg-detail-main">
+            <DealMedia deal={deal} />
+            <h2>{deal.title}</h2>
+            <p className="sg-muted">{deal.vendorName} · {deal.address?.formatted || `${deal.area}, ${deal.city}`}
+              {deal.address?.landmark ? ` · near ${deal.address.landmark}` : ""}
+              {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></>}
+              {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} reviews)</> : ""}</p>
+            {deal.description && (<><h3>About this deal</h3><p>{deal.description}</p></>)}
+            {(inclusions.included.length > 0 || inclusions.excluded.length > 0) && (
+              <div className="sg-inclusions">
+                {inclusions.included.length > 0 && (
+                  <div><h3>What's included</h3>
+                    <ul>{inclusions.included.map((x) => <li key={x}>✓ {x}</li>)}</ul></div>
+                )}
+                {inclusions.excluded.length > 0 && (
+                  <div><h3>Not included</h3>
+                    <ul>{inclusions.excluded.map((x) => <li key={x}>✕ {x}</li>)}</ul></div>
+                )}
               </div>
             )}
-            {deal.terms && (<><h3>Terms / inclusions</h3><p>{deal.terms}</p></>)}
             {deal.redemptionMethod && (<><h3>How to redeem</h3><p>{deal.redemptionMethod}</p></>)}
+            <h3>Where &amp; when</h3>
+            <p className="sg-muted">{deal.address?.formatted || `${deal.area}, ${deal.city}`}
+              {deal.address?.plusCode ? ` · Plus Code ${deal.address.plusCode}` : ""}
+              {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Open directions ↗</a></>}</p>
+            <OpeningHours deal={deal} />
             <DealReviews dealId={deal.id} />
-            {user && pointsBalance >= 100 && maxPointsDiscount > 0 && (
-              <label className="sg-check" style={{ display: "flex", gap: 8, alignItems: "center", margin: "10px 0" }}>
-                <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
-                <span>Use points: {pointsBalance} pts available
-                  {usePoints && pointsDiscount > 0
-                    ? ` — ${pointsDiscount / 10} pts = ${formatNpr(pointsDiscount)} off (max 20%, vendor paid in full)`
-                    : " (100 pts = NPR 10 off, max 20%)"}</span>
-              </label>
+            <h3>Questions</h3>
+            <div className="sg-faqs">
+              {faqs.map((f) => (
+                <details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>
+              ))}
+            </div>
+            {moreFromVendor.length > 0 && (
+              <section aria-label="More from this vendor">
+                <h3>More from {deal.vendorName}</h3>
+                <ScrollRail className="sg-deal-rail" ariaLabel="More from this vendor">
+                  {moreFromVendor.map((d) => (
+                    <DealCard key={d.id} deal={d} saved={saved.has(d.id)}
+                      onToggleSave={() => onToggleSave(d)} onOpen={() => onOpenDeal(d)} />))}
+                </ScrollRail>
+              </section>
             )}
+            {similar.length > 0 && (
+              <section aria-label="Similar deals">
+                <h3>Similar deals you may like</h3>
+                <ScrollRail className="sg-deal-rail" ariaLabel="Similar deals">
+                  {similar.map((d) => (
+                    <DealCard key={d.id} deal={d} saved={saved.has(d.id)}
+                      onToggleSave={() => onToggleSave(d)} onOpen={() => onOpenDeal(d)} />))}
+                </ScrollRail>
+              </section>
+            )}
+          </div>
+
+          <aside className="sg-buy-box" id="sg-buy-box" aria-label="Buy this deal">
+            <p className="sg-price-row">
+              <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
+              <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
+              <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>
+            </p>
+            <p className="sg-save-amt">You save {formatNpr(deal.normalPricePaisa - deal.dealPricePaisa)}</p>
+            {deal.priceProof?.status === "verified" && <p><span className="sg-off-badge inline">✓ Price proof verified by SaveGara</span></p>}
+            {deal.priceProof?.status === "attested" && <p className="sg-muted">Normal price attested by vendor{deal.priceProof.source ? ` (${deal.priceProof.source.replace("_", " ")})` : ""} — SaveGara verification pending.</p>}
+            <p className="sg-deal-meta">
+              <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{deal.quantityLeft} of {deal.quantityTotal} left</span>
+              {deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
+            </p>
             <p className="sg-muted">
-              Purchase Guarantee: if the vendor dishonours this deal, SaveGara
+              {deal.paymentMode === "pay_at_venue"
+                ? "Pay at venue — claim with your free account, no subscription needed"
+                : "Money passes through SaveGara first; vendor is paid after redemption"}
+            </p>
+
+            {step === "done" && claim ? (
+              <div className="sg-form">
+                <p><strong>🎉 Offer accepted — you're entitled.</strong></p>
+                <p className="sg-muted">Show this code at {deal.vendorName}:</p>
+                <p className="sg-claim-code">{claim.claimCode}</p>
+                <p>
+                  {claim.paymentMode === "pay_at_venue"
+                    ? `Pay ${formatNpr(claim.balanceDuePaisa)} at the venue.`
+                    : `Balance due ${formatNpr(claim.balanceDuePaisa)}.`}
+                  {claim.pointsRedeemed ? ` ${claim.pointsRedeemed} points redeemed (-${formatNpr(claim.pointsDiscountPaisa ?? 0)}).` : ""}
+                  {claim.quantityLeft != null ? ` ${claim.quantityLeft} left after your claim.` : ""}
+                </p>
+                <button className="sg-btn-grab" onClick={onGoWallet}>View in Wallet</button>
+                <button className="sg-btn-ghost" onClick={onClose}>Keep browsing</button>
+              </div>
+            ) : step === "auth" ? (
+              <>
+                <h3>One quick account, then your code</h3>
+                <p className="sg-muted">
+                  Free account keeps limited deals fair — one active claim per deal.
+                  No subscription needed for this deal.
+                </p>
+                {error && <p className="sg-error" role="alert">{error}</p>}
+                <AuthForm
+                  onDone={(u) => {
+                    onUser(u);
+                    if (needsVerified && !u.mobileVerified) setStep("otp");
+                    else void doClaim();
+                  }}
+                />
+                <button className="sg-btn-ghost" onClick={() => setStep("detail")}>Back to deal</button>
+              </>
+            ) : step === "otp" && user ? (
+              <>
+                <h3>Verify mobile to claim</h3>
+                {error && <p className="sg-error" role="alert">{error}</p>}
+                <OtpVerify
+                  user={user}
+                  actionLabel="Verify & claim deal"
+                  onVerified={(u) => { onUser(u); void doClaim(); }}
+                />
+                <button className="sg-btn-ghost" onClick={() => setStep("detail")}>Back to deal</button>
+              </>
+            ) : (
+              <>
+                {needsSlot && (
+                  <>
+                    <h3>Pick a time slot</h3>
+                    <div className="sg-slot-grid">
+                      {slots.map((s) => (
+                        <button
+                          key={s.id}
+                          disabled={s.capacityLeft <= 0}
+                          className={slotId === s.id ? "sg-chip active" : "sg-chip"}
+                          aria-pressed={slotId === s.id}
+                          onClick={() => setSlotId(s.id)}
+                        >
+                          {s.label}{s.capacityLeft <= 0 ? " · FULL" : ` · ${s.capacityLeft} left`}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {deal.deliveryAvailable && (
+                  <div className="sg-form">
+                    <h3>Visit or delivery?</h3>
+                    <div className="sg-row">
+                      {deal.deliveryMode !== "delivery" && <button className={fulfillment === "visit" ? "sg-chip active" : "sg-chip"} onClick={() => setFulfillment("visit")}>Visit venue</button>}
+                      <button className={fulfillment === "delivery" ? "sg-chip active" : "sg-chip"} onClick={() => setFulfillment("delivery")}>🛵 Delivery</button>
+                    </div>
+                    {fulfillment === "delivery" && <>
+                      {savedAddrs.length > 0 && <label>Saved address (pin + landmark)<select value={dAddressId}
+                        onChange={(e) => { setDAddressId(e.target.value);
+                          const a = savedAddrs.find((x) => x.id === e.target.value);
+                          if (a) setDAddress(a.formatted); }}>
+                        <option value="">Type address instead…</option>
+                        {savedAddrs.map((a) => <option key={a.id} value={a.id}>{a.label} — {a.formatted}</option>)}
+                      </select></label>}
+                      <label>Delivery address<input value={dAddress} onChange={(e) => { setDAddress(e.target.value); setDAddressId(""); }} placeholder="Tole, area, ward, landmark (no postcode needed)" /></label>
+                      <div className="sg-row">
+                        <label>Distance (km)<input type="number" min="0.5" step="0.5" value={dKm} onChange={(e) => setDKm(e.target.value)} /></label>
+                        <label>Rider<select value={dPartner} onChange={(e) => setDPartner(e.target.value)}>
+                          <option value="cheapest">Cheapest</option><option value="pathao">Pathao</option>
+                          <option value="indrive">inDrive</option><option value="business_rider">Business rider</option></select></label>
+                        <label>Speed<select value={dSpeed} onChange={(e) => setDSpeed(e.target.value)}>
+                          <option value="standard">Standard</option><option value="express">Express</option></select></label>
+                      </div>
+                      <button className="sg-btn-primary" onClick={async () => {
+                        try { setQuote((await deliveryQuote(deal.id, parseFloat(dKm) || 1, dPartner, dSpeed)).quote); }
+                        catch (e) { setError(e instanceof Error ? e.message : "Quote failed"); }
+                      }}>Estimate delivery fee</button>
+                      {quote && <p className="sg-banner">{quote.partner.replaceAll("_", " ")} · {quote.feePaisa === 0 ? "FREE delivery" : formatNpr(quote.feePaisa)} · ~{quote.etaMinutes} min{quote.peak ? " · peak hour" : ""}<br /><span className="sg-muted">{quote.note}</span></p>}
+                    </>}
+                  </div>
+                )}
+                {user && pointsBalance >= 100 && maxPointsDiscount > 0 && (
+                  <label className="sg-check" style={{ display: "flex", gap: 8, alignItems: "center", margin: "10px 0" }}>
+                    <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
+                    <span>Use points: {pointsBalance} pts available
+                      {usePoints && pointsDiscount > 0
+                        ? ` — ${pointsDiscount / 10} pts = ${formatNpr(pointsDiscount)} off (max 20%, vendor paid in full)`
+                        : " (100 pts = NPR 10 off, max 20%)"}</span>
+                  </label>
+                )}
+                {error && <p className="sg-error" role="alert">{error}</p>}
+                <button className="sg-btn-grab sg-buy-cta" disabled={busy} onClick={() => grab(user)}>
+                  {grabLabel}
+                </button>
+                <button className="sg-btn-ghost" onClick={() => onToggleSave(deal)}>
+                  {saved.has(deal.id) ? "♥ Saved" : "♡ Save for later"}
+                </button>
+              </>
+            )}
+            <p className="sg-muted sg-guarantee">
+              🛡 Purchase Guarantee: if the vendor dishonours this deal, SaveGara
               refunds your token or rebooks you.
             </p>
-            {error && <p className="sg-error" role="alert">{error}</p>}
-            <button className="sg-btn-grab" disabled={busy} onClick={() => grab(user)}>
-              {busy
-                ? "Claiming…"
-                : !user
-                  ? "Grab deal — create free account"
-                  : needsVerified && !user.mobileVerified
-                    ? "Grab deal — verify mobile to claim"
-                    : "Grab deal — get my code"}
-            </button>
-          </>
+          </aside>
+        </div>
+        {step === "detail" && (
+          <div className="sg-mobile-buybar">
+            <div><strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
+              <s>{formatNpr(deal.normalPricePaisa)}</s>
+              <small>{discountPct(deal)}% off · {deal.quantityLeft} left</small></div>
+            <button className="sg-btn-grab" disabled={busy} onClick={() => grab(user)}>Grab deal</button>
+          </div>
         )}
       </div>
     </div>
   );
 }
+
 
 function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () => void }) {
   const [plans, setPlans] = useState<PlusPlans | null>(null);
