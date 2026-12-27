@@ -503,7 +503,7 @@ describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
     expect(draw.status).toBe(201);
     const enter = await req("/api/v1/rewards/draw/enter", { db, method: "POST", token, body: {} });
     expect(enter.status).toBe(201);
-    expect(enter.json.draw.myEntries).toBe(1);
+    expect(enter.json.draw.myEntries).toBe(3); // 1 free + 2 Plus bonus entries
     expect((await req("/api/v1/rewards/draw/enter", { db, method: "POST", token, body: {} })).status).toBe(409);
     const winner = await req(`/api/v1/nexus/draws/${draw.json.draw.id}/draw-winner`,
       { db, method: "POST", token: nToken, body: {} });

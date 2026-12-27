@@ -6,6 +6,7 @@ const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "u
 describe("Nexus simplified navigation (11 tabs -> 8, no duplication)", () => {
   const app = read("src/nexus/App.tsx");
   const extras = read("src/nexus/Extras.tsx");
+  const operations = read("src/nexus/Operations.tsx");
   const upgrade = read("src/nexus/Upgrade.tsx");
   const batch2 = read("src/nexus/Batch2.tsx");
   const guide = read("docs/NEXUS_GUIDE.md");
@@ -36,7 +37,7 @@ describe("Nexus simplified navigation (11 tabs -> 8, no duplication)", () => {
   it("money things together: payouts + refunds + invoices + exports", () => {
     expect(app).toContain("Payouts & refunds");
     expect(app).toContain("<RefundQueue />");
-    expect(app).toContain("<NexusInvoices />");
+    expect(app).toContain("<NexusInvoices onEditCompany={onEditCompany} />");
     expect(app).toContain("<NexusExports />");
     expect(upgrade).toContain("export function RefundQueue");
     expect(batch2).toContain("export function NexusExports");
@@ -58,8 +59,9 @@ describe("Nexus simplified navigation (11 tabs -> 8, no duplication)", () => {
   });
 
   it("insights does not repeat Today KPIs; notifications collapsed history", () => {
-    expect(extras).not.toContain('["Active vendors", f.active_vendors]');
-    expect(extras).toContain("Plus active members");
+    expect(operations).not.toContain('["Active vendors", f.active_vendors]');
+    expect(operations).toContain("filtered, compared, aggregated");
+    expect(operations).toContain("Company profile — enter once, used everywhere");
     expect(app).toContain("Live activity above is the action inbox");
     expect(app).toContain("cannot disagree");
   });
