@@ -201,3 +201,23 @@ button { font: inherit; cursor: pointer; }
 .pt-add-photos{display:grid;gap:6px;font-weight:650}
 .pt-add-photos input{font:inherit}
 @media (max-width:560px){.pt-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Booking journey + Money clarity */
+.pt-stage-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.pt-stage-tab{border:1.5px solid var(--sg-border);background:#fff;border-radius:var(--sg-radius-pill);padding:9px 14px;font-weight:650;color:var(--sg-text-muted);min-height:44px}
+.pt-stage-tab.active{background:var(--sg-primary-soft);border-color:var(--sg-brand);color:var(--sg-brand)}
+.pt-booking-search{display:grid;gap:5px;font-weight:650;font-size:14px;max-width:420px;margin:0 0 14px}
+.pt-booking-search input{font:inherit;padding:11px 13px;border:1.5px solid var(--sg-border);border-radius:var(--sg-radius-md);width:100%}
+.pt-journey{list-style:none;display:flex;gap:0;margin:10px 0;padding:0;flex-wrap:wrap}
+.pt-journey li{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:var(--sg-text-muted);padding-right:14px;position:relative}
+.pt-journey li span{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--sg-border);display:inline-grid;place-items:center;font-size:11px;background:#fff}
+.pt-journey li.done{color:var(--sg-brand)} .pt-journey li.done span{background:var(--sg-brand);border-color:var(--sg-brand);color:#fff}
+.pt-journey li.now{color:var(--sg-text)} .pt-journey li.now span{border-color:var(--sg-brand);box-shadow:0 0 0 3px var(--sg-primary-soft);color:var(--sg-brand)}
+.pt-journey-end{margin:8px 0;font-size:12px;font-weight:700;color:var(--sg-text-muted);text-transform:capitalize}
+.pt-timeline{margin-top:10px} .pt-timeline summary{cursor:pointer;font-weight:650;color:var(--sg-brand);padding:6px 0}
+.pt-timeline ol{margin:6px 0;padding-left:20px;display:grid;gap:5px;font-size:14px}
+.pt-money-flow{list-style:none;margin:10px 0;padding:0;display:grid;gap:8px}
+.pt-money-flow li{display:grid;grid-template-columns:minmax(170px,1fr) 2fr;gap:12px;border:1px solid var(--sg-border);border-radius:var(--sg-radius-md);padding:11px 13px;background:var(--sg-bg-soft)}
+.pt-money-flow span{color:var(--sg-text-muted)}
+.pt-table-wrap{overflow-x:auto}
+@media(max-width:640px){.pt-money-flow li{grid-template-columns:1fr}.pt-journey li{padding-right:9px}}

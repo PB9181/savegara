@@ -172,6 +172,9 @@ export interface Claim {
   id: string;
   claimCode: string;
   status: string;
+  stage?: string;
+  stageLabel?: string;
+  checkedInAt?: string | null;
   dealId: string;
   dealTitle: string;
   vendorName?: string;
