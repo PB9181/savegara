@@ -8,6 +8,7 @@ import {
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
 import { emailResetConfigured, sendPasswordResetEmail } from "./email";
+import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT } from "../shared/vendor-contract";
 
 type Vars = { session?: import("./lib").SessionUser };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -31,6 +32,28 @@ const isResponse = (v: unknown): v is Response => v instanceof Response;
 
 // ---------------------------------------------------------------- health/site
 app.get("/api/v1/health", (c) => c.json({ ok: true, service: "savegara-api", env: c.env.APP_ENV ?? "local" }));
+
+// Vendor agreement (growth-first, no binding period). Full text in
+// docs/VENDOR_AGREEMENT.md; canonical sections hashed on acceptance.
+app.get("/api/v1/vendor-contract", (c) => c.json({
+  version: CONTRACT_VERSION, title: CONTRACT_TITLE,
+  sections: CONTRACT_SECTIONS, summaryNp: CONTRACT_SUMMARY_NP,
+  draft: true, note: "Draft for Nepal lawyer review. No listing fee, no binding period, no exclusivity.",
+}));
+async function ensureCurrentContract(db: any) {
+  const id = `contract_${CONTRACT_KIND}_${CONTRACT_VERSION}`;
+  await run(db, `INSERT OR IGNORE INTO contracts (id, kind, version, title, body, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)`, id, CONTRACT_KIND, CONTRACT_VERSION, CONTRACT_TITLE, CONTRACT_CANONICAL_TEXT, nowIso());
+  return id;
+}
+async function recordContractAcceptance(c: any, vendorId: string, signerName: string, sessionRef: string) {
+  const contractId = await ensureCurrentContract(c.env.DB);
+  await run(c.env.DB, `INSERT OR IGNORE INTO contract_acceptances
+      (id, vendor_id, contract_id, signer_name, content_hash, device_info, session_ref, accepted_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId("acc"), vendorId, contractId, signerName,
+    await sha256Hex(CONTRACT_CANONICAL_TEXT), c.req.header("user-agent") ?? null, sessionRef, nowIso());
+}
 
 app.get("/api/v1/categories", async (c) => {
   const rows = await all<any>(c.env.DB, "SELECT id, name, slug, sort_order, is_hero FROM categories ORDER BY sort_order, name");
@@ -439,16 +462,7 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
     `INSERT INTO vendor_branches (id, vendor_id, name, area, city, is_primary, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
     newId("brn"), vendorId, input.businessName, input.area ?? null, input.city, now, now);
-  // Record contract acceptance against seeded contract versions when present.
-  const contracts = await all<any>(c.env.DB, "SELECT id, body FROM contracts");
-  for (const contract of contracts) {
-    await run(c.env.DB,
-      `INSERT OR IGNORE INTO contract_acceptances
-         (id, vendor_id, contract_id, signer_name, content_hash, device_info, session_ref, accepted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      newId("acc"), vendorId, contract.id, input.signerName,
-      await sha256Hex(contract.body), c.req.header("user-agent") ?? null, staffId, now);
-  }
+  await recordContractAcceptance(c, vendorId, input.signerName, staffId);
   await notify(c.env.DB, "nexus", "nexus", "vendor_joined", `New vendor: ${input.businessName}`,
     "Pending Nexus approval", "vendor", vendorId);
   await activity(c.env.DB, "vendor", vendorId, "vendor_joined", "vendor", vendorId,
@@ -478,15 +492,27 @@ app.get("/api/v1/vendor/me", requireKind("vendor"), async (c) => {
   const vendor = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id = ?", s.vendorId);
   if (!vendor) return c.json({ error: "not_found" }, 404);
   const signed = await first<any>(c.env.DB,
-    "SELECT COUNT(*) AS n FROM contract_acceptances WHERE vendor_id = ?", s.vendorId);
+    `SELECT COUNT(*) AS n FROM contract_acceptances ca JOIN contracts ct ON ct.id = ca.contract_id
+     WHERE ca.vendor_id = ? AND ct.kind = ? AND ct.version = ?`, s.vendorId, CONTRACT_KIND, CONTRACT_VERSION);
   return c.json({
     vendor: {
       id: vendor.id, businessName: vendor.business_name, status: vendor.status,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category,
-      contractSigned: (signed?.n ?? 0) > 0,
+      contractSigned: (signed?.n ?? 0) > 0, contractVersion: CONTRACT_VERSION,
     },
     role: s.vendorRole,
   });
+});
+
+// Existing vendors re-accept when the agreement version changes.
+app.post("/api/v1/vendor/contract/accept", requireKind("vendor"), async (c) => {
+  const s = c.get("session")!;
+  const input = await body(c, z.object({ signerName: z.string().trim().min(2).max(80), contractAccepted: z.literal(true) }));
+  if (isResponse(input)) return input;
+  await recordContractAcceptance(c, s.vendorId!, input.signerName, s.vendorStaffId ?? s.sessionId);
+  await activity(c.env.DB, "vendor", s.vendorId!, "contract_accepted", "vendor", s.vendorId!,
+    `Accepted vendor agreement ${CONTRACT_VERSION}`);
+  return c.json({ ok: true, contractSigned: true, contractVersion: CONTRACT_VERSION });
 });
 
 // Vendor offers (minimal v1: create + list, go-live checklist enforced)
@@ -775,7 +801,7 @@ app.get("/api/v1/nexus/vendors", requireKind("nexus"), async (c) => {
     `SELECT v.*, (SELECT COUNT(*) FROM deals d WHERE d.vendor_id=v.id AND d.deleted_at IS NULL) deals,
             (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id) claims,
             (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id AND cl.status='redeemed') redeemed,
-            (SELECT COUNT(*) FROM contract_acceptances ca WHERE ca.vendor_id=v.id) contracts
+            (SELECT COUNT(*) FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version='2.0-draft') contracts
      FROM vendors v WHERE v.deleted_at IS NULL ORDER BY v.created_at DESC`);
   return c.json({ vendors: rows.map((v) => ({
     id: v.id, businessName: v.business_name, ownerName: v.owner_name, email: v.email, mobile: v.mobile,
