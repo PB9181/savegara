@@ -287,7 +287,7 @@ describe("SaveGara API v1", () => {
     expect(crm.json.vendors.length).toBeGreaterThanOrEqual(1);
     expect(crm.json.vendors[0]).toHaveProperty("contractSigned");
     const nMoney = await req("/api/v1/nexus/money", { token: nexus.json.token });
-    expect(nMoney.json.note).toContain("read-only");
+    expect(nMoney.json.note).toContain("does not move money itself");
     const forbidden = await req("/api/v1/nexus/vendors", { token: vToken });
     expect(forbidden.status).toBe(403);
   });
@@ -1211,4 +1211,95 @@ describe("Self-service password reset by email (Resend)", () => {
     const me3 = await req("/api/v1/vendor/me", { db, token: reg.json.token });
     expect(me3.json.vendor.contractSigned).toBe(true);
   });
+
+  it("parity batch1: slots, accept/decline, private messages, filters, payout mark-paid", async () => {
+    const db: any = makeD1();
+    const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST",
+      body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
+    const vToken = vendor.json.token;
+    const offer = await req("/api/v1/vendor/offers", { db, method: "POST", token: vToken, body: {
+      title: "Parity Slot Massage", normalPricePaisa: 400000, dealPricePaisa: 200000,
+      quantityTotal: 10, paymentMode: "pay_at_venue", publish: true, bookable: true, acceptRequired: true,
+      termsInclusions: "60 minutes included", redemptionMethod: "Show QR/code at reception",
+      expiresAt: new Date(Date.now() + 12 * 3600_000).toISOString(),
+    } });
+    expect(offer.status).toBe(201);
+    const dealId = offer.json.offer.id;
+    const slot = await req(`/api/v1/vendor/offers/${dealId}/slots`, { db, method: "POST", token: vToken,
+      body: { date: "2027-01-05", startsAt: "10:00", endsAt: "11:00", capacity: 2 } });
+    expect(slot.status).toBe(201);
+    expect(slot.json.slot.capacityLeft).toBe(2);
+    const dupSlot = await req(`/api/v1/vendor/offers/${dealId}/slots`, { db, method: "POST", token: vToken,
+      body: { date: "2027-01-05", startsAt: "10:00", capacity: 2 } });
+    expect(dupSlot.status).toBe(409);
+    const detail = await req(`/api/v1/deals/${dealId}`, { db });
+    expect(detail.json.deal.bookable).toBe(true);
+    expect(detail.json.deal.acceptRequired).toBe(true);
+    expect(detail.json.deal.bookableSlots).toHaveLength(1);
+    // richer filters
+    const filtered = await req("/api/v1/deals?payment_mode=pay_at_venue&bookable=1&ending_within_hours=24&min_discount=40&max_price_paisa=250000", { db });
+    expect(filtered.json.deals.some((d: any) => d.id === dealId)).toBe(true);
+    const excluded = await req("/api/v1/deals?payment_mode=token&bookable=1", { db });
+    expect(excluded.json.deals.some((d: any) => d.id === dealId)).toBe(false);
+
+    const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Parity Customer", mobile: "+46701112233", password: "password123", consent: true } });
+    const cToken = cust.json.token;
+    const claim = await req("/api/v1/claims", { db, method: "POST", token: cToken,
+      body: { dealId, slotId: slot.json.slot.id, partySize: 2 } });
+    expect(claim.status).toBe(201);
+    expect(claim.json.claim.status).toBe("pending_acceptance");
+    // private messaging both ways; stranger cannot read
+    const msg = await req(`/api/v1/claims/${claim.json.claim.id}/messages`, { db, method: "POST", token: cToken,
+      body: { body: "Can we come 10 minutes late?" } });
+    expect(msg.status).toBe(201);
+    const vMsgs = await req(`/api/v1/claims/${claim.json.claim.id}/messages`, { db, token: vToken });
+    expect(vMsgs.json.messages[0].body).toContain("10 minutes");
+    expect(JSON.stringify(vMsgs.json)).not.toContain("+46701112233");
+    const stranger = await req("/api/v1/auth/customer/signup", { db, method: "POST",
+      body: { name: "Stranger", mobile: "+46704445566", password: "password123", consent: true } });
+    expect((await req(`/api/v1/claims/${claim.json.claim.id}/messages`, { db, token: stranger.json.token })).status).toBe(404);
+    // decline restores quantity + slot, reason becomes message
+    const decline = await req(`/api/v1/vendor/orders/${claim.json.claim.id}/decline`, { db, method: "POST", token: vToken,
+      body: { reason: "Therapist sick today" } });
+    expect(decline.json.claim.status).toBe("cancelled");
+    const slotsAfter = await req(`/api/v1/vendor/offers/${dealId}/slots`, { db, token: vToken });
+    expect(slotsAfter.json.slots[0].booked).toBe(0);
+    const detailAfter = await req(`/api/v1/deals/${dealId}`, { db });
+    expect(detailAfter.json.deal.quantityLeft).toBe(10);
+    const cMsgs = await req(`/api/v1/claims/${claim.json.claim.id}/messages`, { db, token: cToken });
+    expect(cMsgs.json.messages.some((m: any) => m.body.includes("Therapist sick"))).toBe(true);
+
+    // claim again -> accept -> redeem by QR payload
+    const claim2 = await req("/api/v1/claims", { db, method: "POST", token: cToken,
+      body: { dealId, slotId: slot.json.slot.id, partySize: 1 } });
+    expect(claim2.status).toBe(201);
+    const accept = await req(`/api/v1/vendor/orders/${claim2.json.claim.id}/accept`, { db, method: "POST", token: vToken, body: {} });
+    expect(accept.json.claim.status).toBe("issued");
+    const redeem = await req("/api/v1/vendor/orders/redeem", { db, method: "POST", token: vToken,
+      body: { claimCode: `SAVEGARA:${claim2.json.claim.claimCode}` } });
+    expect(redeem.json.claim.status).toBe("redeemed");
+
+    // payout mark-paid: seed a released payout, Nexus records actual send
+    db.raw.prepare("UPDATE claims SET payout_status='released', vendor_payable_paisa=150000, commission_paisa=20000 WHERE id=?")
+      .run(claim2.json.claim.id);
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    const money = await req("/api/v1/nexus/money", { db, token: nexus.json.token });
+    expect(money.json.payoutQueue.some((q: any) => q.claimId === claim2.json.claim.id)).toBe(true);
+    const noConfirm = await req(`/api/v1/nexus/payouts/${claim2.json.claim.id}/mark-paid`, { db, method: "POST",
+      token: nexus.json.token, body: { method: "bank", reference: "TXN-1" } });
+    expect(noConfirm.status).toBe(422);
+    const paid = await req(`/api/v1/nexus/payouts/${claim2.json.claim.id}/mark-paid`, { db, method: "POST",
+      token: nexus.json.token, body: { method: "bank", reference: "TXN-123", confirmSent: true } });
+    expect(paid.json.payoutStatus).toBe("paid_out");
+    const paidAgain = await req(`/api/v1/nexus/payouts/${claim2.json.claim.id}/mark-paid`, { db, method: "POST",
+      token: nexus.json.token, body: { method: "bank", reference: "TXN-124", confirmSent: true } });
+    expect(paidAgain.status).toBe(409);
+    const ledger = db.raw.prepare("SELECT entry_kind, method, reference FROM payout_ledger WHERE claim_id=? AND entry_kind='paid_out'").get(claim2.json.claim.id);
+    expect(ledger.reference).toBe("TXN-123");
+    const vNotes = await req("/api/v1/notifications", { db, token: vToken });
+    expect(vNotes.json.notifications.some((n: any) => n.kind === "payout_paid")).toBe(true);
+  });
+
 });
