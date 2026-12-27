@@ -18,6 +18,11 @@ export interface Deal {
   city: string;
   imageUrl?: string;
   photoUrl?: string;
+  photoUrls?: string[];
+  videoUrl?: string;
+  priceProof?: { status: string; source?: string; attestedAt?: string; verifiedAt?: string };
+  openingHours?: Record<string, { closed?: boolean; open?: string; close?: string }>;
+  holidays?: string[];
   normalPricePaisa: number;
   dealPricePaisa: number;
   memberPricePaisa?: number;
