@@ -9,12 +9,12 @@ import { ClaimMessages } from "../shared/ClaimMessages";
 import { QrCode, downloadPoster } from "../shared/QrCode";
 import { Copywriter, PriceProof, BusinessDetails } from "./Batch2";
 
-type Tab = "today" | "offers" | "sales" | "business";
+type Tab = "bookings" | "offers" | "sales" | "business";
 
 export default function App() {
   const [me, setMe] = useState<VendorMe | null>(null);
   const [checked, setChecked] = useState(false);
-  const [tab, setTab] = useState<Tab>("today");
+  const [tab, setTab] = useState<Tab>("bookings");
   const loadMe = useCallback(async () => {
     try { setMe(await api<VendorMe>("/vendor/me")); } catch { setMe(null); } finally { setChecked(true); }
   }, []);
@@ -35,13 +35,13 @@ export default function App() {
       {me.vendor.status !== "active" && <p className="pt-alert" role="status">Pending Nexus approval — you can prepare offers now; they go live after approval. Contract {me.vendor.contractSigned ? "signed ✓" : "not signed yet"}.</p>}
       {me.vendor.status === "active" && !me.vendor.contractSigned && <p className="pt-alert" role="status">New vendor agreement v{CONTRACT_VERSION} — no fee, no binding period, no exclusivity. Please review and accept it in the Business tab.</p>}
       <nav className="pt-tabs" aria-label="Vendor Portal">
-        {(["today", "offers", "sales", "business"] as Tab[]).map((t) => (
+        {(["bookings", "offers", "sales", "business"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ today: "Today bookings", offers: "Offers", sales: "Sales", business: "Business" }[t]}
+            {{ bookings: "Bookings", offers: "Offers", sales: "Sales", business: "Business" }[t]}
           </button>
         ))}
       </nav>
-      {tab === "today" && <Today />}
+      {tab === "bookings" && <Bookings />}
       {tab === "offers" && <Offers />}
       {tab === "sales" && <><Analytics /><Payouts /></>}
       {tab === "business" && <div className="pt-business">
@@ -166,8 +166,19 @@ function BookingTimeline({ claimId }: { claimId: string }) {
   </details>;
 }
 
-function Today() {
+const WHEN_TABS = [
+  ["all", "All dates"], ["today", "Today"], ["tomorrow", "Tomorrow"],
+  ["yesterday", "Yesterday"], ["upcoming", "Upcoming"],
+  ["past_unused", "Past unused"], ["past", "Past"],
+] as const;
+
+function Bookings() {
   const [stage, setStage] = useState<string>("action");
+  const [whenFilter, setWhenFilter] = useState<string>("all");
+  const [onDate, setOnDate] = useState("");
+  const [dealId, setDealId] = useState("");
+  const [whenCounts, setWhenCounts] = useState<Record<string, number>>({});
+  const [offerOptions, setOfferOptions] = useState<{ id: string; title: string; status: string; bookings: number }[]>([]);
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [orders, setOrders] = useState<Order[]>([]);
@@ -183,14 +194,16 @@ function Today() {
 
   const loadOrders = useCallback(async (append = false, offset = 0) => {
     try {
-      const qs = new URLSearchParams({ stage, limit: "50", offset: String(offset) });
+      const qs = new URLSearchParams({ stage, when: whenFilter, limit: "50", offset: String(offset) });
+      if (whenFilter === "date" && onDate) qs.set("date", onDate);
+      if (dealId) qs.set("dealId", dealId);
       if (debounced) qs.set("search", debounced);
       const r = await api<any>(`/vendor/orders?${qs}`);
       setOrders((prev) => append ? [...prev, ...r.orders] : r.orders);
-      setCounts(r.counts ?? {}); setTotal(r.total ?? r.orders.length); setOrdersError("");
+      setCounts(r.counts ?? {}); setWhenCounts(r.whenCounts ?? {}); setOfferOptions(r.offers ?? []); setTotal(r.total ?? r.orders.length); setOrdersError("");
     } catch (e: any) { setOrdersError(e.message); }
     finally { setLoading(false); }
-  }, [stage, debounced]);
+  }, [stage, whenFilter, onDate, dealId, debounced]);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 350); return () => clearTimeout(t); }, [search]);
   useEffect(() => { setLoading(true); loadOrders(); }, [loadOrders]);
@@ -270,17 +283,38 @@ function Today() {
       </form>
     </section>
     <section className="pt-card">
-      <div className="pt-section-head"><h2>Bookings queue</h2>
+      <div className="pt-section-head"><h2>Bookings</h2>
         <button type="button" className="pt-btn-ghost" onClick={() => loadOrders()}>↻ Refresh</button></div>
-      <p className="pt-muted">Action first, then by slot time. Auto-refreshes every 30 seconds.
-        Journey: Requested → Confirmed → Checked in → Redeemed. Most bookings need only accept (if asked) + one scan.</p>
+      <p className="pt-muted">All bookings live here — today, tomorrow and past. Filter by date,
+        offering/package or stage. Action first, then by slot time. Auto-refreshes every 30 seconds.</p>
+      <div className="pt-stage-tabs" role="tablist" aria-label="Booking date">
+        {WHEN_TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={whenFilter === key}
+          className={`pt-stage-tab ${whenFilter === key ? "active" : ""}`}
+          onClick={() => { setWhenFilter(key); if (key === "past_unused") setStage("all"); }}>
+          {label}{whenCounts[key] != null ? ` (${whenCounts[key]})` : ""}</button>)}
+      </div>
+      <div className="pt-booking-filters">
+        <label>Offering / package
+          <select value={dealId} onChange={(e) => setDealId(e.target.value)}>
+            <option value="">All offerings</option>
+            {offerOptions.map((o) => <option key={o.id} value={o.id}>{o.title} ({o.bookings})</option>)}
+          </select></label>
+        <label>Specific date
+          <input type="date" value={onDate} onChange={(e) => { setOnDate(e.target.value); if (e.target.value) setWhenFilter("date"); }} /></label>
+        <label>Search code, customer or deal
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="SG-… or name" /></label>
+        {(whenFilter !== "all" || dealId || search || stage !== "action") &&
+          <button type="button" className="pt-btn-ghost" onClick={() => {
+            setWhenFilter("all"); setOnDate(""); setDealId(""); setSearch(""); setStage("action");
+          }}>Clear filters</button>}
+      </div>
+      <p className="pt-muted" role="status">{total} booking{total === 1 ? "" : "s"} · {whenFilter === "date" && onDate ? onDate : WHEN_TABS.find(([k]) => k === whenFilter)?.[1] ?? "All dates"}
+        {dealId ? ` · ${offerOptions.find((o) => o.id === dealId)?.title ?? "one offering"}` : " · all offerings"}</p>
       <div className="pt-stage-tabs" role="tablist" aria-label="Booking stage">
         {STAGE_TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={stage === key}
           className={`pt-stage-tab ${stage === key ? "active" : ""}`} onClick={() => setStage(key)}>
           {label}{counts[key] != null ? ` (${counts[key]})` : ""}</button>)}
       </div>
-      <label className="pt-booking-search">Search code, customer or deal
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="SG-… or name" /></label>
       {stage === "awaiting_acceptance" && awaiting.length > 1 &&
         <p><button className="pt-btn" onClick={() => act("/vendor/orders/bulk-accept",
           { ids: awaiting.map((o) => o.id) }, `Accepted ${awaiting.length} bookings ✓ customers notified`)}>
@@ -289,6 +323,8 @@ function Today() {
       {loading ? <p className="pt-empty">Loading bookings…</p>
         : !orders.length ? <p className="pt-empty">{search
             ? "No bookings match that search."
+            : whenFilter === "past_unused" ? "No past unused bookings — every earlier booking was used, cancelled or closed. 🎉"
+            : whenFilter !== "all" || dealId ? "No bookings for this date/offering. Try All dates or another offering."
             : stage === "action" ? "Nothing needs action. New claims appear here in real time with customer, deal, code and balance due."
             : "No bookings in this stage yet."}</p>
         : <div className="pt-list">{orders.map((o) => (
@@ -297,8 +333,9 @@ function Today() {
               <span className={`pt-badge ${o.stage === "redeemed" ? "" : o.stage === "awaiting_acceptance" ? "warn" : "grey"}`}>
                 {o.stageLabel ?? o.status}</span></div>
             <JourneyDots stage={o.stage} />
-            <p className="pt-muted">{o.customerName} · party {o.partySize} · code <strong>{o.claimCode}</strong> · {when(o.createdAt)}
-              {o.slot ? ` · slot ${o.slot.date} ${o.slot.startsAt}` : ""}<br />
+            <p className="pt-muted">📅 {(o as any).bookingDate ?? o.slot?.date ?? ""}{o.slot ? ` · ${o.slot.startsAt}` : " · no slot"}
+              {(o as any).pastUnused ? <> · <strong>Past unused</strong></> : ""}<br />
+              {o.customerName} · party {o.partySize} · code <strong>{o.claimCode}</strong> · claimed {when(o.createdAt)}<br />
               {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus.replaceAll("_", " ")}</p>
             <div className="pt-offer-actions">
               {o.stage === "awaiting_acceptance" && <>
