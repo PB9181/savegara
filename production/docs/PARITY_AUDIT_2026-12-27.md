@@ -1,0 +1,86 @@
+# SaveGara parity audit — Muse prototype vs production (27 Dec 2026)
+
+**Honest answer: Silver is partly right.** The Muse prototype still feels
+more complete as a *product demo*: richer screens, guided flows, Dev/QA/
+Coming-Soon tooling and polish. Production (app.savegara.com) is more real
+underneath — Silver's own GitHub/Cloudflare/D1/R2, real accounts, claim/
+redeem loop tested live, email password reset working — but several
+prototype features are missing, weaker, skeleton-only, or ported but not yet
+tested by Silver on a phone. Production must not be called "the same" yet.
+
+Method: production code/routes audit (45 tables, ~110 API routes) vs the
+prototype feature inventory recorded 24–26 Dec 2026. "Ported, untested"
+means code + tests exist but Silver has not confirmed it live.
+
+## Missing in production (prototype has it)
+
+- **AI offer copywriter** and **video upload** (production: one photo per
+  offer, direct R2 upload works).
+- **Vendor slot creation UI** — customer can pick slots and capacity is
+  enforced, but vendors cannot yet define slot sets in the portal.
+- **Vendor accept/decline booking + private in-app messaging** with customer
+  (production: notifications + Today list + redeem only).
+- **QR visual code** in Wallet / vendor QR poster generator (production:
+  text claim code; poster mentioned in a recommendation string only).
+- **Vendor documents, opening hours, payout bank/wallet details** in portal
+  (branches/staff/API/delivery settings exist; payout collected by Nexus).
+- **Owner Dev page**: Demo/Test mode, QA checklists, Coming Soon toggle,
+  Launch Command, playbooks (intentionally not in business Nexus, but no
+  production equivalent yet).
+- **PWA depth**: manifest only — no service worker, offline shell, install
+  prompt or update notice verified.
+- **SEO**: no SSR, sitemap, category/area landing pages or share cards;
+  SPA deep links only.
+- **Reports export**: no vendor monthly PDF/CSV, no Nexus CSV export.
+- **Price-proof flow** as a distinct vendor attestation screen (truthful-
+  pricing duty is in contract + deal reports exist).
+- **Countdown timers** on deal cards and richer filter UI (API supports
+  price/discount/area; UI exposes search/category/sort/delivery/Plus).
+
+## Weaker / skeleton in production
+
+- **Payments**: manual eSewa/Khalti/FonePay/bank transaction-ID verification;
+  no automatic checkout, refunds or payment webhooks (merchant approval +
+  real payment IDs still needed). Nexus money/payout queue is read-only —
+  no mark-paid-out or refund execution button.
+- **OTP/SMS**: no SMS provider; token/prepay claims blocked honestly,
+  pay-at-venue works. Signup email not verified (password-reset email via
+  Resend now works and was tested 27 Dec).
+- **Delivery**: dynamic fee estimates only; no Pathao/inDrive API, vendor
+  books rider manually.
+- **Chatbot**: rule-based, grounded in live data — not an AI model.
+- **Webhooks**: created, secret hashed/shown once; delivery worker not
+  connected. API keys + integration offers endpoint exist.
+- **Points**: earn-only (scratch/cashback/community/guarantee); no spend
+  catalogue. Plus: manual verification, promo/early-access/member price
+  ported.
+- **Notifications**: in-app only; no push, SMS or vendor email alerts yet.
+- **Contract**: now portal one-page + full + PDF downloads + digital sign
+  with version/hash/signer/date (v2.1-draft) — still a draft needing Nepal
+  lawyer review and registration/PAN/support placeholders.
+
+## Ported but NOT yet Silver-tested live (do not claim parity)
+
+Scratch-card rubbing animation + lucky wheel feel, delivery claim end to
+end, reviews, saved deals/alerts, community + bill cashback, Plus early
+access/member price/promo, vendor Sales analytics, branches/staff/API,
+Nexus CRM/takeover/analytics/support/guarantee, contract re-sign (v2.1).
+
+## Production stronger than prototype
+
+Own source code/domain/hosting; real D1 database + R2 photos; hashed
+passwords + sessions; self-service email reset (Resend, tested) + Nexus
+one-time token fallback; audited secure vendor takeover; contract
+acceptance hash record; API keys/rate limits; honest refusal where a
+provider is missing instead of fake success.
+
+## Priority to close the gap (suggested order)
+
+1. Silver phone-test ported batches; fix what feels wrong vs prototype.
+2. Vendor slots UI, accept/decline + messaging, QR Wallet/poster.
+3. Payout details + Nexus mark-paid/refund execution; publish payment IDs;
+   one real token test.
+4. SMS OTP provider; vendor email/push claim alerts.
+5. AI copywriter, multi-photo/video, richer filters/countdowns.
+6. PWA service worker/offline/install; SEO landing pages; CSV/PDF reports.
+7. Dev/QA/Coming-Soon tooling if still wanted outside Nexus.

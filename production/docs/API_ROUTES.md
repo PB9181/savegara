@@ -183,5 +183,6 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🔑 `GET /integrations/v1/orders` · `POST /integrations/v1/orders/:id/redeem`
 - Webhooks out: `claim.created`, `claim.redeemed`, `payout.released`
 
-- `GET /api/v1/vendor-contract` — current vendor agreement version/sections (public, draft)
-- `POST /api/v1/vendor/contract/accept` — vendor re-accepts current agreement version `{signerName, contractAccepted:true}`
+- `GET /api/v1/vendor-contract` — current agreement: sections, one-page summary, full 14 clauses, PDF download paths, content hash (public, draft)
+- `POST /api/v1/vendor/contract/accept` — vendor digitally signs current version `{signerName, contractAccepted:true}`; returns signer/date/version/hash record (idempotent)
+- Contract PDFs served statically: `/contracts/savegara-vendor-contract-one-page.pdf`, `/contracts/savegara-vendor-contract-summary-and-full.pdf`
