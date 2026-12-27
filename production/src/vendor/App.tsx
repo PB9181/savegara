@@ -128,56 +128,203 @@ function useLoad<T>(path: string, deps: unknown[] = []) {
   return { data, error, reload };
 }
 
+const STAGE_TABS = [
+  ["action", "Needs action"], ["awaiting_acceptance", "To accept"],
+  ["confirmed", "Confirmed"], ["checked_in", "Checked in"],
+  ["redeemed", "Redeemed"], ["cancelled", "Cancelled / no-show"], ["all", "All"],
+] as const;
+const JOURNEY = ["awaiting_acceptance", "confirmed", "checked_in", "redeemed"] as const;
+const JOURNEY_LABEL: Record<string, string> = {
+  awaiting_acceptance: "Requested", confirmed: "Confirmed",
+  checked_in: "Checked in", redeemed: "Redeemed",
+};
+
+function JourneyDots({ stage }: { stage?: string }) {
+  if (!stage || !JOURNEY.includes(stage as any))
+    return <p className="pt-journey-end">{stage?.replaceAll("_", " ")}</p>;
+  const at = JOURNEY.indexOf(stage as any);
+  return <ol className="pt-journey" aria-label={`Booking stage: ${JOURNEY_LABEL[stage]}`}>
+    {JOURNEY.map((step, i) => <li key={step} className={i < at ? "done" : i === at ? "now" : ""}>
+      <span aria-hidden="true">{i < at ? "✓" : i + 1}</span>{JOURNEY_LABEL[step]}</li>)}
+  </ol>;
+}
+
+function BookingTimeline({ claimId }: { claimId: string }) {
+  const [events, setEvents] = useState<any[] | null>(null);
+  const [error, setError] = useState("");
+  async function load() {
+    if (events) return;
+    try { setEvents((await api<any>(`/claims/${claimId}/timeline`)).timeline); }
+    catch (e: any) { setError(e.message); }
+  }
+  return <details className="pt-timeline" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) load(); }}>
+    <summary>Timeline — who did what, when</summary>
+    {error && <p className="pt-error">{error}</p>}
+    {events === null ? <p className="pt-muted">Loading…</p> : !events.length
+      ? <p className="pt-muted">No timeline events yet (older bookings start recording from now).</p>
+      : <ol>{events.map((e) => <li key={e.id}><strong>{e.toStageLabel}</strong>
+          <span> · {e.actorKind} · {when(e.createdAt)}{e.note ? ` · ${e.note}` : ""}</span></li>)}</ol>}
+  </details>;
+}
+
 function Today() {
-  const orders = useLoad<{ orders: Order[] }>("/vendor/orders");
+  const [stage, setStage] = useState<string>("action");
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [total, setTotal] = useState(0);
+  const [ordersError, setOrdersError] = useState("");
+  const [loading, setLoading] = useState(true);
   const notes = useLoad<{ notifications: Notification[]; unread: number; importantUnread?: number; infoUnread?: number }>("/notifications");
   const [noteError, setNoteError] = useState("");
+  const [code, setCode] = useState(""); const [msg, setMsg] = useState(""); const [error, setError] = useState("");
+  const [scanMode, setScanMode] = useState<"redeem" | "check-in">("redeem");
+  const [scanning, setScanning] = useState(false);
+
+  const loadOrders = useCallback(async (append = false, offset = 0) => {
+    try {
+      const qs = new URLSearchParams({ stage, limit: "50", offset: String(offset) });
+      if (debounced) qs.set("search", debounced);
+      const r = await api<any>(`/vendor/orders?${qs}`);
+      setOrders((prev) => append ? [...prev, ...r.orders] : r.orders);
+      setCounts(r.counts ?? {}); setTotal(r.total ?? r.orders.length); setOrdersError("");
+    } catch (e: any) { setOrdersError(e.message); }
+    finally { setLoading(false); }
+  }, [stage, debounced]);
+
+  useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 350); return () => clearTimeout(t); }, [search]);
+  useEffect(() => { setLoading(true); loadOrders(); }, [loadOrders]);
+  // Quiet auto-refresh so a busy counter sees new claims without tapping.
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) loadOrders(); }, 30000);
+    return () => clearInterval(t);
+  }, [loadOrders]);
+
   async function dismissNote(id: string) {
     setNoteError("");
     try { await post(`/notifications/${id}/dismiss`, {}); notes.reload(); }
     catch (e: any) { setNoteError(e.message); }
   }
-  const [code, setCode] = useState(""); const [msg, setMsg] = useState(""); const [error, setError] = useState("");
-  async function redeem(e: React.FormEvent) {
-    e.preventDefault(); setMsg(""); setError("");
+  async function submitCode(raw: string) {
+    setMsg(""); setError("");
     try {
-      const r = await post<any>("/vendor/orders/redeem", { claimCode: code.trim() });
-      setMsg(`Redeemed ✓ ${r.claim.claimCode} — payout ${r.claim.payoutStatus}.`); setCode("");
-      orders.reload(); notes.reload();
+      if (scanMode === "check-in") {
+        const r = await post<any>("/vendor/orders/check-in", { claimCode: raw.trim() });
+        setMsg(`Checked in ✓ ${r.claim.claimCode} — redeem the same code when the service is done.`);
+      } else {
+        const r = await post<any>("/vendor/orders/redeem", { claimCode: raw.trim() });
+        setMsg(`Redeemed ✓ ${r.claim.claimCode} · ${r.claim.dealTitle ?? ""} — payout ${r.claim.payoutStatus.replaceAll("_", " ")}${r.claim.balanceDuePaisa ? ` · collect ${npr(r.claim.balanceDuePaisa)} at venue` : ""}.`);
+      }
+      setCode(""); loadOrders(); notes.reload();
     } catch (err: any) { setError(err.message); }
   }
-  const list = orders.data?.orders ?? [];
-  const today = list.filter((o) => new Date(o.createdAt).toDateString() === new Date().toDateString());
+  async function scanWithCamera() {
+    // Real QR scanning where the browser supports it; typed code always works.
+    const BD = (window as any).BarcodeDetector;
+    if (!BD || !navigator.mediaDevices?.getUserMedia) {
+      setError("Camera QR scanning is not supported in this browser — type the SG code instead."); return;
+    }
+    setScanning(true); setError("");
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      const video = document.createElement("video");
+      video.srcObject = stream; video.setAttribute("playsinline", "true");
+      await video.play();
+      const detector = new BD({ formats: ["qr_code"] });
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline) {
+        const codes = await detector.detect(video).catch(() => []);
+        if (codes?.[0]?.rawValue) { await submitCode(String(codes[0].rawValue)); return; }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      setError("No QR seen in 30 seconds — try again or type the SG code.");
+    } catch { setError("Camera permission denied — type the SG code instead."); }
+    finally { stream?.getTracks().forEach((t) => t.stop()); setScanning(false); }
+  }
+  async function act(path: string, body: unknown, okMsg: string) {
+    setMsg(""); setError("");
+    try { await post(path, body); setMsg(okMsg); loadOrders(); notes.reload(); }
+    catch (e: any) { setError(e.message); }
+  }
+  const awaiting = orders.filter((o) => o.stage === "awaiting_acceptance");
   return <>
-    <section className="pt-card"><h2>Redeem customer code</h2>
-      <p className="pt-muted">Customer shows their Wallet code at the counter. Redeeming releases held token/prepay money to you.</p>
+    <section className="pt-card"><h2>Scan or enter customer code</h2>
+      <p className="pt-muted">One scan finishes the journey: status becomes <strong>Redeemed</strong> automatically,
+        the customer is notified, and held token/prepay money is released to you — no extra steps.
+        Use check-in only if you want an “arrived” step before the service.</p>
+      <div className="pt-flex" role="group" aria-label="Scan mode">
+        <button type="button" className={`pt-btn-ghost ${scanMode === "redeem" ? "active" : ""}`}
+          aria-pressed={scanMode === "redeem"} onClick={() => setScanMode("redeem")}>Redeem (finish)</button>
+        <button type="button" className={`pt-btn-ghost ${scanMode === "check-in" ? "active" : ""}`}
+          aria-pressed={scanMode === "check-in"} onClick={() => setScanMode("check-in")}>Check in (arrived)</button>
+      </div>
       {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
-      <form className="pt-form" onSubmit={redeem}>
-        <label>Claim code<input required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="SG-XXXXXX" /></label>
-        <button className="pt-btn-accent">Verify &amp; redeem</button>
+      <form className="pt-form" onSubmit={(e) => { e.preventDefault(); submitCode(code); }}>
+        <label>Claim code<input required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="SG-XXXXXX" autoComplete="off" /></label>
+        <div className="pt-flex">
+          <button className="pt-btn-accent">{scanMode === "redeem" ? "Verify & redeem" : "Check in"}</button>
+          <button type="button" className="pt-btn-ghost" disabled={scanning} onClick={scanWithCamera}>
+            {scanning ? "Scanning… point at QR" : "📷 Scan QR with camera"}</button>
+        </div>
       </form>
     </section>
-    <section className="pt-card"><h2>Today bookings ({today.length})</h2>
-      {orders.error && <p className="pt-error">{orders.error}</p>}
-      {!list.length ? <p className="pt-empty">No bookings yet. When a customer claims, you get an in-app notification here in real time — customer, deal, code and balance due.</p> :
-        <div className="pt-list">{list.map((o) => (
-          <article className="pt-item" key={o.id}><div className="pt-flex"><strong>{o.dealTitle}</strong><span className={`pt-badge ${o.status === "redeemed" ? "" : "warn"}`}>{o.status}</span></div>
-            <p className="pt-muted">{o.customerName} · party {o.partySize} · code {o.claimCode} · {when(o.createdAt)}{o.slot ? ` · slot ${o.slot.date} ${o.slot.startsAt}` : ""}<br />
-            {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus}</p>
-            {o.status === "pending_acceptance" && <div className="pt-flex">
-              <button className="pt-btn" onClick={async () => { try { await post(`/vendor/orders/${o.id}/accept`, {}); setMsg("Booking accepted ✓ customer entitled"); orders.reload(); } catch (e: any) { setError(e.message); } }}>Accept booking</button>
-              <button className="pt-btn-ghost" onClick={async () => {
-                const reason = window.prompt("Reason for declining (customer sees this):");
-                if (!reason) return;
-                try { await post(`/vendor/orders/${o.id}/decline`, { reason }); setMsg("Booking declined — quantity/slot restored"); orders.reload(); }
-                catch (e: any) { setError(e.message); }
-              }}>Decline</button>
-            </div>}
+    <section className="pt-card">
+      <div className="pt-section-head"><h2>Bookings queue</h2>
+        <button type="button" className="pt-btn-ghost" onClick={() => loadOrders()}>↻ Refresh</button></div>
+      <p className="pt-muted">Action first, then by slot time. Auto-refreshes every 30 seconds.
+        Journey: Requested → Confirmed → Checked in → Redeemed. Most bookings need only accept (if asked) + one scan.</p>
+      <div className="pt-stage-tabs" role="tablist" aria-label="Booking stage">
+        {STAGE_TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={stage === key}
+          className={`pt-stage-tab ${stage === key ? "active" : ""}`} onClick={() => setStage(key)}>
+          {label}{counts[key] != null ? ` (${counts[key]})` : ""}</button>)}
+      </div>
+      <label className="pt-booking-search">Search code, customer or deal
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="SG-… or name" /></label>
+      {stage === "awaiting_acceptance" && awaiting.length > 1 &&
+        <p><button className="pt-btn" onClick={() => act("/vendor/orders/bulk-accept",
+          { ids: awaiting.map((o) => o.id) }, `Accepted ${awaiting.length} bookings ✓ customers notified`)}>
+          Accept all {awaiting.length} shown</button></p>}
+      {ordersError && <p className="pt-error">{ordersError}</p>}
+      {loading ? <p className="pt-empty">Loading bookings…</p>
+        : !orders.length ? <p className="pt-empty">{search
+            ? "No bookings match that search."
+            : stage === "action" ? "Nothing needs action. New claims appear here in real time with customer, deal, code and balance due."
+            : "No bookings in this stage yet."}</p>
+        : <div className="pt-list">{orders.map((o) => (
+          <article className="pt-item" key={o.id}>
+            <div className="pt-flex"><strong>{o.dealTitle}</strong>
+              <span className={`pt-badge ${o.stage === "redeemed" ? "" : o.stage === "awaiting_acceptance" ? "warn" : "grey"}`}>
+                {o.stageLabel ?? o.status}</span></div>
+            <JourneyDots stage={o.stage} />
+            <p className="pt-muted">{o.customerName} · party {o.partySize} · code <strong>{o.claimCode}</strong> · {when(o.createdAt)}
+              {o.slot ? ` · slot ${o.slot.date} ${o.slot.startsAt}` : ""}<br />
+              {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus.replaceAll("_", " ")}</p>
+            <div className="pt-offer-actions">
+              {o.stage === "awaiting_acceptance" && <>
+                <button className="pt-btn" onClick={() => act(`/vendor/orders/${o.id}/accept`, {}, "Booking accepted ✓ customer entitled")}>Accept booking</button>
+                <button className="pt-btn-ghost" onClick={() => {
+                  const reason = window.prompt("Reason for declining (customer sees this):");
+                  if (reason) act(`/vendor/orders/${o.id}/decline`, { reason }, "Booking declined — quantity/slot restored, refund queued if prepaid");
+                }}>Decline</button></>}
+              {o.stage === "confirmed" && <>
+                <button className="pt-btn-ghost" onClick={() => act(`/vendor/orders/${o.id}/check-in`, {}, "Checked in ✓")}>Check in</button>
+                <button className="pt-btn-ghost" onClick={() => {
+                  if (window.confirm("Mark no-show? Held money stays held for Nexus to decide — nothing auto-moves."))
+                    act(`/vendor/orders/${o.id}/no-show`, {}, "Marked no-show — customer notified");
+                }}>No-show</button></>}
+              {(o.stage === "confirmed" || o.stage === "checked_in") &&
+                <button className="pt-btn" onClick={() => { setScanMode("redeem"); submitCode(o.claimCode); }}>Redeem now</button>}
+            </div>
+            <BookingTimeline claimId={o.id} />
             <ClaimMessages claimId={o.id} />
             {(o as any).delivery && <p className="pt-muted">🛵 {(o as any).delivery.address} · {(o as any).delivery.partner.replaceAll("_", " ")} · fee {npr((o as any).delivery.feePaisa)} · {(o as any).delivery.status}{" "}
-              {["accepted", "dispatched", "delivered"].map((st) => <button key={st} className="pt-btn-ghost" onClick={async () => { await patch(`/vendor/orders/${o.id}/delivery`, { status: st }); orders.reload(); }}>{st}</button>)}</p>}
+              {["accepted", "dispatched", "delivered"].map((st) => <button key={st} className="pt-btn-ghost" onClick={async () => { await patch(`/vendor/orders/${o.id}/delivery`, { status: st }); loadOrders(); }}>{st}</button>)}</p>}
           </article>
         ))}</div>}
+      {orders.length < total && <p><button className="pt-btn-ghost"
+        onClick={() => loadOrders(true, orders.length)}>Load more ({orders.length} of {total})</button></p>}
     </section>
     {(() => {
       const all = notes.data?.notifications ?? [];
@@ -579,15 +726,46 @@ function Poster({ offer }: { offer: Offer }) {
 
 function Money() {
   const { data, error } = useLoad<any>("/vendor/money");
-  return <section className="pt-card"><h2>Money</h2>
+  const sum = data?.summary;
+  return <section className="pt-card"><h2>Money — earnings through SaveGara</h2>
     {error && <p className="pt-error">{error}</p>}
-    {data && <>
-      <div className="pt-grid">{data.byPayoutStatus.length ? data.byPayoutStatus.map((r: any) => (
-        <div className="pt-kpi" key={r.status}><b>{npr(r.totalPaisa)}</b><span>{r.status.replaceAll("_", " ")} · {r.count} claim(s)</span></div>
-      )) : <p className="pt-empty">No payout activity yet. Held → released on redemption → paid out by Nexus.</p>}</div>
+    {data && sum && <>
+      <p className="pt-muted">{data.purpose}</p>
+      <div className="pt-grid">
+        <div className="pt-kpi"><b>{npr(sum.readyToPayOutPaisa)}</b>
+          <span>Ready to pay out · {sum.readyCount} redeemed claim(s) — Nexus sends this to you</span></div>
+        <div className="pt-kpi"><b>{npr(sum.heldPaisa)}</b>
+          <span>Held safely · {sum.heldCount} booking(s) not yet redeemed</span></div>
+        <div className="pt-kpi"><b>{npr(sum.paidOutPaisa)}</b>
+          <span>Already paid to you · {sum.paidOutCount} payout(s)</span></div>
+        <div className="pt-kpi"><b>{npr(sum.refundedPaisa)}</b>
+          <span>Refunded to customers · {sum.refundedCount} refund(s)
+            {sum.refundDueCount ? ` · ${npr(sum.refundDuePaisa)} refund queued` : ""}</span></div>
+      </div>
+      <p className="pt-muted">Sales connection: {sum.redeemedCount} redeemed sale(s) worth {npr(sum.redeemedSalesPaisa)} in total,
+        of which {npr(sum.collectedAtVenuePaisa)} is collected by you at the venue (never enters Money).
+        Commission on token/prepay so far: {npr(sum.commissionPaisa)} — shown before you publish, never invoiced after.
+        Full revenue charts live in the Sales tab.</p>
+      <div className={`pt-alert ${data.payoutDestination.configured ? "pt-ok" : ""}`} role="status">
+        <strong>Payout destination:</strong>{" "}
+        {data.payoutDestination.configured
+          ? `${data.payoutDestination.method ?? "saved"} ${data.payoutDestination.masked ?? ""} — `
+          : "not saved yet — "}
+        {data.payoutDestination.action}</div>
+      <h3>How money moves</h3>
+      <ol className="pt-money-flow">{data.flow.map((f: any) =>
+        <li key={f.step}><strong>{f.step}</strong><span>{f.what}</span></li>)}</ol>
       <p className="pt-muted">{data.note}</p>
-      {data.ledger.length ? <table className="pt-table"><thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Note</th></tr></thead>
-        <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td><td>{l.kind}</td><td>{npr(l.amountPaisa)}</td><td>{l.note}</td></tr>)}</tbody></table> : null}
+      <h3>Ledger — every release, payout and refund</h3>
+      {data.ledger.length ? <div className="pt-table-wrap"><table className="pt-table">
+        <thead><tr><th>When</th><th>Entry</th><th>Deal / code</th><th>Amount</th><th>Method / reference</th></tr></thead>
+        <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td>
+          <td>{l.kind.replaceAll("_", " ")}</td>
+          <td>{l.dealTitle ?? "—"}{l.claimCode ? ` · ${l.claimCode}` : ""}{l.note ? <><br /><span className="pt-muted">{l.note}</span></> : null}</td>
+          <td>{npr(l.amountPaisa)}</td>
+          <td>{l.method ? `${l.method}${l.reference ? ` · ${l.reference}` : ""}` : "—"}</td></tr>)}</tbody>
+        </table></div>
+        : <p className="pt-empty">No ledger entries yet. Redeem a token/prepay booking and its release appears here automatically.</p>}
     </>}
   </section>;
 }
