@@ -3,6 +3,8 @@
 Save gara! Nepal's deals, coupons & last-minute offers in one app.
 Kathmandu Valley first. https://savegara.com
 
+**Design (27 Dec 2026): premium marketplace redesign — 70% premium + 20% lifestyle + 10% playful, blue/white/navy, green primary, orange discount-only. See docs/REDESIGN_2026-12-27.md.**
+
 This directory is the start of the production rebuild: the same
 functionality, design and UI as the Muse-space prototype, rewritten as
 code Silver owns in this GitHub repo and deploys to Cloudflare.
