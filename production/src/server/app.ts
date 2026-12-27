@@ -202,8 +202,15 @@ app.get("/api/v1/health", (c) => c.json({ ok: true, service: "savegara-api", env
 
 /** Public site status: Coming Soon gate + honest notification channels.
  *  Push is NOT connected (no VAPID/FCM provider yet) — said plainly. */
+export const NEARBY_HELP_DEFAULT =
+  "Only deals inside your chosen distance are shown. Your location is never stored.";
+async function nearbyHelpText(db: D1Database): Promise<string> {
+  const v = await siteSetting(db, "nearby_help_text").catch(() => null);
+  return typeof v === "string" && v.trim() ? v : NEARBY_HELP_DEFAULT;
+}
 app.get("/api/v1/site-status", async (c) => c.json({
   comingSoon: (await siteSetting(c.env.DB, "coming_soon")) === true,
+  nearbyHelpText: await nearbyHelpText(c.env.DB),
   notifications: {
     inApp: true,
     email: emailResetConfigured(c.env),
@@ -4350,7 +4357,8 @@ app.post("/api/v1/plus/promo/redeem", requireKind("customer"), async (c) => {
 });
 app.get("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
   return c.json({ plusPrices: await plusPrices(c.env.DB), paymentDetails: await siteSetting(c.env.DB, "payment_details"),
-    comingSoon: await siteSetting(c.env.DB, "coming_soon") });
+    comingSoon: await siteSetting(c.env.DB, "coming_soon"),
+    nearbyHelpText: await nearbyHelpText(c.env.DB), nearbyHelpDefault: NEARBY_HELP_DEFAULT });
 });
 app.patch("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
   const input = await body(c, z.object({
@@ -4358,6 +4366,7 @@ app.patch("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
     foundingPriceTest: z.boolean().optional(),
     paymentDetails: z.record(z.string(), z.string().max(200)).optional(),
     comingSoon: z.boolean().optional(),
+    nearbyHelpText: z.string().max(300).optional(),
   }));
   if (isResponse(input)) return input;
   const now = nowIso(), by = c.get("session")!.nexusUserId;
@@ -4373,8 +4382,9 @@ app.patch("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
   }
   if (input.paymentDetails) await set("payment_details", input.paymentDetails);
   if (input.comingSoon != null) await set("coming_soon", input.comingSoon);
+  if (input.nearbyHelpText != null) await set("nearby_help_text", input.nearbyHelpText.trim());
   await audit(c.env.DB, by!, "settings_updated", "site_settings", "settings", null, JSON.stringify(Object.keys(input)));
-  return c.json({ ok: true, plusPrices: await plusPrices(c.env.DB) });
+  return c.json({ ok: true, plusPrices: await plusPrices(c.env.DB), nearbyHelpText: await nearbyHelpText(c.env.DB) });
 });
 app.post("/api/v1/vendor/plus/verify-card", requireKind("vendor"), async (c) => {
   const input = await body(c, z.object({ cardCode: z.string().trim().min(6).max(20).transform((v) => v.toUpperCase()) }));
