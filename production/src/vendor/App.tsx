@@ -214,45 +214,82 @@ function Today() {
 
 const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", photoUrls: "", videoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: false, acceptRequired: false, extraCategories: "", dealType: "discount" };
 
+type PendingPhoto = { file: File; preview: string; cover: boolean };
+
+async function shrinkPhoto(file: File): Promise<File> {
+  if (file.size <= 5 * 1024 * 1024) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.85));
+    if (blob && blob.size <= 5 * 1024 * 1024)
+      return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch { /* fall through to honest error */ }
+  throw new Error(`"${file.name}" is over 5 MB and could not be shrunk — choose a smaller photo.`);
+}
+
 function Offers() {
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
   const [f, setF] = useState(emptyOffer); const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState(""); const [msg, setMsg] = useState("");
-  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
-  const [photoPreview, setPhotoPreview] = useState(""); const [busy, setBusy] = useState(false);
-  function pickPhoto(files: FileList | null) {
+  const [gallery, setGallery] = useState<string[]>([]);
+  const [pending, setPending] = useState<PendingPhoto[]>([]);
+  const [photoUrlInput, setPhotoUrlInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const totalPhotos = gallery.length + pending.length;
+  function clearPending() { pending.forEach((x) => URL.revokeObjectURL(x.preview)); setPending([]); }
+  async function pickPhotos(files: FileList | null) {
     setError("");
-    if (photoPreview) URL.revokeObjectURL(photoPreview);
-    const list = files ? [...files].slice(0, 8) : [];
+    const list = files ? [...files] : [];
+    if (!list.length) return;
+    if (totalPhotos + list.length > 8) {
+      setError(`Gallery holds max 8 photos — you have ${totalPhotos}. Remove one first.`); return;
+    }
+    const next: PendingPhoto[] = [];
     for (const file of list) {
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-        setError("Photos must be JPEG, PNG or WebP."); return;
+        setError(`"${file.name}" is not JPEG, PNG or WebP (HEIC photos: convert/screenshot first).`); return;
       }
-      if (file.size > 5 * 1024 * 1024) { setError("A photo is over 5 MB — choose smaller photos."); return; }
+      try { const ready = await shrinkPhoto(file);
+        next.push({ file: ready, preview: URL.createObjectURL(ready), cover: false });
+      } catch (err: any) { setError(err.message); return; }
     }
-    setPhotoFiles(list); setPhotoPreview(list[0] ? URL.createObjectURL(list[0]) : "");
+    if (!gallery.length && !pending.length && next[0]) next[0].cover = true;
+    setPending([...pending, ...next]);
   }
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
-  function edit(o: Offer) {
-    pickPhoto(null);
+  function edit(o: Offer, note = "") {
+    clearPending(); setPhotoUrlInput("");
     setEditing(o.id);
+    setGallery([...((o as any).photoUrls ?? [])]);
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
       quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
-      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", photoUrls: ((o as any).photoUrls ?? []).join("\n"), videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired, extraCategories: ((o as any).categories ?? []).filter((x: string) => x !== o.category).join(", "), dealType: (o as any).dealType ?? "discount" });
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: "", photoUrls: "", videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired, extraCategories: ((o as any).categories ?? []).filter((x: string) => x !== o.category).join(", "), dealType: (o as any).dealType ?? "discount" });
+    if (note) setMsg(note);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function resetEditor() {
+    clearPending(); setGallery([]); setPhotoUrlInput("");
+    setEditing(null); setF(emptyOffer); setError(""); setMsg("");
   }
   async function duplicate(o: Offer) {
     setError(""); setMsg("");
     try {
       const r = await post<any>(`/vendor/offers/${o.id}/duplicate`, { copySlots: true });
       await offers.reload();
-      edit(r.offer);
-      setMsg(`Copy created as paused draft (${r.slotsCopied} future slot(s) copied). Edit details, then Save & go live.`);
+      edit(r.offer, `Copy created as paused draft (${r.slotsCopied} future slot(s) copied). Change title/photos below, then Save & go live.`);
     } catch (err: any) { setError(err.message); }
   }
   async function save(publish: boolean) {
     setError(""); setMsg("");
+    if (f.title.trim().length < 3) { setError("Title needs at least 3 characters."); return; }
+    if (!(parseFloat(f.deal) > 0) || !(parseFloat(f.normal) > parseFloat(f.deal))) {
+      setError("Deal price must be below normal price."); return;
+    }
     const body = { title: f.title, categorySlug: f.categorySlug,
       categorySlugs: [f.categorySlug, ...f.extraCategories.split(",").map((x) => x.trim()).filter(Boolean)],
       dealType: f.dealType, description: f.description || undefined,
@@ -260,8 +297,7 @@ function Offers() {
       quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
-      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined, photoUrl: f.photoUrl.trim(),
-      photoUrls: f.photoUrls.split(/[\n,]/).map((u) => u.trim()).filter(Boolean),
+      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined,
       videoUrl: f.videoUrl.trim(), publish,
       deliveryMode: f.deliveryMode, deliveryAreas: f.deliveryAreas || undefined,
       memberPricePaisa: f.memberPrice ? toPaisa(f.memberPrice) : undefined, plusMemberOnly: f.plusOnly,
@@ -271,17 +307,46 @@ function Offers() {
       bookable: f.bookable, acceptRequired: f.acceptRequired };
     setBusy(true);
     try {
-      const r = editing ? await patch<any>(`/vendor/offers/${editing}`, body) : await post<any>("/vendor/offers", body);
-      let photoNote = "";
-      if (photoFiles.length) {
-        // Offer saved first (upload needs its id), then photos append to R2 gallery.
-        for (const file of photoFiles) await uploadOfferPhoto(r.offer.id, file);
-        photoNote = ` ${photoFiles.length} photo(s) uploaded ✓`;
+      let offerId = editing;
+      const uploaded: { url: string; cover: boolean }[] = [];
+      if (offerId) {
+        for (const item of pending) {
+          const up = await uploadOfferPhoto(offerId, item.file, item.cover ? "front" : undefined);
+          uploaded.push({ url: up.photoUrl, cover: item.cover });
+        }
       }
-      setMsg(`Saved — status ${r.offer.status}${r.offer.pausedReason ? `: ${r.offer.pausedReason}` : ""}.${photoNote}`);
-      setF(emptyOffer); setEditing(null); pickPhoto(null); offers.reload();
-    } catch (err: any) { setError(err.message); offers.reload(); }
-    finally { setBusy(false); }
+      const finalGallery = [
+        ...uploaded.filter((u) => u.cover).map((u) => u.url),
+        ...gallery,
+        ...uploaded.filter((u) => !u.cover).map((u) => u.url),
+      ].slice(0, 8);
+      let r: any;
+      if (offerId) {
+        r = await patch<any>(`/vendor/offers/${offerId}`, { ...body, photoUrls: finalGallery });
+      } else {
+        r = await post<any>("/vendor/offers", { ...body, photoUrls: gallery });
+        offerId = r.offer.id;
+        for (const item of pending) {
+          const up = await uploadOfferPhoto(offerId!, item.file, item.cover ? "front" : undefined);
+          uploaded.push({ url: up.photoUrl, cover: item.cover });
+        }
+        if (uploaded.length) {
+          const ordered = [...uploaded.filter((u) => u.cover).map((u) => u.url),
+            ...gallery, ...uploaded.filter((u) => !u.cover).map((u) => u.url)].slice(0, 8);
+          r = await patch<any>(`/vendor/offers/${offerId}`, { photoUrls: ordered, publish });
+        }
+      }
+      const photoNote = uploaded.length ? ` ${uploaded.length} photo(s) uploaded ✓` : "";
+      const note = `Saved ✓ — "${r.offer.title ?? f.title}" is ${r.offer.status}` +
+        `${r.offer.pausedReason ? `: ${r.offer.pausedReason}` : ""}.${photoNote}`;
+      await offers.reload();
+      if (r.offer.id && r.offer.title) edit(r.offer, note);
+      else { setMsg(note); resetEditor(); setMsg(note); }
+    } catch (err: any) {
+      setError(`Not saved: ${err.message}`);
+      offers.reload();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } finally { setBusy(false); }
   }
   return <>
     <section className="pt-card pt-offer-editor"><h2>{editing ? "Edit offer" : "Create offer"}</h2>
@@ -311,16 +376,52 @@ function Offers() {
             <option value="full_prepay">Full prepay via SaveGara</option></select></label>
           {f.paymentMode === "token" && <label>Token amount (NPR)<input type="number" min="1" value={f.token} onChange={set("token")} /></label>}
         </div>
-        <details className="pt-collapse pt-form-collapse"><summary>Photos, video, delivery & Plus options</summary><div className="pt-form">
-        <label>Offer photos — gallery up to 8 (JPEG, PNG or WebP, max 5 MB each)
-          <input type="file" multiple accept="image/jpeg,image/png,image/webp"
-            onChange={(e) => pickPhoto(e.target.files)} /></label>
-        <p className="pt-muted">{photoFiles.length ? `${photoFiles.length} photo(s) selected — they append to the gallery when you save.` : "Pick photos from your phone, or paste https image links below (one per line)."}</p>
-        {photoPreview
-          ? <img src={photoPreview} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />
-          : (f.photoUrl.trim().startsWith("https://") || f.photoUrl.trim().startsWith("/media/")) &&
-            <img src={f.photoUrl.trim()} alt="Offer preview" style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 12 }} />}
-        <label>Photo URLs (https, one per line, optional)<textarea rows={2} value={f.photoUrls} onChange={set("photoUrls")} placeholder={"https://…/massage-1.jpg\nhttps://…/massage-2.jpg"} /></label>
+        <div className="pt-gallery-box">
+          <strong>Offer photos <span className="pt-muted">({totalPhotos}/8 — first photo is the cover customers see)</span></strong>
+          {totalPhotos === 0 && <p className="pt-muted">No photos yet. Add up to 8 — tap ★ Make cover on the best one.</p>}
+          <div className="pt-gallery">
+            {gallery.map((url, i) => (
+              <figure key={url + i} className={i === 0 ? "is-cover" : ""}>
+                <img src={url} alt={`Offer photo ${i + 1}`} />
+                {i === 0 && <span className="pt-gallery-cover">★ Cover</span>}
+                <figcaption>
+                  {i > 0 && <button type="button" onClick={() => setGallery([url, ...gallery.filter((_, j) => j !== i)])}>★ Make cover</button>}
+                  <button type="button" aria-label="Move photo earlier" disabled={i === 0}
+                    onClick={() => { const g = [...gallery]; [g[i - 1], g[i]] = [g[i], g[i - 1]]; setGallery(g); }}>←</button>
+                  <button type="button" aria-label="Move photo later" disabled={i === gallery.length - 1}
+                    onClick={() => { const g = [...gallery]; [g[i + 1], g[i]] = [g[i], g[i + 1]]; setGallery(g); }}>→</button>
+                  <button type="button" aria-label="Remove photo"
+                    onClick={() => setGallery(gallery.filter((_, j) => j !== i))}>✕ Remove</button>
+                </figcaption>
+              </figure>))}
+            {pending.map((item, i) => (
+              <figure key={item.preview} className={item.cover ? "is-cover" : ""}>
+                <img src={item.preview} alt={`New photo ${i + 1} (not saved yet)`} />
+                <span className="pt-gallery-cover">{item.cover ? "★ New cover" : "New — save to upload"}</span>
+                <figcaption>
+                  {!item.cover && <button type="button"
+                    onClick={() => setPending(pending.map((x, j) => ({ ...x, cover: j === i })))}>★ Make cover</button>}
+                  <button type="button" aria-label="Remove photo"
+                    onClick={() => { URL.revokeObjectURL(item.preview); setPending(pending.filter((_, j) => j !== i)); }}>✕ Remove</button>
+                </figcaption>
+              </figure>))}
+          </div>
+          <label className="pt-add-photos">📷 Add photos (pick many at once, JPEG/PNG/WebP)
+            <input type="file" multiple accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => { pickPhotos(e.target.files); e.target.value = ""; }} /></label>
+          <div className="pt-flex">
+            <input type="url" value={photoUrlInput} onChange={(e) => setPhotoUrlInput(e.target.value)}
+              placeholder="…or paste an https image link" aria-label="Photo URL" style={{ flex: 1 }} />
+            <button type="button" className="pt-btn-ghost" onClick={() => {
+              const url = photoUrlInput.trim();
+              if (!url.startsWith("https://")) { setError("Photo link must start with https://"); return; }
+              if (totalPhotos >= 8) { setError("Gallery is full (max 8) — remove one first."); return; }
+              setGallery([...gallery, url]); setPhotoUrlInput(""); setError("");
+            }}>Add link</button>
+          </div>
+          <p className="pt-muted">Photo changes apply when you press Save below. Removing a photo here does not touch other offers that share it.</p>
+        </div>
+        <details className="pt-collapse pt-form-collapse"><summary>Video, delivery & Plus options</summary><div className="pt-form">
         <label>Video URL (YouTube/Vimeo or .mp4/.webm, optional)<input type="url" value={f.videoUrl} onChange={set("videoUrl")} placeholder="https://youtube.com/watch?v=…" /></label>
         <div className="pt-row">
           <label>Fulfilment<select value={f.deliveryMode} onChange={set("deliveryMode")}>
@@ -349,7 +450,7 @@ function Offers() {
         <div className="pt-flex">
           <button className="pt-btn" disabled={busy} onClick={() => save(true)}>{busy ? "Saving…" : "Save & go live"}</button>
           <button className="pt-btn-ghost" disabled={busy} onClick={() => save(false)}>Save paused/draft</button>
-          {editing && <button className="pt-btn-ghost" onClick={() => { setEditing(null); setF(emptyOffer); pickPhoto(null); }}>Cancel edit</button>}
+          {editing && <button className="pt-btn-ghost" onClick={resetEditor}>Done — new offer</button>}
         </div>
       </form>
     </section>
