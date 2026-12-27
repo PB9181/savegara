@@ -12,6 +12,14 @@ export interface NepalAddress {
   address?: string; latitude?: number; longitude?: number; plusCode?: string;
 }
 
+/** Nepal bounding box (generous). A shop pin outside it is almost always
+ *  GPS dropped where the vendor physically is (e.g. abroad) instead of
+ *  where the shop is — Nearby would then never show the deal in Nepal. */
+export function isOutsideNepalPin(lat: number, lng: number): boolean {
+  return !Number.isFinite(lat) || !Number.isFinite(lng) ||
+    lat < 26 || lat > 31 || lng < 80 || lng > 89;
+}
+
 const OLC = "23456789CFGHJMPQRVWX";
 /** Full 10-char Plus Code, e.g. Thamel 27.7154,85.3123 -> 7MVX... (offline). */
 export function encodePlusCode(lat: number, lng: number): string {

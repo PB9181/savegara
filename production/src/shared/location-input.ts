@@ -1,4 +1,4 @@
-import { encodePlusCode } from "./address";
+import { encodePlusCode, isOutsideNepalPin } from "./address";
 
 /**
  * Laptop-friendly vendor pin input — no Google Maps API key, no billing.
@@ -62,7 +62,7 @@ function validPoint(lat: number, lng: number): boolean {
 }
 function finish(lat: number, lng: number, source: ParsedPin["source"], note?: string): ParsedPin | null {
   if (!validPoint(lat, lng)) return null;
-  const outsideNepal = lat < 26 || lat > 31 || lng < 80 || lng > 89;
+  const outsideNepal = isOutsideNepalPin(lat, lng);
   return {
     lat: Math.round(lat * 1e7) / 1e7,
     lng: Math.round(lng * 1e7) / 1e7,
