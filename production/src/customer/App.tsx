@@ -25,12 +25,14 @@ import {
   fetchPlusMe,
   fetchPlusPlans,
   fetchRewardsMe,
+  fetchSiteStatus,
   playScratch,
   subscribePlus,
   type ChatDeal,
   type PlusMe,
   type PlusPlans,
   type RewardsMe,
+  type SiteStatus,
   type Claim,
   type Customer,
   type Deal,
@@ -94,6 +96,19 @@ export default function App() {
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [claimsError, setClaimsError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [site, setSite] = useState<SiteStatus | null>(null);
+  const [ownerPreview, setOwnerPreview] = useState(false);
+  useEffect(() => { fetchSiteStatus().then(setSite).catch(() => setSite(null)); }, []);
+  // Owner bypass for Coming Soon: a signed-in Nexus session previews the
+  // real site; visitors see the gate. No secret in the URL.
+  useEffect(() => {
+    if (!site?.comingSoon) return;
+    fetch("/api/v1/nexus/overview", { credentials: "include" })
+      .then((r) => setOwnerPreview(r.ok)).catch(() => setOwnerPreview(false));
+  }, [site?.comingSoon]);
+  // Tab change starts at the top (Rewards/Wallet kept home scroll before).
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [tab]);
+  const comingSoonGate = site?.comingSoon && !ownerPreview;
 
   useEffect(() => {
     let live = true;
@@ -162,6 +177,24 @@ export default function App() {
         </nav>
       </header>
 
+      {comingSoonGate ? (
+        <section className="sg-panel" style={{ textAlign: "center", padding: 40 }}>
+          <p style={{ fontSize: 44, margin: 0 }}>🎉</p>
+          <h1>SaveGara is coming soon</h1>
+          <p className="sg-muted">
+            Nepal's last-minute deals — empty chairs, quiet tables and unsold
+            slots, filled today for less. Kathmandu Valley first.
+          </p>
+          <p className="sg-muted">Vendors: list your first deal now, free, no binding period.</p>
+          <div className="sg-row" style={{ justifyContent: "center" }}>
+            <button className="sg-btn-primary" onClick={goVendor}>Join as Vendor</button>
+            <button className="sg-btn-ghost" onClick={goNexus}>Owner sign in</button>
+          </div>
+        </section>
+      ) : (<>
+      {site?.comingSoon && ownerPreview && (
+        <p className="sg-banner" role="status">👁 Owner preview — Coming Soon is ON for visitors. Turn it off in Nexus → Dev/QA to open claims.</p>
+      )}
       {result?.source === "empty-fallback" && (
         <p className="sg-banner" role="status">
           First deals are being listed now — Kathmandu Valley first. No
@@ -222,6 +255,7 @@ export default function App() {
             {CATEGORIES.map((c) => (
               <button
                 key={c.slug}
+                ref={category === c.slug ? (el) => el?.scrollIntoView({ inline: "center", block: "nearest" }) : undefined}
                 className={category === c.slug ? "sg-chip active" : "sg-chip"}
                 onClick={() => setCategory(c.slug)}
               >
@@ -410,6 +444,7 @@ export default function App() {
         </section>
       )}
 
+      </>)}
       <footer className="sg-footer">
         <p>© SaveGara · savegara.com · Kathmandu Valley first</p>
         <nav>
@@ -418,7 +453,7 @@ export default function App() {
         </nav>
       </footer>
 
-      {selected && (
+      {selected && !comingSoonGate && (
         <DealDetail
           deal={selected}
           user={user}
@@ -429,7 +464,7 @@ export default function App() {
         />
       )}
 
-      <AskSaveGara onOpenDeal={(d) => void openDeal(d as Deal)} />
+      {!comingSoonGate && <AskSaveGara onOpenDeal={(d) => void openDeal(d as Deal)} />}
 
       <nav className="sg-bottom-nav" aria-label="Main">
         {(
@@ -875,6 +910,11 @@ function DealDetail({
   const [dAddress, setDAddress] = useState("");
   const [dSpeed, setDSpeed] = useState("standard");
   const [quote, setQuote] = useState<any>(null);
+  const [usePoints, setUsePoints] = useState(false);
+  const pointsBalance = user?.pointsBalance ?? 0;
+  const maxPointsDiscount = Math.floor(deal.dealPricePaisa * 0.2 / 1000) * 1000;
+  const pointsDiscount = usePoints
+    ? Math.min(maxPointsDiscount, Math.floor(pointsBalance / 100) * 1000) : 0;
 
   const slots = deal.bookableSlots ?? [];
   const needsSlot = slots.length > 0;
@@ -884,7 +924,8 @@ function DealDetail({
     setError(""); setBusy(true);
     try {
       const cl = await createClaim(deal.id, slotId ?? undefined,
-        fulfillment === "delivery" ? { fulfillment, deliveryPartner: dPartner, deliveryDistanceKm: parseFloat(dKm) || undefined, deliveryAddress: dAddress, deliverySpeed: dSpeed } : { fulfillment });
+        fulfillment === "delivery" ? { fulfillment, deliveryPartner: dPartner, deliveryDistanceKm: parseFloat(dKm) || undefined, deliveryAddress: dAddress, deliverySpeed: dSpeed } : { fulfillment },
+        usePoints ? pointsBalance : undefined);
       setClaim(cl);
       setStep("done");
       onClaimed();
@@ -945,6 +986,7 @@ function DealDetail({
               {claim.paymentMode === "pay_at_venue"
                 ? `Pay ${formatNpr(claim.balanceDuePaisa)} at the venue.`
                 : `Balance due ${formatNpr(claim.balanceDuePaisa)}.`}
+              {claim.pointsRedeemed ? ` ${claim.pointsRedeemed} points redeemed (-${formatNpr(claim.pointsDiscountPaisa ?? 0)}).` : ""}
               {claim.quantityLeft != null ? ` ${claim.quantityLeft} left after your claim.` : ""}
             </p>
             <button className="sg-btn-grab" onClick={onGoWallet}>View in Wallet</button>
@@ -1025,6 +1067,15 @@ function DealDetail({
             {deal.terms && (<><h3>Terms / inclusions</h3><p>{deal.terms}</p></>)}
             {deal.redemptionMethod && (<><h3>How to redeem</h3><p>{deal.redemptionMethod}</p></>)}
             <DealReviews dealId={deal.id} />
+            {user && pointsBalance >= 100 && maxPointsDiscount > 0 && (
+              <label className="sg-check" style={{ display: "flex", gap: 8, alignItems: "center", margin: "10px 0" }}>
+                <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
+                <span>Use points: {pointsBalance} pts available
+                  {usePoints && pointsDiscount > 0
+                    ? ` — ${pointsDiscount / 10} pts = ${formatNpr(pointsDiscount)} off (max 20%, vendor paid in full)`
+                    : " (100 pts = NPR 10 off, max 20%)"}</span>
+              </label>
+            )}
             <p className="sg-muted">
               Purchase Guarantee: if the vendor dishonours this deal, SaveGara
               refunds your token or rebooks you.
@@ -1114,6 +1165,20 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
             {busy === "scratch" ? "Preparing card…" : "🎟️ Get today's scratch card"}
           </button>
         )}
+
+        <h2>⭐ Spend points</h2>
+        <p className="sg-muted">
+          {rewards?.pointsCatalogue?.how ??
+            "100 points = NPR 10 off any deal claim (max 20% of the deal). Tick 'Use points' when grabbing a deal."}
+          {rewards && rewards.pointsBalance >= 100
+            ? ` You can take ${formatNpr(rewards.pointsCatalogue?.redeemableNowPaisa ?? 0)} off right now.`
+            : " Earn points from Scratch & Win, bill cashback and spotted deals."}
+        </p>
+        <p className="sg-muted">
+          🔔 Alerts: in-app notifications are live, and claim emails are sent
+          when email is on your account. Push notifications are not connected
+          yet — we will say so here when they are, no fake toggles.
+        </p>
 
         <h2>🍀 Lucky draw</h2>
         {rewards?.draw ? (
