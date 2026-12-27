@@ -25,7 +25,6 @@ export default function App() {
         <div className="pt-flex"><span className="pt-badge">Exceptions only</span>
           <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setNexus(null); }}>Sign out</button></div>
       </header>
-      <p className="pt-muted">Vendors operate. The platform governs. Automation handles repetitive work. Nexus Admin handles exceptions.</p>
       <nav className="pt-tabs" aria-label="Nexus">
         {(["overview", "vendors", "categories", "crm", "money", "rewards", "analytics", "support", "dev", "account"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
@@ -342,25 +341,55 @@ function LiveActivity() {
 }
 
 function Vendors() {
-  const { data, error, reload } = useLoad<any>("/nexus/vendors");
+  const [q, setQ] = useState(""); const [status, setStatus] = useState("all");
+  const [category, setCategory] = useState("all"); const [contract, setContract] = useState("all");
+  const [sort, setSort] = useState("number");
+  const params = new URLSearchParams({ q, status, category, contract, sort });
+  const { data, error, reload } = useLoad<any>(`/nexus/vendors?${params}`);
   const [msg, setMsg] = useState("");
   async function approve(id: string, name: string) {
     try { await post(`/nexus/vendors/${id}/approve`, {}); setMsg(`${name} approved ✓`); reload(); }
     catch (e: any) { setMsg(e.message); }
   }
-  return <section className="pt-card"><h2>Vendor CRM</h2>
-    {error && <p className="pt-error">{error}</p>}{msg && <p className="pt-ok">{msg}</p>}
-    {data?.vendors.length ? <table className="pt-table"><thead><tr>
-      <th>Business</th><th>Status</th><th>Contract</th><th>Deals</th><th>Claims / redeemed</th><th>Contact</th><th></th></tr></thead>
+  const exportHref = `/api/v1/nexus/export/vendors.csv?${new URLSearchParams({ q, status, category })}`;
+  return <section className="pt-card pt-registry">
+    <div className="pt-flex"><h2>Vendor registry</h2>
+      <span className="pt-badge">{data ? `${data.vendors.length} of ${data.total} vendors` : "…"}</span></div>
+    {error && <p className="pt-error">{error}</p>}{msg && <p className="pt-ok" role="status">{msg}</p>}
+    <div className="pt-filter-grid">
+      <label className="pt-filter-search">Search
+        <input value={q} onChange={(e) => setQ(e.target.value)}
+          placeholder="SG-V-0001, business, owner, email, mobile…" /></label>
+      <label>Status<select value={status} onChange={(e) => setStatus(e.target.value)}>
+        <option value="all">All statuses</option><option value="pending_approval">Pending approval</option>
+        <option value="active">Active</option><option value="suspended">Suspended</option>
+        <option value="rejected">Rejected</option></select></label>
+      <label>Category<select value={category} onChange={(e) => setCategory(e.target.value)}>
+        <option value="all">All categories</option>
+        {(data?.categories ?? []).map((c: string) => <option key={c} value={c}>{c}</option>)}</select></label>
+      <label>Contract<select value={contract} onChange={(e) => setContract(e.target.value)}>
+        <option value="all">Signed or not</option><option value="signed">Signed</option>
+        <option value="unsigned">Not signed</option></select></label>
+      <label>Sort<select value={sort} onChange={(e) => setSort(e.target.value)}>
+        <option value="number">Vendor number</option><option value="newest">Newest first</option>
+        <option value="name">Business name</option><option value="deals">Most deals</option></select></label>
+      <a className="pt-btn-ghost pt-export-btn" href={exportHref}>⬇ Export CSV</a>
+    </div>
+    {data?.vendors.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
+      <th>Number</th><th>Business</th><th>Status</th><th>Contract</th><th>Deals</th>
+      <th>Claims / redeemed</th><th>Contact</th><th></th></tr></thead>
       <tbody>{data.vendors.map((v: any) => <tr key={v.id}>
-        <td><strong>{v.businessName}</strong><br /><span className="pt-muted">{v.category ?? "—"} · joined {when(v.createdAt)}</span></td>
+        <td><span className="pt-vendor-no">{v.vendorNumber ?? "—"}</span></td>
+        <td><strong>{v.businessName}</strong><br />
+          <span className="pt-muted">{v.category ?? "—"} · joined {when(v.createdAt)}</span></td>
         <td><span className={`pt-badge ${v.status === "active" ? "" : "warn"}`}>{v.status.replace("_", " ")}</span></td>
-        <td>{v.contractSigned ? <>Signed ✓<br /><span className="pt-muted">{v.contractSigner} · {when(v.contractAcceptedAt)} · v{v.contractVersion}</span></> : "Not signed"}</td><td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
-        <td>{v.email}<br />{v.mobile}</td>
-        <td>{v.status === "pending_approval" && <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve</button>}</td>
-      </tr>)}</tbody></table>
-      : <p className="pt-empty">No vendors yet. Ground staff onboard the first vendors; they appear here for approval.</p>}
-    <p className="pt-muted">Secure takeover and suspend/reactivate live in CRM + Takeover. Contract shows current-version signature, signer and date.</p>
+        <td>{v.contractSigned ? <>Signed ✓<br /><span className="pt-muted">{v.contractSigner} · {when(v.contractAcceptedAt)}</span></> : "Not signed"}</td>
+        <td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
+        <td>{v.email}<br /><span className="pt-muted">{v.mobile}</span></td>
+        <td>{v.status === "pending_approval" &&
+          <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve</button>}</td>
+      </tr>)}</tbody></table></div>
+      : <p className="pt-empty">{data?.total ? "No vendors match these filters." : "No vendors yet."}</p>}
   </section>;
 }
 
@@ -493,49 +522,54 @@ function NexusOffers() {
   const [q, setQ] = useState(""); const [status, setStatus] = useState("all");
   const [vendorFilter, setVendorFilter] = useState("all"); const [shown, setShown] = useState(10);
   const offers: any[] = data?.offers ?? [];
+  const vendorLabel = (v: any) => `${v.vendorNumber ? `${v.vendorNumber} · ` : ""}${v.businessName}`;
   const filtered = offers.filter((o) =>
     (status === "all" || o.status === status) &&
     (vendorFilter === "all" || o.vendorId === vendorFilter) &&
     (!q.trim() || `${o.title} ${o.vendorName}`.toLowerCase().includes(q.trim().toLowerCase())));
-  return <section className="pt-card">
-    <div className="pt-flex"><h2>Offers — duplicate to vendor</h2>
+  return <section className="pt-card pt-duplicate">
+    <div className="pt-flex"><h2>Duplicate offer</h2>
       <button className="pt-btn-ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        {open ? "✕ Close" : `Open (${offers.length} offers)`}</button></div>
-    {!open && <p className="pt-muted">Copy an offer to the same or another vendor as a paused draft.
-      Open only when you need it — filters inside keep the list short.</p>}
+        {open ? "✕ Close" : `Open (${offers.length})`}</button></div>
     {open && <>
-    <p className="pt-muted">Copy creates a paused draft for the chosen vendor. They review price, dates and
-      price proof, then publish themselves (only if approved + contract signed).</p>
-    {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error">{error}</p>}
-    <div className="pt-row">
-      <label>Search<input value={q} onChange={(e) => { setQ(e.target.value); setShown(10); }}
-        placeholder="Offer or vendor name…" /></label>
+    {msg && <p className="pt-ok" role="status">{msg}</p>}{error && <p className="pt-error">{error}</p>}
+    <div className="pt-filter-grid pt-filter-grid-3">
+      <label className="pt-filter-search">Search
+        <input value={q} onChange={(e) => { setQ(e.target.value); setShown(10); }}
+          placeholder="Offer or vendor…" /></label>
       <label>Status<select value={status} onChange={(e) => { setStatus(e.target.value); setShown(10); }}>
         <option value="all">All statuses</option><option value="live">Live</option>
         <option value="paused">Paused / draft</option><option value="ended">Ended</option></select></label>
-      <label>From vendor<select value={vendorFilter} onChange={(e) => { setVendorFilter(e.target.value); setShown(10); }}>
+      <label>From vendor<select value={vendorFilter}
+        onChange={(e) => { setVendorFilter(e.target.value); setShown(10); }}>
         <option value="all">All vendors</option>
-        {(data?.vendors ?? []).map((v: any) => <option key={v.id} value={v.id}>{v.businessName}</option>)}
+        {(data?.vendors ?? []).map((v: any) =>
+          <option key={v.id} value={v.id}>{vendorLabel(v)}</option>)}
       </select></label>
     </div>
-    <p className="pt-muted">{filtered.length} of {offers.length} offers match.</p>
+    <p className="pt-muted pt-count-line">{filtered.length} of {offers.length} offers</p>
     {filtered.length ? <div className="pt-list">{filtered.slice(0, shown).map((o:any)=>
-      <article className="pt-item" key={o.id}>
-        <div className="pt-flex"><strong>{o.title}</strong><span className="pt-badge">{o.status}</span></div>
-        <p className="pt-muted">{o.vendorName} · {npr(o.dealPricePaisa)} · {o.quantityLeft}/{o.quantityTotal} left</p>
-        <div className="pt-offer-actions">
-          <select aria-label={`Target vendor for ${o.title}`} value={targets[o.id] ?? o.vendorId}
+      <article className="pt-item pt-dup-item" key={o.id}>
+        <div className="pt-dup-main">
+          <strong>{o.title}</strong>
+          <span className="pt-muted">{o.vendorName} · {npr(o.dealPricePaisa)} ·
+            {" "}{o.quantityLeft}/{o.quantityTotal} left</span>
+        </div>
+        <span className={`pt-badge ${o.status === "live" ? "" : "warn"}`}>{o.status}</span>
+        <div className="pt-dup-actions">
+          <select aria-label={`Copy to vendor: ${o.title}`} value={targets[o.id] ?? o.vendorId}
             onChange={(e)=>setTargets({...targets,[o.id]:e.target.value})}>
-            {data.vendors.map((v:any)=><option key={v.id} value={v.id}>{v.businessName} ({v.status})</option>)}
+            {data.vendors.map((v:any)=>
+              <option key={v.id} value={v.id}>{vendorLabel(v)} ({v.status})</option>)}
           </select>
-          <button className="pt-btn-ghost" onClick={async()=>{
+          <button className="pt-btn" onClick={async()=>{
             try { const r=await post<any>(`/nexus/offers/${o.id}/duplicate`,
               {targetVendorId:targets[o.id] ?? o.vendorId,copySlots:true});
-              setMsg(`Paused copy created for ${r.targetVendorName} ✓ vendor notified`); reload();
+              setMsg(`Paused copy created for ${r.targetVendorName} ✓`); reload();
             } catch(e:any){ setMsg(e.message); }
-          }}>⧉ Duplicate offer</button>
+          }}>⧉ Duplicate</button>
         </div>
-      </article>)}</div> : <p className="pt-empty">No offers match these filters.</p>}
+      </article>)}</div> : <p className="pt-empty">No offers match.</p>}
     {filtered.length > shown && <button className="pt-btn-ghost" onClick={() => setShown(shown + 10)}>
       Show 10 more ({filtered.length - shown} hidden)</button>}
     </>}
