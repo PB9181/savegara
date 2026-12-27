@@ -1322,3 +1322,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-deal-card-actions { display: flex; gap: 10px; align-items: stretch; margin-top: auto; }
 .sg-deal-card-actions .sg-btn-grab { flex: 1; }
 .sg-deal-directions { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.sg-footer-company{display:grid;gap:4px;margin-top:14px;font-style:normal;font-size:13px;line-height:1.45;color:#E9E5F5}
+.sg-footer-company a{color:#fff;text-decoration:underline;text-underline-offset:2px}

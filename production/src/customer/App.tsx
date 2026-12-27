@@ -920,6 +920,24 @@ export default function App() {
                 <span>✓ Purchase Guarantee</span>
                 <span>✓ Bookable slots</span>
               </div>
+              {site?.company && (site.company.legalName || site.company.address ||
+                site.company.supportEmail || site.company.supportPhone) && (
+                <address className="sg-footer-company">
+                  {site.company.legalName && <span>{site.company.legalName}
+                    {site.company.registration ? ` · Reg. ${site.company.registration}` : ""}
+                    {site.company.panVat ? ` · PAN/VAT ${site.company.panVat}` : ""}</span>}
+                  {site.company.address && <span>{site.company.address}</span>}
+                  {site.company.supportEmail && <a href={`mailto:${site.company.supportEmail}`}>
+                    {site.company.supportEmail}</a>}
+                  {site.company.supportPhone && <a href={`tel:${site.company.supportPhone}`}>
+                    {site.company.supportPhone}</a>}
+                  {site.company.whatsapp && <span>WhatsApp {site.company.whatsapp}</span>}
+                  {site.company.supportHours && <span>{site.company.supportHours}</span>}
+                  {site.company.grievanceEmail && <span>Grievance:{" "}
+                    <a href={`mailto:${site.company.grievanceEmail}`}>{site.company.grievanceEmail}</a></span>}
+                  {site.company.owner && <span>{site.company.owner.name}
+                    {site.company.owner.title ? ` · ${site.company.owner.title}` : ""}</span>}
+                </address>)}
             </div>
             <div>
               <h3>Discover</h3>
@@ -1719,7 +1737,12 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
 
         <h2>Scratch &amp; Win — free daily</h2>
         <p className="sg-muted">One scratch per day (Nepal time). Win points or a lucky-draw entry.</p>
-        {!user ? (
+        {rewards?.scratch.odds && <p className="sg-muted">Odds: {rewards.scratch.odds
+          .filter((o) => o.pct > 0).map((o) => `${o.prize} ${o.pct}%`).join(" · ")}</p>}
+        {rewards?.scratch.terms && <p className="sg-muted">{rewards.scratch.terms}</p>}
+        {rewards && rewards.scratch.enabled === false ? (
+          <p className="sg-muted">Scratch is paused right now. Your points stay safe.</p>
+        ) : !user ? (
           <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to scratch free</button>
         ) : scratchPrize ? (
           <ScratchCard prizeLabel={scratchPrize} onRevealed={() => { void load(); }} />
@@ -1759,10 +1782,16 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
         {rewards?.draw ? (
           <>
             <p><strong>{rewards.draw.title}</strong> — {rewards.draw.prizeDescription}
+              {rewards.draw.sponsorName ? ` · sponsored by ${rewards.draw.sponsorName}` : ""}
               {rewards.draw.endsAt ? ` · ends ${rewards.draw.endsAt.slice(0, 10)}` : ""}
-              {rewards.draw.myEntries != null ? ` · your entries: ${rewards.draw.myEntries}` : ""}</p>
+              {rewards.draw.myEntries != null ? ` · your entries: ${rewards.draw.myEntries}` : ""}
+              {rewards.wheel ? ` · ${rewards.wheel.freeEntries} free entries` +
+                (rewards.wheel.plusEntries ? ` + ${rewards.wheel.plusEntries} for Plus` : "") : ""}</p>
+            {rewards.draw.terms && <p className="sg-muted">{rewards.draw.terms}</p>}
             <LuckyWheel spinning={wheelSpin} done={wheelDone} />
-            {user ? (
+            {rewards.wheel && !rewards.wheel.enabled ? (
+              <p className="sg-muted">Wheel entries are paused right now.</p>
+            ) : user ? (
               <button className="sg-btn-primary" disabled={busy === "draw" || wheelSpin}
                 onClick={() => void act("draw", async () => {
                   const r = await enterDraw();
