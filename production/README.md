@@ -5,7 +5,7 @@ Kathmandu Valley first. https://savegara.com
 
 **Nepal free-pin addressing + landing fixes (27 Dec 2026, migration 009): GPS pin + ward/tole/landmark + Plus Code, customer saved addresses, Nearby unlocated fallback, category consistency/backfill, deep links, Nexus hidden from public header/footer. No postcode, no paid Maps API (free Google directions links; GOOGLE_MAPS_API_KEY optional later).**
 
-**Design (27 Dec 2026): premium marketplace redesign — 70% premium + 20% lifestyle + 10% playful, blue/white/navy, green primary, orange discount-only. See docs/REDESIGN_2026-12-27.md.**
+**Design (27 Dec 2026): premium visual identity — navy #173B57 + warm ivory #F6F5F0, white cards, teal #11766F savings only, coral #B94F32 discount/promo only; carousel arrows, View All links, reduced-motion-safe reveal. 70% premium + 20% lifestyle + 10% playful.**
 
 This directory is the start of the production rebuild: the same
 functionality, design and UI as the Muse-space prototype, rewritten as
@@ -118,10 +118,11 @@ Automation handles repetitive work. Nexus Admin handles exceptions.**
 
 ## Design
 
-Always-light, trustworthy, Groupon-style: white/soft-grey background,
-navy text, SaveGara green primary, orange/gold only for discounts,
-urgency and the Grab action. No dark background, no bold Gen Z
-palette — deals are money, and money needs trust. Tokens live in
+Premium identity: navy #173B57 branding/navigation/primary buttons,
+warm ivory #F6F5F0 background alternating with white cards, teal
+#11766F for savings/positive only, coral #B94F32 sparingly for
+discount badges/promo. Flat colour, subtle shadows, occasional navy
+banners/footer — deals are money, and money needs trust. Tokens live in
 `src/shared/design-tokens.ts` and `src/shared/tokens.css`; every
 surface uses them, including in phone dark mode (forced light).
 
