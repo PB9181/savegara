@@ -1028,3 +1028,192 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-mobile-buybar small { display: block; color: var(--sg-text-muted); font-weight: 600; }
   .sg-mobile-buybar .sg-btn-grab { padding: 13px 22px; white-space: nowrap; }
 }
+
+/* ---------- mobile UI system (27 Dec 2026) ----------
+   One gutter (16px), one section rhythm, calm hierarchy. Mobile is
+   designed, not compressed desktop: utility strip and hero side-cards
+   step back, filters collapse behind a toggle, rails are touch-first
+   (no arrow gutters), bottom nav anchors to the screen edge.
+   Desktop/tablet rules above are untouched. */
+.sg-filter-toggle { display: none; }
+.sg-about summary { display: none; }
+.sg-about p { margin: 0 0 8px; }
+@media (max-width: 760px) {
+  :root { --sg-mobile-gutter: 16px; }
+  body { line-height: 1.5; }
+  .sg-shell { padding: 0 var(--sg-mobile-gutter) 96px; }
+  .sg-header-inner, .sg-footer-inner {
+    padding-left: var(--sg-mobile-gutter); padding-right: var(--sg-mobile-gutter); }
+
+  /* Header: one clean bar, no utility strip competing above it. */
+  .sg-utility-bar { display: none; }
+  .sg-header-inner { min-height: 58px; padding-top: 8px; padding-bottom: 8px; gap: 8px; }
+  .sg-logo { font-size: 20px; min-height: 44px; }
+  .sg-logo-mark { width: 34px; height: 34px; border-radius: 10px; font-size: 18px; }
+  .sg-header-links .sg-signin-cta { min-height: 44px; padding: 10px 16px; font-size: 14px; }
+  .sg-banner { margin-top: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.45; }
+
+  /* Hero: headline, one short line, search, two trust chips, one stat. */
+  .sg-hero { margin-top: 14px; border-radius: 20px; }
+  .sg-hero-inner { padding: 22px 18px 18px; gap: 16px; }
+  .sg-eyebrow { margin-bottom: 10px; padding: 6px 11px; font-size: 11px; }
+  .sg-hero h1 { font-size: 30px; line-height: 1.1; margin-bottom: 10px; }
+  .sg-hero p.sg-hero-sub { font-size: 14.5px; line-height: 1.5; margin-bottom: 16px;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .sg-search { padding: 5px 5px 5px 14px; }
+  .sg-search input { font-size: 16px; min-height: 44px; }
+  .sg-search button { min-height: 44px; padding: 11px 18px; font-size: 14.5px; }
+  .sg-trust-chips { gap: 7px; margin-top: 14px; }
+  .sg-trust-chips span { padding: 7px 11px; font-size: 12.5px; }
+  .sg-trust-chips span:nth-child(n+3) { display: none; }
+  .sg-hero-visual { gap: 0; }
+  .sg-hero-card { padding: 13px 15px; border-radius: 14px; animation: none; }
+  .sg-hero-card:nth-child(n+2) { display: none; }
+  .sg-hero-card strong { font-size: 17px; }
+  .sg-hero-card p { font-size: 13px; }
+
+  /* Section rhythm: title left, compact View All right, never wrapping. */
+  .sg-section-head { flex-wrap: nowrap; align-items: center; gap: 12px;
+    margin: 26px 0 10px; }
+  .sg-section-head > div { min-width: 0; flex: 1; }
+  .sg-section-title { font-size: 20px; line-height: 1.2; }
+  .sg-section-sub { font-size: 13.5px; line-height: 1.4; margin-top: 3px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sg-view-all { flex: 0 0 auto; min-height: 40px; padding: 8px 13px; font-size: 13.5px; }
+
+  /* Rails: touch-first. Arrows and their gutters go; peek + progress stay. */
+  .sg-rail-wrap { padding-inline: 0; padding-bottom: 12px; }
+  .sg-rail-arrow { display: none; }
+  .sg-rail-progress { left: 0; right: 0; }
+  .sg-chip-rail { padding: 12px 2px 10px; gap: 8px; }
+  .sg-chip { min-height: 44px; padding: 10px 15px; font-size: 13.5px;
+    display: inline-flex; align-items: center; }
+  .sg-cat-tiles { grid-auto-columns: 88px; gap: 10px; padding: 6px 2px 8px; }
+  .sg-cat-tile { padding: 12px 6px 10px; gap: 7px; font-size: 12.5px; line-height: 1.25;
+    border-radius: 14px; min-height: 104px; align-content: start; }
+  .sg-cat-tile .sg-cat-icon { width: 46px; height: 46px; border-radius: 13px; font-size: 24px; }
+  .sg-deal-rail { grid-auto-columns: minmax(208px, 76vw); gap: 12px; padding: 6px 2px 10px; }
+
+  /* Collections: compact 2-up tiles instead of four tall banners. */
+  .sg-collections { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+  .sg-collection { min-height: 108px; padding: 14px; border-radius: 16px; gap: 3px; }
+  .sg-collection strong { font-size: 16px; max-width: 100%; }
+  .sg-collection span { font-size: 12px; line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sg-collection::after { width: 38px; height: 38px; font-size: 21px;
+    right: 10px; top: 10px; border-radius: 12px; }
+
+  /* Filters collapse behind one toggle; open state is a tidy 2-up grid. */
+  .sg-filter-toggle { display: flex; width: 100%; min-height: 48px; margin-top: 16px;
+    align-items: center; justify-content: space-between; padding: 12px 16px;
+    background: #fff; border: 1px solid var(--sg-border); border-radius: 14px;
+    color: var(--sg-brand); font-weight: 650; font-size: 14.5px; }
+  .sg-filter-grid { display: none; }
+  .sg-filter-grid.is-open { display: grid; grid-template-columns: 1fr 1fr;
+    gap: 10px; padding: 14px; margin-top: 10px; border-radius: 14px; }
+  .sg-filter-grid .sg-btn-ghost { grid-column: 1 / -1; min-height: 44px; }
+
+  /* Deal cards: same structure every card, text clamped, 44px targets. */
+  .sg-deal-grid { gap: 12px; margin-top: 4px; }
+  .sg-deal-card { border-radius: 14px; }
+  .sg-deal-body { padding: 11px 12px 12px; gap: 4px; }
+  .sg-deal-body h3 { font-size: 13.5px; line-height: 1.35; min-height: 2.7em; }
+  .sg-deal-vendor { font-size: 12px; }
+  .sg-price-row { gap: 6px; }
+  .sg-price-row strong { font-size: 16.5px; }
+  .sg-price-row s { font-size: 12.5px; }
+  .sg-deal-meta { font-size: 12px; line-height: 1.4;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sg-btn-grab { min-height: 44px; padding: 11px 14px; font-size: 14px; margin-top: 8px; }
+  .sg-save-btn { width: 44px; height: 44px; right: 8px; top: 8px; }
+  .sg-off-badge { left: 8px; top: 8px; font-size: 11.5px; padding: 5px 8px; }
+  .sg-featured { border-radius: 16px; margin-top: 4px; }
+  .sg-featured-media { min-height: 180px; }
+  .sg-featured-body { padding: 16px; gap: 7px; }
+  .sg-featured-body h3 { font-size: 20px; }
+  .sg-featured-desc { -webkit-line-clamp: 2; font-size: 14px; }
+  .sg-see-all { margin: 16px 0 0; }
+  .sg-empty { padding: 30px 18px; border-radius: 16px; }
+
+  /* Panels, steps, Plus: one padding, one radius, less text per block. */
+  .sg-panel { padding: 18px 16px; border-radius: 16px; margin: 16px 0; }
+  .sg-panel h1 { font-size: 24px; margin: 0 0 10px; }
+  .sg-panel h2 { font-size: 20px; }
+  .sg-steps { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .sg-steps li { padding: 13px; border-radius: 14px; font-size: 13.5px; }
+  .sg-steps li::before { width: 28px; height: 28px; margin-bottom: 8px; }
+  .sg-why-grid { grid-template-columns: 1fr; gap: 10px; }
+  .sg-why-grid > div { padding: 14px; border-radius: 14px; font-size: 14px; }
+  .sg-plus-band { padding: 20px 18px; border-radius: 18px; margin: 16px 0; }
+  .sg-plus-band h2 { font-size: 21px; }
+  .sg-plus-band p { font-size: 14px; }
+  .sg-plus-band .sg-btn-primary { min-height: 48px; width: 100%; }
+  .sg-btn-primary, .sg-btn-ghost { min-height: 48px; }
+  .sg-form input, .sg-form select { min-height: 50px; font-size: 16px; }
+  .sg-claim-card { padding: 16px; border-radius: 16px; }
+  .sg-claim-code { font-size: 26px; letter-spacing: 2px; overflow-wrap: anywhere; }
+  .sg-nearby-map { height: 200px; border-radius: 14px; }
+  .sg-nearby-controls { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .sg-nearby-controls .sg-btn-primary, .sg-nearby-controls .sg-btn-ghost { width: 100%; }
+  .sg-nearby-area { justify-content: space-between; }
+  .sg-cat-grid { gap: 10px; margin-top: 12px; }
+  .sg-cat-card { padding: 12px; border-radius: 14px; }
+  .sg-cat-card .sg-cat-icon { width: 46px; height: 46px; font-size: 24px; }
+
+  /* Deal detail sheet: full-height, aligned, collapsible About, big FAQ rows. */
+  .sg-sheet { padding: 18px 16px 0; border-radius: 22px 22px 0 0; max-height: 94dvh; }
+  .sg-sheet-wide { padding-bottom: 0; }
+  .sg-sheet-close { width: 44px; height: 44px; right: 10px; top: 10px; }
+  .sg-breadcrumb { margin: 6px 52px 10px 0; font-size: 13px; }
+  .sg-detail-layout { gap: 18px; }
+  .sg-detail-main h2 { font-size: 22px; line-height: 1.25; }
+  .sg-detail-main h3 { font-size: 16.5px; margin: 20px 0 7px; }
+  .sg-detail-main p { font-size: 14.5px; line-height: 1.55; }
+  .sg-about summary { display: flex; align-items: center; min-height: 44px;
+    font-size: 16.5px; font-weight: 700; color: var(--sg-brand); cursor: pointer; }
+  .sg-inclusions { gap: 14px; }
+  .sg-inclusions li { font-size: 14px; }
+  .sg-faqs details { padding: 4px 14px; border-radius: 12px; }
+  .sg-faqs summary { display: flex; align-items: center; min-height: 48px;
+    font-size: 14.5px; line-height: 1.4; }
+  .sg-faqs p { font-size: 14px; line-height: 1.55; padding-bottom: 10px; }
+  .sg-buy-box { padding: 16px; border-radius: 16px; }
+  .sg-buy-box .sg-price-row strong { font-size: 26px; }
+  .sg-mobile-buybar { margin: 16px -16px 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .sg-mobile-buybar .sg-btn-grab { min-height: 50px; margin-top: 0; padding: 13px 20px; }
+
+  /* Footer: 2-up links, brand and alerts full width, calm spacing. */
+  .sg-footer { margin-top: 36px; }
+  .sg-footer-inner { padding-top: 34px; padding-bottom: 148px; }
+  .sg-footer-grid { grid-template-columns: 1fr 1fr; gap: 24px 18px; }
+  .sg-footer-grid > div:first-child, .sg-footer-grid > div:last-child { grid-column: 1 / -1; }
+  .sg-footer nav { gap: 2px; }
+  .sg-footer nav button { min-height: 40px; display: flex; align-items: center; font-size: 14px; }
+  .sg-footer-alerts button { min-height: 48px; width: 100%; }
+  .sg-footer-base { margin-top: 26px; font-size: 12.5px; }
+
+  /* Bottom nav anchors to the edge; Ask sits clear above it. */
+  .sg-bottom-nav { left: 0; right: 0; transform: none; width: 100%;
+    bottom: 0; border-radius: 18px 18px 0 0; border-left: 0; border-right: 0; border-bottom: 0;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); }
+  .sg-bottom-nav button { flex: 1; min-height: 54px; padding: 6px 2px;
+    font-size: 11px; border-radius: 12px; }
+  .sg-bottom-nav button span { font-size: 20px; }
+  .sg-chat-fab { right: 14px; bottom: calc(82px + env(safe-area-inset-bottom));
+    padding: 12px 16px; font-size: 14px; min-height: 48px; }
+  .sg-chat { left: 12px; right: 12px; bottom: calc(80px + env(safe-area-inset-bottom));
+    border-radius: 18px; padding: 16px; }
+  .sg-deals-head { margin-top: 18px; gap: 12px; }
+  .sg-page-title, .sg-deals-head h1 { font-size: 26px; }
+  .sg-search-light { flex-basis: 100%; }
+}
+@media (max-width: 400px) {
+  .sg-hero h1 { font-size: 27px; }
+  .sg-section-title { font-size: 18.5px; }
+  .sg-view-all { padding: 8px 11px; font-size: 13px; }
+  .sg-collections { grid-template-columns: 1fr 1fr; }
+  .sg-collection span { display: none; }
+  .sg-collection { min-height: 92px; }
+  .sg-steps { grid-template-columns: 1fr 1fr; }
+  .sg-deal-body h3 { font-size: 13px; }
+}

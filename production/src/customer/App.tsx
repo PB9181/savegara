@@ -187,6 +187,7 @@ export default function App() {
   const [paymentMode, setPaymentMode] = useState("");
   const [bookableOnly, setBookableOnly] = useState(false);
   const [endingHours, setEndingHours] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [result, setResult] = useState<DealsResult | null>(null);
   const [selected, setSelected] = useState<Deal | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
@@ -556,7 +557,12 @@ export default function App() {
           )}
 
           </>)}
-          <div className="sg-filter-grid" aria-label="More filters">
+          <button type="button" className="sg-filter-toggle" aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}>
+            <span>⚙ Filters{(area || maxPrice || minDiscount || paymentMode || bookableOnly || endingHours) ? " · on" : ""}</span>
+            <span aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
+          </button>
+          <div className={filtersOpen ? "sg-filter-grid is-open" : "sg-filter-grid"} aria-label="More filters">
             <label>Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
             <label>Max price NPR<input type="number" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
             <label>Min discount %<input type="number" min="0" max="99" value={minDiscount} onChange={(e) => setMinDiscount(e.target.value)} placeholder="Any" /></label>
@@ -1483,7 +1489,7 @@ function DealDetail({
               {deal.address?.landmark ? ` · near ${deal.address.landmark}` : ""}
               {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></>}
               {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} reviews)</> : ""}</p>
-            {deal.description && (<><h3>About this deal</h3><p>{deal.description}</p></>)}
+            {deal.description && (<details className="sg-about" open><summary>About this deal</summary><p>{deal.description}</p></details>)}
             {(inclusions.included.length > 0 || inclusions.excluded.length > 0) && (
               <div className="sg-inclusions">
                 {inclusions.included.length > 0 && (
