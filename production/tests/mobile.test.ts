@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync(new URL("../src/customer/app.css", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/customer/App.tsx", import.meta.url), "utf8");
 const upgrade = readFileSync(new URL("../src/customer/Upgrade.tsx", import.meta.url), "utf8");
+const dealCard = readFileSync(new URL("../src/customer/DealCard.tsx", import.meta.url), "utf8");
 const extras = readFileSync(new URL("../src/customer/Extras.tsx", import.meta.url), "utf8");
 const rewardsFx = readFileSync(new URL("../src/customer/RewardsFx.tsx", import.meta.url), "utf8");
 const declutter = css.slice(css.indexOf("mobile declutter pass"));
@@ -51,7 +52,7 @@ describe("mobile UI system", () => {
     expect(app).toContain('placeholder="Search spa, food, dental…"');
     expect(app).toContain("Show filters");
     expect(app).toContain('aria-controls="sg-filters"');
-    expect(app).toContain("width={640} height={480}");
+    expect(dealCard).toContain("width={640} height={480}");
     expect(app).toContain("!selected && <AskSaveGara");
     expect(mobile).toMatch(/\.sg-chat-fab \{ width: 54px; height: 54px/);
     expect(mobile).toMatch(/\.sg-chat-label \{ display: none; \}/);

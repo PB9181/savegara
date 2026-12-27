@@ -116,7 +116,8 @@ describe("Admin access + strict Nearby + ratings/filters (27 Dec 2026)", () => {
     expect(customer).not.toContain('tab === "nearby"');
     expect(src("src/customer/app.css")).toContain(".sg-nearby-home");
     const upgrade = src("src/customer/Upgrade.tsx");
-    expect(upgrade).toContain("Strict radius");
+    expect(upgrade).not.toContain("Strict radius");
+    expect(upgrade).toContain("{helpText}");
     expect(upgrade).toContain("showUnlocated");
     expect(customer).toContain("verified customers only");
     expect(customer).toContain("Verified rating");
