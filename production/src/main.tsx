@@ -15,7 +15,7 @@ import "./shared/portal.css";
 const path = window.location.pathname;
 const App = path.startsWith("/reset-password") ? ResetPasswordPage
   : path.startsWith("/vendor") ? VendorApp
-  : path.startsWith("/nexus") ? NexusApp
+  : path.startsWith("/nexus") || path.startsWith("/admin") ? NexusApp
   : CustomerApp;
 
 createRoot(document.getElementById("root")!).render(
