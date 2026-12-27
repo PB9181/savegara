@@ -91,7 +91,14 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 👤 `POST /payments` — submit transaction ID (planned, token/prepay)
 - 👤 `POST /plus/promo` — promo/trial codes (planned)
 - 👤 `GET /alerts` · `POST /alerts` — keyword/category/vendor/price-watch
-- 👤 `GET /notifications` · `POST /notifications/:id/read`
+- 👤/🏪/🛡 `GET /notifications` — important first-class; informational
+  notices (`password_security`, `vendor_approved`, `offer_duplicated`)
+  carry `category:"info"`, `dismissible:true`, `autoRemoveAt` and are
+  deleted after 7 days. Sales/bookings/cancellations/refunds/payouts are
+  `category:"important"` and are never auto-removed.
+  `POST /notifications/:id/read` · `POST /notifications/:id/dismiss`
+  (info only; important returns 409). Needs migration
+  `010-notification-dismissal.sql` before deploy.
 
 ## Chatbot / support — LIVE (rule-based live guide, no AI model yet)
 - 🌐/👤 `POST /chat` {message} — English + Roman Nepali rules grounded in
