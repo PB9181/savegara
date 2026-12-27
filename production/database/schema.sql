@@ -718,3 +718,23 @@ CREATE TABLE IF NOT EXISTS customer_addresses (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_customer_addresses_user ON customer_addresses(user_id, is_default);
+
+-- Migration 011: dynamic booking journey (check-in/no-show + timeline).
+ALTER TABLE claims ADD COLUMN checked_in_at TEXT;
+ALTER TABLE claims ADD COLUMN checked_in_by_staff_id TEXT;
+ALTER TABLE claims ADD COLUMN no_show_at TEXT;
+CREATE TABLE IF NOT EXISTS booking_events (
+  id TEXT PRIMARY KEY,
+  claim_id TEXT NOT NULL REFERENCES claims(id),
+  actor_kind TEXT NOT NULL CHECK (actor_kind IN ('customer','vendor','nexus','system')),
+  actor_id TEXT,
+  event TEXT NOT NULL,
+  from_stage TEXT,
+  to_stage TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_booking_events_claim
+  ON booking_events(claim_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_claims_vendor_stage
+  ON claims(vendor_id, status, checked_in_at, created_at);
