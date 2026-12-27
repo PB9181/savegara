@@ -260,3 +260,24 @@ button { font: inherit; cursor: pointer; }
 .pt-pin-selected{margin:0;background:var(--sg-primary-soft);border:1px solid var(--sg-border);border-radius:var(--sg-radius-md);padding:11px 13px}
 .pt-pin-picker .pt-ok{margin:0}
 @media(max-width:640px){.pt-pin-map{height:320px}.pt-pin-search button,.pt-pin-paste button{flex:1 1 auto}}
+
+/* Vendor registry + duplicate offer: one aligned control system.
+   Labels sit above controls, every control same height, nothing floats. */
+.pt-filter-grid{display:grid;grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) auto;gap:10px;align-items:end;margin:14px 0 6px}
+.pt-filter-grid-3{grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr))}
+.pt-filter-grid label{display:grid;gap:5px;font-size:.82rem;font-weight:600;color:var(--sg-text-muted);min-width:0}
+.pt-filter-grid input,.pt-filter-grid select{width:100%;min-width:0;height:44px;padding:0 12px;border:1.5px solid var(--sg-border);border-radius:12px;background:#fff;font:inherit;color:inherit;box-sizing:border-box}
+.pt-filter-grid input:focus,.pt-filter-grid select:focus{outline:2px solid rgba(68,59,120,.35);border-color:#443B78}
+.pt-export-btn{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 16px;white-space:nowrap;text-decoration:none}
+.pt-vendor-no{display:inline-block;padding:3px 9px;border-radius:999px;background:#443B78;color:#fff;font-weight:700;font-size:.8rem;letter-spacing:.02em;white-space:nowrap}
+.pt-table-wrap{overflow-x:auto}
+.pt-registry .pt-table td,.pt-registry .pt-table th{vertical-align:middle}
+.pt-count-line{margin:8px 0 10px;font-size:.88rem}
+.pt-dup-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:start}
+.pt-dup-main{display:grid;gap:3px;min-width:0}
+.pt-dup-main strong{overflow-wrap:anywhere}
+.pt-dup-actions{grid-column:1/-1;display:flex;gap:10px;align-items:stretch;margin-top:6px}
+.pt-dup-actions select{flex:1 1 auto;min-width:0;height:44px;padding:0 12px;border:1.5px solid var(--sg-border);border-radius:12px;background:#fff;font:inherit}
+.pt-dup-actions button{height:44px;padding:0 20px;white-space:nowrap}
+@media(max-width:1100px){.pt-filter-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pt-filter-search{grid-column:span 2}}
+@media(max-width:640px){.pt-filter-grid,.pt-filter-grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}.pt-filter-search{grid-column:1/-1}.pt-export-btn{grid-column:1/-1}.pt-dup-actions{flex-direction:column}.pt-dup-actions button{width:100%}}
