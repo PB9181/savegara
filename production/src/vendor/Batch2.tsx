@@ -48,12 +48,10 @@ export function PriceProof({ offer, reload }: { offer: Offer; reload: () => void
   const [evidenceUrl, setEvidenceUrl] = useState(""); const [note, setNote] = useState("");
   const [ticked, setTicked] = useState(false); const [msg, setMsg] = useState("");
   const proof = (offer as any).priceProof as { status: string; attestedAt?: string; verifiedAt?: string; source?: string } | undefined;
-  return <div style={{ marginTop: 8 }}>
-    <span className={`pt-badge ${proof?.status === "verified" ? "" : "warn"}`}>
-      Price proof: {proof?.status ?? "none"}{proof?.source ? ` · ${proof.source.replace("_", " ")}` : ""}
-    </span>{" "}
-    <button className="pt-btn-ghost" onClick={() => setOpen((v) => !v)}>{open ? "Hide price proof" : "Price proof"}</button>
-    {open && <div className="pt-form" style={{ marginTop: 8 }}>
+  return <div className={`pt-offer-tool${open ? " is-open" : ""}`}>
+    <button className="pt-btn-ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      {open ? "Hide price proof" : `✓ Price proof: ${proof?.status ?? "none"}`}</button>
+    {open && <div className="pt-form pt-tool-panel">
       <p className="pt-muted">Attest that {npr(offer.normalPricePaisa)} is a genuine price you actually charge
         (menu / price list / till), not an inflated strikethrough. Nexus can verify; changing prices resets this.</p>
       {msg && <p className="pt-ok">{msg}</p>}

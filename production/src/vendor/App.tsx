@@ -80,7 +80,7 @@ function Auth({ onDone }: { onDone: () => void }) {
       <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a></header>
       <section className="pt-card">
         <h1>{mode === "login" ? "Vendor login" : mode === "register" ? "Join as a vendor" : "Forgot vendor password"}</h1>
-        <p className="pt-muted">No listing fee, no binding period, no exclusivity — leave any time. Commission only where money passes through SaveGara first.</p>
+        <p className="pt-muted">Join free. No lock-in. Sell anywhere.</p>
         {notice && <p className="pt-ok" role="status">{notice}</p>}
         {error && <p className="pt-error" role="alert">{error}</p>}
         {mode === "forgot" && <>
@@ -130,7 +130,13 @@ function useLoad<T>(path: string, deps: unknown[] = []) {
 
 function Today() {
   const orders = useLoad<{ orders: Order[] }>("/vendor/orders");
-  const notes = useLoad<{ notifications: Notification[]; unread: number }>("/notifications");
+  const notes = useLoad<{ notifications: Notification[]; unread: number; importantUnread?: number; infoUnread?: number }>("/notifications");
+  const [noteError, setNoteError] = useState("");
+  async function dismissNote(id: string) {
+    setNoteError("");
+    try { await post(`/notifications/${id}/dismiss`, {}); notes.reload(); }
+    catch (e: any) { setNoteError(e.message); }
+  }
   const [code, setCode] = useState(""); const [msg, setMsg] = useState(""); const [error, setError] = useState("");
   async function redeem(e: React.FormEvent) {
     e.preventDefault(); setMsg(""); setError("");
@@ -173,13 +179,36 @@ function Today() {
           </article>
         ))}</div>}
     </section>
-    <details className="pt-card pt-notifications" open={!!notes.data?.unread}>
-      <summary><span>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</span>
-        <span className="pt-muted">Bookings also appear above</span></summary>
-      {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.slice(0,20).map((n) => (
-        <article className="pt-item" key={n.id}><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
-      </div> : <p className="pt-empty">No notifications yet.</p>}
-    </details>
+    {(() => {
+      const all = notes.data?.notifications ?? [];
+      const important = all.filter((n) => n.category !== "info");
+      const info = all.filter((n) => n.category === "info");
+      const importantUnread = notes.data?.importantUnread ?? important.filter((n) => !n.read).length;
+      return <details className="pt-card pt-notifications" open={importantUnread > 0}>
+        <summary><span>Notifications{importantUnread ? ` (${importantUnread} important unread)` : ""}</span>
+          <span className="pt-muted">Sales & refunds stay here</span></summary>
+        <div className="pt-notifications-body">
+          {noteError && <p className="pt-error" role="alert">{noteError}</p>}
+          {important.length ? <div className="pt-list">{important.slice(0,20).map((n) => (
+            <article className={`pt-note important${n.read ? "" : " unread"}`} key={n.id}>
+              <span className="pt-note-icon" aria-hidden="true">{n.kind.includes("payout") || n.kind.includes("refund") ? "💰" : n.kind.includes("message") ? "💬" : "🛎️"}</span>
+              <div><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></div>
+            </article>))}
+          </div> : <p className="pt-empty">No sales, refund or booking notifications yet.</p>}
+          {!!info.length && <div className="pt-note-info">
+            <p className="pt-note-info-head">Information <span>auto-removed after 7 days</span></p>
+            <div className="pt-list">{info.slice(0,20).map((n) => (
+              <article className="pt-note info" key={n.id}>
+                <span className="pt-note-icon" aria-hidden="true">ℹ️</span>
+                <div><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></div>
+                <button type="button" className="pt-note-dismiss" aria-label={`Dismiss: ${n.title}`}
+                  title="Dismiss" onClick={() => dismissNote(n.id)}>×</button>
+              </article>))}
+            </div>
+          </div>}
+        </div>
+      </details>;
+    })()}
   </>;
 }
 
@@ -324,18 +353,54 @@ function Offers() {
         </div>
       </form>
     </section>
-    <section className="pt-card pt-offers"><div className="pt-section-head"><h2>My offers</h2><span className="pt-muted">{offers.data?.offers.length ?? 0} offer(s)</span></div>
+    <section className="pt-card pt-offers">
+      <div className="pt-section-head">
+        <div><h2>My offers</h2><p className="pt-muted pt-offers-sub">Edit, duplicate and manage every live deal from one place.</p></div>
+        <div className="pt-offers-counts" aria-label="Offer counts">
+          <span><strong>{offers.data?.offers.filter((o) => o.status === "live").length ?? 0}</strong> live</span>
+          <span><strong>{offers.data?.offers.length ?? 0}</strong> total</span>
+        </div>
+      </div>
       {offers.error && <p className="pt-error">{offers.error}</p>}
-      {offers.data?.offers.length ? <div className="pt-list">{offers.data.offers.map((o) => (
-        <article className="pt-item" key={o.id}>
-          <div className="pt-flex"><strong>{o.title}</strong><span className={`pt-badge ${o.status === "live" ? "" : "warn"}`}>{o.status}</span></div>
-          {((o as any).photoUrls?.length ? (o as any).photoUrls : [o.photoUrl || o.imageUrl].filter(Boolean)).map((u: string) =>
-            <img key={u} src={u} alt="" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 10, marginRight: 6 }} />)}
-          {(o as any).videoUrl && <p className="pt-muted">🎬 Video: {(o as any).videoUrl}</p>}
-          <p className="pt-muted"><s>{npr(o.normalPricePaisa)}</s> <strong>{npr(o.dealPricePaisa)}</strong> · {o.quantityLeft}/{o.quantityTotal} left · {o.paymentMode.replaceAll("_", " ")}</p>
-          {o.status !== "live" && <p className="pt-alert">Not live yet — {o.pausedReason ?? "paused"}. <button className="pt-btn-ghost" onClick={() => edit(o)}>Fix</button></p>}
+      {offers.data?.offers.length ? <div className="pt-offer-list">{offers.data.offers.map((o) => {
+        const photos: string[] = (o as any).photoUrls?.length ? (o as any).photoUrls : [o.photoUrl || o.imageUrl].filter(Boolean);
+        const discount = o.normalPricePaisa > o.dealPricePaisa
+          ? Math.round((1 - o.dealPricePaisa / o.normalPricePaisa) * 100) : 0;
+        const sold = Math.max(0, o.quantityTotal - o.quantityLeft);
+        const soldPct = o.quantityTotal > 0 ? Math.min(100, Math.round((sold / o.quantityTotal) * 100)) : 0;
+        return <article className="pt-offer-card" key={o.id}>
+          <div className="pt-offer-main">
+            <div className="pt-offer-media">
+              {photos[0]
+                ? <img src={photos[0]} alt="" width={320} height={240} loading="lazy" decoding="async" />
+                : <span className="pt-offer-placeholder" aria-hidden="true">S</span>}
+              {discount > 0 && <span className="pt-offer-off">{discount}% off</span>}
+              {photos.length > 1 && <span className="pt-offer-photos">▦ {photos.length}</span>}
+              {(o as any).videoUrl && <span className="pt-offer-video" title="Has video">▶</span>}
+            </div>
+            <div className="pt-offer-content">
+              <div className="pt-offer-title-row">
+                <h3>{o.title}</h3>
+                <span className={`pt-badge ${o.status === "live" ? "" : "warn"}`}>{o.status}</span>
+              </div>
+              <p className="pt-offer-price"><strong>{npr(o.dealPricePaisa)}</strong>
+                {discount > 0 && <s>{npr(o.normalPricePaisa)}</s>}
+                <span>{o.paymentMode.replaceAll("_", " ")}</span></p>
+              <div className="pt-offer-meta">
+                <span>🎟️ {o.quantityLeft}/{o.quantityTotal} left</span>
+                {o.category && <span>{o.category.replaceAll("_", " ")}</span>}
+                {o.expiresAt && <span>Ends {when(o.expiresAt)}</span>}
+                {o.bookable && <span>🕐 Bookable slots</span>}
+              </div>
+              <div className="pt-offer-stock" aria-label={`${sold} of ${o.quantityTotal} claimed`}>
+                <span style={{ width: `${soldPct}%` }} />
+              </div>
+              {o.status !== "live" && <p className="pt-offer-paused">Not live yet — {o.pausedReason ?? "paused"}.
+                <button className="pt-btn-ghost" onClick={() => edit(o)}>Fix</button></p>}
+            </div>
+          </div>
           <div className="pt-offer-actions">
-            <button className="pt-btn-ghost" onClick={() => edit(o)}>Edit</button>
+            <button className="pt-btn" onClick={() => edit(o)}>Edit offer</button>
             <button className="pt-btn-ghost" onClick={() => duplicate(o)}>⧉ Duplicate</button>
           </div>
           <div className="pt-offer-tools">
@@ -343,8 +408,10 @@ function Offers() {
             <SlotManager offer={o} />
             <Poster offer={o} />
           </div>
-        </article>))}</div>
-        : <p className="pt-empty">No offers yet — create your first above.</p>}
+        </article>;
+      })}</div>
+        : <div className="pt-empty pt-offers-empty"><strong>No offers yet</strong>
+            <p>Create your first offer above — it takes a title, two prices and clear terms.</p></div>}
     </section>
   </>;
 }
@@ -359,9 +426,9 @@ function SlotManager({ offer }: { offer: Offer }) {
     catch (e: any) { setMsg(e.message); }
   }, [offer.id]);
   useEffect(() => { if (open) void load(); }, [open, load]);
-  return <div style={{ marginTop: 10 }}>
-    <button className="pt-btn-ghost" onClick={() => setOpen((v) => !v)}>{open ? "Hide time slots" : "🕐 Time slots"}</button>
-    {open && <div className="pt-form" style={{ marginTop: 8 }}>
+  return <div className={`pt-offer-tool${open ? " is-open" : ""}`}>
+    <button className="pt-btn-ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Hide time slots" : "🕐 Time slots"}</button>
+    {open && <div className="pt-form pt-tool-panel">
       {msg && <p className="pt-ok">{msg}</p>}
       {slots.length ? slots.map((sl) => <p key={sl.id} className="pt-muted">
         {sl.date} {sl.startsAt}{sl.endsAt ? `–${sl.endsAt}` : ""} · {sl.booked}/{sl.capacity} booked · {sl.capacityLeft} left{" "}
@@ -395,9 +462,9 @@ function SlotManager({ offer }: { offer: Offer }) {
 function Poster({ offer }: { offer: Offer }) {
   const [open, setOpen] = useState(false);
   const url = `${window.location.origin}/?deal=${offer.id}`;
-  return <div style={{ marginTop: 8 }}>
-    <button className="pt-btn-ghost" onClick={() => setOpen((v) => !v)}>{open ? "Hide QR poster" : "QR poster"}</button>
-    {open && <div style={{ textAlign: "center", padding: 16, border: "1px solid #E3DEF0", borderRadius: 16, marginTop: 8 }}>
+  return <div className={`pt-offer-tool${open ? " is-open" : ""}`}>
+    <button className="pt-btn-ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Hide QR poster" : "▦ QR poster"}</button>
+    {open && <div className="pt-tool-panel pt-poster-panel">
       <h3>SaveGara</h3><p><strong>{offer.title}</strong></p>
       <p>{npr(offer.dealPricePaisa)} <s>{npr(offer.normalPricePaisa)}</s></p>
       <QrCode value={url} size={220} label={`Scan to open ${offer.title}`} />
