@@ -89,3 +89,101 @@ button { font: inherit; cursor: pointer; }
 .pt-bar-track{height:12px;background:var(--sg-bg-soft);border-radius:99px;overflow:hidden}
 .pt-bar-track i{display:block;height:100%;background:var(--sg-brand);border-radius:99px}
 @media(max-width:640px){.pt-bar-row{grid-template-columns:1fr auto}.pt-bar-track{grid-column:1/-1;order:3}.pt-column-chart{gap:2px}.pt-column-chart span{writing-mode:vertical-rl}}
+
+/* Vendor screenshots polish: notifications, Why SaveGara, My offers */
+.pt-notifications-body{padding:14px;display:grid;gap:14px}
+.pt-notifications-body .pt-empty{padding:16px}
+.pt-note{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:start;border:1px solid var(--sg-border);border-radius:var(--sg-radius-md);padding:13px 14px;background:#fff}
+.pt-note p{margin:3px 0 0;line-height:1.45}
+.pt-note-icon{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--sg-primary-soft);font-size:17px}
+.pt-note.important.unread{border-color:var(--sg-lavender);box-shadow:inset 3px 0 0 var(--sg-brand)}
+.pt-note.info{background:var(--sg-bg-soft);border-style:dashed;color:var(--sg-text-muted)}
+.pt-note.info strong{color:var(--sg-text);font-size:14px}
+.pt-note-dismiss{width:36px;height:36px;border:0;border-radius:50%;background:transparent;color:var(--sg-text-muted);font-size:22px;line-height:1}
+.pt-note-dismiss:hover{background:#fff;color:var(--sg-brand)}
+.pt-note-info{display:grid;gap:8px}
+.pt-note-info-head{margin:2px 0 0;font-weight:750;color:var(--sg-text-muted);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+.pt-note-info-head span{font-weight:550;text-transform:none;letter-spacing:0}
+
+.pt-contract{display:grid;gap:14px}
+.pt-contract-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.pt-contract-head h3{margin:0 0 4px;font-size:22px}
+.pt-contract-head p{margin:0}
+.pt-contract-signed{margin:0;background:var(--sg-success-bg);border:1px solid var(--sg-border);border-radius:var(--sg-radius-md);padding:10px 12px}
+.pt-contract-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-block:1px solid var(--sg-border);padding:10px 0}
+.pt-contract-tabs{display:flex;background:var(--sg-bg-soft);border:1px solid var(--sg-border);border-radius:99px;padding:3px}
+.pt-contract-tabs button{border:0;background:transparent;border-radius:99px;padding:8px 14px;font-weight:700;color:var(--sg-text-muted);min-height:40px}
+.pt-contract-tabs button.active{background:var(--sg-brand);color:#fff}
+.pt-contract-downloads{display:flex;gap:14px;flex-wrap:wrap}
+.pt-contract-downloads a{color:var(--sg-brand);font-weight:750;text-decoration:none;padding:8px 2px}
+.pt-why-us{list-style:none;margin:0;padding:0;display:grid}
+.pt-why-us li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:start;padding:11px 2px;border-bottom:1px solid var(--sg-border)}
+.pt-why-us li:last-child{border-bottom:0}
+.pt-why-us li>span{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--sg-brand);color:#fff;font-weight:800;font-size:13px}
+.pt-why-us p{margin:1px 0 0;line-height:1.45}
+.pt-contract-duty{margin:0;background:var(--sg-primary-soft);border-radius:var(--sg-radius-md);padding:12px 14px;line-height:1.45}
+.pt-contract-money{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--sg-border);border:1px solid var(--sg-border);border-radius:var(--sg-radius-md);overflow:hidden}
+.pt-contract-money>div{background:#fff;padding:12px;display:grid;gap:4px;align-content:start}
+.pt-contract-money span{color:var(--sg-text-muted);font-size:13px;line-height:1.4}
+.pt-contract-np summary{cursor:pointer;font-weight:700;color:var(--sg-brand);padding:6px 0}
+.pt-contract-note{margin:0;font-size:13px}
+.pt-contract-full article{padding:12px 0;border-bottom:1px solid var(--sg-border)}
+.pt-contract-full article:last-child{border-bottom:0}
+.pt-contract-full h4{margin:0 0 5px}.pt-contract-full p{margin:0;line-height:1.55}
+.pt-contract-sign{display:grid;gap:12px;border-top:1px solid var(--sg-border);padding-top:14px}
+.pt-contract-sign h4{margin:0}
+.pt-contract-sign>label:last-of-type{display:grid;gap:5px;font-weight:650;font-size:14px}
+.pt-contract-sign input[type="text"],.pt-contract-sign>label input:not([type="checkbox"]){font:inherit;padding:11px 13px;border:1.5px solid var(--sg-border);border-radius:var(--sg-radius-md);width:100%}
+
+.pt-offers-sub{margin:4px 0 0}
+.pt-offers-counts{display:flex;gap:8px;flex-wrap:wrap}
+.pt-offers-counts span{background:var(--sg-bg-soft);border:1px solid var(--sg-border);border-radius:99px;padding:7px 12px;color:var(--sg-text-muted)}
+.pt-offers-counts strong{color:var(--sg-brand)}
+.pt-offer-list{display:grid;gap:14px;margin-top:16px}
+.pt-offer-card{border:1px solid var(--sg-border);border-radius:18px;background:#fff;overflow:hidden;box-shadow:var(--sg-shadow-card)}
+.pt-offer-card:hover{border-color:rgba(184,174,216,.9)}
+.pt-offer-main{display:grid;grid-template-columns:190px minmax(0,1fr);gap:18px;padding:16px}
+.pt-offer-media{position:relative;aspect-ratio:4/3;border-radius:14px;overflow:hidden;background:var(--sg-primary-soft)}
+.pt-offer-media img{width:100%;height:100%;object-fit:cover;display:block}
+.pt-offer-placeholder{width:100%;height:100%;display:grid;place-items:center;font-size:44px;font-weight:800;color:var(--sg-brand)}
+.pt-offer-off{position:absolute;left:10px;top:10px;background:var(--sg-lavender);color:var(--sg-text);border-radius:99px;padding:4px 9px;font-size:12px;font-weight:800}
+.pt-offer-photos,.pt-offer-video{position:absolute;right:10px;bottom:10px;background:rgba(41,40,58,.78);color:#fff;border-radius:99px;padding:3px 8px;font-size:12px;font-weight:700}
+.pt-offer-video{right:auto;left:10px}
+.pt-offer-content{display:grid;gap:10px;align-content:start;min-width:0}
+.pt-offer-title-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.pt-offer-title-row h3{margin:0;font-size:20px;line-height:1.25;overflow-wrap:anywhere}
+.pt-offer-price{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0}
+.pt-offer-price strong{font-size:24px;color:var(--sg-brand)}
+.pt-offer-price s{color:var(--sg-text-muted)}
+.pt-offer-price span{color:var(--sg-text-muted);text-transform:capitalize}
+.pt-offer-meta{display:flex;gap:7px;flex-wrap:wrap}
+.pt-offer-meta span{background:var(--sg-bg-soft);border-radius:99px;padding:5px 10px;font-size:13px;font-weight:650;color:var(--sg-text-muted);text-transform:capitalize}
+.pt-offer-stock{height:7px;background:var(--sg-bg-soft);border-radius:99px;overflow:hidden}
+.pt-offer-stock span{display:block;height:100%;background:var(--sg-brand);border-radius:99px}
+.pt-offer-paused{margin:0;background:var(--sg-warning-bg);border:1px solid var(--sg-warning-border);border-radius:var(--sg-radius-md);padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.pt-offer-actions{display:flex;gap:9px;flex-wrap:wrap;padding:0 16px 14px}
+.pt-offer-actions button{min-height:44px}
+.pt-offers .pt-offer-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;border-top:1px solid var(--sg-border);background:var(--sg-bg-soft);padding:12px 16px}
+.pt-offer-tool{min-width:0}
+.pt-offer-tool.is-open{grid-column:1/-1}
+.pt-offer-tool>button{width:100%;min-height:44px;padding:9px 10px;white-space:normal}
+.pt-tool-panel{margin-top:10px;background:#fff;border:1px solid var(--sg-border);border-radius:var(--sg-radius-md);padding:14px;max-width:none}
+.pt-poster-panel{text-align:center}
+.pt-offers-empty strong{color:var(--sg-text);font-size:17px}
+.pt-offers-empty p{margin:6px 0 0}
+@media(max-width:640px){
+  .pt-contract-money{grid-template-columns:1fr}
+  .pt-contract-toolbar{align-items:stretch}
+  .pt-contract-downloads{justify-content:space-between}
+  .pt-offer-main{grid-template-columns:112px minmax(0,1fr);gap:13px;padding:13px}
+  .pt-offer-title-row h3{font-size:17px}
+  .pt-offer-price strong{font-size:20px}
+  .pt-offer-actions{padding-inline:13px}
+  .pt-offers .pt-offer-tools{grid-template-columns:1fr;padding-inline:13px}
+  .pt-note{grid-template-columns:32px minmax(0,1fr) auto;padding:12px}
+  .pt-note-icon{width:32px;height:32px}
+}
+@media(max-width:400px){
+  .pt-offer-main{grid-template-columns:1fr}
+  .pt-offer-media{aspect-ratio:16/9}
+}

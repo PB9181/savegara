@@ -27,6 +27,17 @@ export const CONTRACT_DOWNLOADS = {
   summaryAndFullPdf: "/contracts/savegara-vendor-contract-summary-and-full.pdf",
 } as const;
 
+
+// Presentation only (not part of the hashed canonical contract text):
+// five short reasons, shown once instead of repeated summary cards.
+export const CONTRACT_WHY_US = [
+  ["Join free", "No joining, listing or monthly fee in year 1."],
+  ["Leave any time", "No binding period or lock-in — honour claims already accepted."],
+  ["Sell anywhere", "No exclusivity: Facebook, Daraz and your own shop stay yours."],
+  ["No commission chase", "Pay at venue means zero commission and no invoice."],
+  ["Money protected", "Token/prepay passes through SaveGara first; your balance releases on redemption."],
+] as const;
+
 // One-page summary shown in the portal before signing (same content as the
 // one-page PDF). The full agreement below controls if they ever differ.
 export const CONTRACT_ONE_PAGE = {
