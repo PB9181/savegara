@@ -10,7 +10,7 @@ import { optionalSession, requireKind, createSession, logout, type AppContext } 
 import { emailResetConfigured, sendPasswordResetEmail, sendEmail } from "./email";
 import { pdfResponse } from "./pdf";
 import { generateCopy } from "../shared/copywriter";
-import { encodePlusCode, formatNepalAddress, googleDirectionsUrl } from "../shared/address";
+import { encodePlusCode, formatNepalAddress, googleDirectionsUrl, isOutsideNepalPin } from "../shared/address";
 import { isGoogleShortMapLink, parseLocationInput } from "../shared/location-input";
 import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
 
@@ -326,7 +326,13 @@ const DEAL_SELECT = `
   FROM deals d
   JOIN vendors v ON v.id = d.vendor_id
   LEFT JOIN categories cat ON cat.id = d.category_id
-  LEFT JOIN vendor_branches b ON b.vendor_id = d.vendor_id AND b.is_primary = 1`;
+  LEFT JOIN vendor_branches b ON b.id = (
+    SELECT bb.id FROM vendor_branches bb WHERE bb.vendor_id = d.vendor_id
+    ORDER BY
+      CASE WHEN d.branch_ids_json IS NOT NULL AND instr(d.branch_ids_json, bb.id) > 0 THEN 0
+           WHEN d.branch_ids_json IS NULL THEN 1 ELSE 2 END,
+      (bb.lat IS NOT NULL AND bb.lng IS NOT NULL) DESC,
+      bb.is_primary DESC, bb.created_at ASC LIMIT 1)`;
 
 /** photo_keys_json entries: an https image URL, or "r2:<key>" for a direct
  *  upload in the MEDIA bucket (served by this Worker at /media/<key>). */
@@ -515,24 +521,50 @@ app.get("/api/v1/deals/nearby", async (c) => {
     return c.json({ error: "validation", message: "Radius must be between 0 and 500 km" }, 422);
   const rows = await all<any>(c.env.DB,
     `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
-       AND (d.expires_at IS NULL OR d.expires_at > ?) AND b.lat IS NOT NULL AND b.lng IS NOT NULL
+       AND (d.expires_at IS NULL OR d.expires_at > ?)
      LIMIT 500`, nowIso());
-  const deals = rows.map((r) => {
-      const distanceKm = haversineKm(lat, lng, r.branch_lat, r.branch_lng);
-      return { ...mapDeal(r), distanceKm: Math.round(distanceKm * 100) / 100,
+  // A deal is located by its NEAREST pinned branch that the deal is valid
+  // at (branch_ids_json NULL = all branches) — not only the primary
+  // branch. A pin saved on any branch must make the deal findable, and a
+  // multi-branch deal must show for each branch's neighbourhood.
+  const branchRows = await all<any>(c.env.DB,
+    "SELECT * FROM vendor_branches WHERE lat IS NOT NULL AND lng IS NOT NULL").catch(() => []);
+  const pinnedByVendor = new Map<string, any[]>();
+  for (const b of branchRows) {
+    const list = pinnedByVendor.get(b.vendor_id) ?? [];
+    list.push(b); pinnedByVendor.set(b.vendor_id, list);
+  }
+  const nearestBranch = (r: any) => {
+    let valid: string[] | null = null;
+    try { const parsed = JSON.parse(r.branch_ids_json ?? "null");
+      if (Array.isArray(parsed) && parsed.length) valid = parsed.map(String); } catch { /* all branches */ }
+    const candidates = (pinnedByVendor.get(r.vendor_id) ?? [])
+      .filter((b) => !valid || valid.includes(b.id))
+      .map((b) => ({ b, distanceKm: haversineKm(lat, lng, b.lat, b.lng) }))
+      .sort((x, y) => x.distanceKm - y.distanceKm);
+    return candidates[0] ?? null;
+  };
+  const located = rows.map((r) => ({ r, nearest: nearestBranch(r) }));
+  const deals = located
+    .filter((x) => x.nearest && x.nearest.distanceKm <= radiusKm)
+    .map(({ r, nearest }) => {
+      const b = nearest!.b;
+      const row = { ...r, branch_area: b.area, branch_city: b.city, branch_lat: b.lat,
+        branch_lng: b.lng, branch_address: b.address, branch_municipality: b.municipality,
+        branch_ward: b.ward, branch_tole: b.tole, branch_landmark: b.landmark,
+        branch_directions: b.directions_note, branch_plus_code: b.plus_code };
+      const distanceKm = nearest!.distanceKm;
+      return { ...mapDeal(row), branchId: b.id, branchName: b.name,
+        distanceKm: Math.round(distanceKm * 100) / 100,
         distanceMiles: Math.round(distanceKm / 1.609344 * 100) / 100 };
     })
-    .filter((d) => d.distanceKm <= radiusKm)
     .sort((a, b) => a.distanceKm - b.distanceKm)
     .slice(0, Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50)));
   // STRICT radius: only pinned deals inside the radius are "nearby".
   // Unpinned deals are NOT mixed in (a Thamel deal must never appear for
   // Pokhara/Kirtipur 1 mile). They are returned only on explicit
   // include_unlocated=1, for a separate, clearly-labelled section.
-  const unlocatedRows = await all<any>(c.env.DB,
-    `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
-       AND (d.expires_at IS NULL OR d.expires_at > ?) AND (b.lat IS NULL OR b.lng IS NULL)
-     LIMIT 100`, nowIso());
+  const unlocatedRows = located.filter((x) => !x.nearest).map((x) => x.r);
   const areaWord = (preset?.label ?? "").split(",")[0].toLowerCase();
   const unlocatedDeals = unlocatedRows.map((r) => ({ ...mapDeal(r),
       areaMatch: !!areaWord && [r.branch_area, r.branch_tole, r.branch_municipality, r.branch_city]
@@ -3661,7 +3693,8 @@ app.get("/api/v1/saved", requireKind("customer"), async (c) => {
             0 AS rating, 0 AS review_count
      FROM saved_deals sd JOIN deals d ON d.id=sd.deal_id JOIN vendors v ON v.id=d.vendor_id
      LEFT JOIN categories cat ON cat.id=d.category_id
-     LEFT JOIN vendor_branches b ON b.vendor_id=d.vendor_id AND b.is_primary=1
+     LEFT JOIN vendor_branches b ON b.id = (SELECT bb.id FROM vendor_branches bb WHERE bb.vendor_id=d.vendor_id
+       ORDER BY (bb.lat IS NOT NULL AND bb.lng IS NOT NULL) DESC, bb.is_primary DESC, bb.created_at ASC LIMIT 1)
      WHERE sd.user_id=? ORDER BY sd.created_at DESC`, c.get("session")!.userId);
   return c.json({ saved: rows.map((r) => ({ ...mapDeal(r), targetPricePaisa: r.target_price_paisa,
     priceWatchHit: r.target_price_paisa != null && r.deal_price_paisa <= r.target_price_paisa })) });
@@ -4215,6 +4248,15 @@ app.post("/api/v1/vendor/location/resolve-link", requireKind("vendor"), async (c
   return c.json({ error: "validation",
     message: "That short link did not reveal an exact pin. Open it in Google Maps, then copy the full link, Plus Code, or coordinates." }, 422);
 });
+/** Reject shop pins outside Nepal: GPS pins where the vendor IS, not
+ *  where the shop is (e.g. owner abroad) — such a pin (Plus Code like
+ *  9FFW822P+JR = Stockholm) silently hides every deal from Nearby. */
+function branchPinError(lat: number | null | undefined, lng: number | null | undefined): string | null {
+  if ((lat == null) !== (lng == null)) return "Set both latitude and longitude, or neither.";
+  if (lat != null && lng != null && isOutsideNepalPin(lat, lng))
+    return `That pin (${encodePlusCode(lat, lng)}) is outside Nepal, so Nearby in Nepal would never show your deals. GPS pins where you are now — if you are not at the shop, search your shop area on the map and click the shop instead.`;
+  return null;
+}
 app.get("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
   const rows = await all<any>(c.env.DB, "SELECT * FROM vendor_branches WHERE vendor_id=? ORDER BY is_primary DESC, created_at", c.get("session")!.vendorId);
   return c.json({ branches: rows.map((b) => { const a = { area: b.area ?? undefined, city: b.city,
@@ -4223,6 +4265,7 @@ app.get("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
     address: b.address ?? undefined, latitude: b.lat ?? undefined, longitude: b.lng ?? undefined,
     plusCode: b.plus_code || (b.lat != null && b.lng != null ? encodePlusCode(b.lat, b.lng) : undefined) };
     return { id: b.id, name: b.name, phone: b.phone, lat: b.lat ?? undefined, lng: b.lng ?? undefined,
+      pinOutsideNepal: b.lat != null && b.lng != null && isOutsideNepalPin(b.lat, b.lng),
       ...a, formatted: formatNepalAddress(a), directionsUrl: googleDirectionsUrl(a), isPrimary: !!b.is_primary }; }) });
 });
 app.post("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
@@ -4234,6 +4277,8 @@ app.post("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
     phone: z.string().trim().max(30).optional(),
     lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }));
   if (isResponse(input)) return input;
+  const pinError = branchPinError(input.lat, input.lng);
+  if (pinError) return c.json({ error: "validation", message: pinError }, 422);
   const id = newId("brn"), now = nowIso();
   await run(c.env.DB, `INSERT INTO vendor_branches (id, vendor_id, name, area, city, address, municipality, ward, tole, landmark, directions_note, plus_code, phone, lat, lng, is_primary, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, id, c.get("session")!.vendorId, input.name, input.area ?? null,
@@ -4258,11 +4303,15 @@ app.patch("/api/v1/vendor/branches/:id", requireKind("vendor"), async (c) => {
   if (!b) return c.json({ error: "not_found" }, 404);
   const newLat = input.lat === undefined ? b.lat : input.lat;
   const newLng = input.lng === undefined ? b.lng : input.lng;
+  if (input.lat !== undefined || input.lng !== undefined) {
+    const pinError = branchPinError(newLat, newLng);
+    if (pinError) return c.json({ error: "validation", message: pinError }, 422);
+  }
   await run(c.env.DB, `UPDATE vendor_branches SET name=?, area=?, city=?, address=?, municipality=?, ward=?, tole=?, landmark=?, directions_note=?, plus_code=?, phone=?, lat=?, lng=?, updated_at=? WHERE id=?`,
     input.name ?? b.name, input.area ?? b.area, input.city ?? b.city, input.address ?? b.address,
     input.municipality ?? b.municipality, input.ward ?? b.ward, input.tole ?? b.tole,
     input.landmark ?? b.landmark, input.directionsNote ?? b.directions_note,
-    newLat != null && newLng != null ? encodePlusCode(newLat, newLng) : b.plus_code,
+    newLat != null && newLng != null ? encodePlusCode(newLat, newLng) : (input.lat === null || input.lng === null ? null : b.plus_code),
     input.phone ?? b.phone, newLat, newLng, nowIso(), b.id);
   return c.json({ ok: true });
 });
