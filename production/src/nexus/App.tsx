@@ -33,7 +33,7 @@ export default function App() {
           </button>))}
       </nav>
       {tab === "overview" && <Overview />}
-      {tab === "vendors" && <><Vendors /><NexusBatch2 /></>}
+      {tab === "vendors" && <><Vendors /><NexusOffers /><NexusBatch2 /></>}
       {tab === "categories" && <NexusUpgrade />}
       {tab === "money" && <Money />}
       {tab === "rewards" && <Rewards />}
@@ -354,4 +354,32 @@ function Rewards() {
       </form>
     </section>
   </>;
+}
+
+
+function NexusOffers() {
+  const { data, error, reload } = useLoad<any>("/nexus/offers");
+  const [targets, setTargets] = useState<Record<string,string>>({});
+  const [msg, setMsg] = useState("");
+  return <section className="pt-card"><h2>Offers — duplicate to vendor</h2>
+    <p className="pt-muted">Copy creates a paused draft for the chosen vendor. They review price, dates and price proof before publishing.</p>
+    {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error">{error}</p>}
+    {data?.offers.length ? <div className="pt-list">{data.offers.map((o:any)=>
+      <article className="pt-item" key={o.id}>
+        <div className="pt-flex"><strong>{o.title}</strong><span className="pt-badge">{o.status}</span></div>
+        <p className="pt-muted">{o.vendorName} · {npr(o.dealPricePaisa)} · {o.quantityLeft}/{o.quantityTotal} left</p>
+        <div className="pt-offer-actions">
+          <select aria-label={`Target vendor for ${o.title}`} value={targets[o.id] ?? o.vendorId}
+            onChange={(e)=>setTargets({...targets,[o.id]:e.target.value})}>
+            {data.vendors.map((v:any)=><option key={v.id} value={v.id}>{v.businessName} ({v.status})</option>)}
+          </select>
+          <button className="pt-btn-ghost" onClick={async()=>{
+            try { const r=await post<any>(`/nexus/offers/${o.id}/duplicate`,
+              {targetVendorId:targets[o.id] ?? o.vendorId,copySlots:true});
+              setMsg(`Paused copy created for ${r.targetVendorName} ✓ vendor notified`); reload();
+            } catch(e:any){ setMsg(e.message); }
+          }}>⧉ Duplicate offer</button>
+        </div>
+      </article>)}</div> : <p className="pt-empty">No offers yet.</p>}
+  </section>;
 }
