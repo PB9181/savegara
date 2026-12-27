@@ -130,3 +130,34 @@ export function stableCategoryOrder<T extends { slug: string; sortOrder?: number
       (a.name ?? a.slug).localeCompare(b.name ?? b.slug);
   });
 }
+
+/** Carousel arrow target: always an item boundary (or the true end), never
+ *  an arbitrary pixel step that leaves a chip/card half-clipped at the left.
+ *  Advances about 60% of the viewport, snapped to the nearest item start. */
+export function railTargetOffset(opts: {
+  itemOffsets: number[]; current: number; viewport: number;
+  maxScroll: number; direction: 1 | -1;
+}): number {
+  const { itemOffsets, current, viewport, maxScroll, direction } = opts;
+  const max = Math.max(0, maxScroll);
+  if (max === 0) return 0;
+  const desired = current + direction * Math.max(120, viewport * 0.6);
+  const boundaries = [...new Set([0, ...itemOffsets.map((x) => Math.min(max, Math.max(0, x))), max])]
+    .sort((a, b) => a - b);
+  const candidates = direction > 0
+    ? boundaries.filter((x) => x > current + 4)
+    : boundaries.filter((x) => x < current - 4);
+  if (!candidates.length) return direction > 0 ? max : 0;
+  return candidates.reduce((best, x) =>
+    Math.abs(x - desired) < Math.abs(best - desired) ? x : best, candidates[0]);
+}
+
+/** Rail position feedback: thumb width/left as percentages of the track. */
+export function railProgress(scrollLeft: number, clientWidth: number, scrollWidth: number) {
+  if (scrollWidth <= clientWidth || clientWidth <= 0)
+    return { thumbWidthPct: 100, thumbLeftPct: 0, scrollable: false };
+  const thumbWidthPct = Math.max(12, (clientWidth / scrollWidth) * 100);
+  const maxScroll = scrollWidth - clientWidth;
+  const ratio = Math.min(1, Math.max(0, scrollLeft / maxScroll));
+  return { thumbWidthPct, thumbLeftPct: ratio * (100 - thumbWidthPct), scrollable: true };
+}
