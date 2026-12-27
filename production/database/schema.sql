@@ -69,7 +69,9 @@ CREATE TABLE vendors (
   approved_at     TEXT,
   commission_rate_bps INTEGER,            -- basis points, NULL = category default
   payout_method   TEXT,                   -- bank / esewa / khalti / fonepay
-  payout_details_encrypted TEXT,          -- encrypted at rest, masked in API
+  payout_details_encrypted TEXT,          -- AES-GCM ciphertext (PAYOUT_ENCRYPTION_KEY), masked in API
+  payout_account_name TEXT,
+  payout_masked   TEXT,                   -- e.g. ****1234, safe to show vendor/Nexus lists
   pan_or_registration TEXT,
   opening_hours_json TEXT,
   holidays_json   TEXT,
@@ -119,6 +121,11 @@ CREATE TABLE vendor_documents (
   status      TEXT NOT NULL DEFAULT 'submitted'
               CHECK (status IN ('submitted','verified','rejected')),
   reviewed_by TEXT,
+  original_name TEXT,
+  content_type TEXT,
+  size_bytes INTEGER,
+  reviewed_at TEXT,
+  review_note TEXT,
   created_at  TEXT NOT NULL
 );
 
@@ -168,6 +175,10 @@ CREATE TABLE deals (
   plus_member_only INTEGER NOT NULL DEFAULT 0,
   price_proof_attested_at TEXT,
   price_proof_verified_at TEXT,
+  price_proof_source TEXT,               -- menu / price list / till / website…
+  price_proof_evidence_url TEXT,
+  price_proof_note TEXT,
+  price_proof_by TEXT,                   -- signer name attesting normal price
   starts_at       TEXT,
   expires_at      TEXT,
   created_at      TEXT NOT NULL,
@@ -606,10 +617,12 @@ CREATE INDEX IF NOT EXISTS idx_takeover_vendor ON takeover_sessions(vendor_id, s
 -- SaveGara migration 005: one-time password reset tokens.
 -- Run ONCE on live D1 savegara-db: Studio -> paste -> Run dropdown ->
 -- "Run all in sequence". Safe to re-run (IF NOT EXISTS everywhere).
--- No email/SMS provider is connected yet: a Nexus Super Admin verifies the
--- person's identity out of band, issues a token (shown once in Nexus), and
--- gives it to the account holder through a trusted channel. Only the
--- SHA-256 hash is stored; tokens expire in 30 minutes and are single-use.
+-- Two channels share this table: self-service emailed reset links via
+-- Resend (reason='self_service_email', created_by_nexus_id NULL; see
+-- docs/EMAIL_PASSWORD_RESET.md) and the Nexus fallback, where a Super
+-- Admin verifies identity out of band and issues an SGPR token shown
+-- once in Nexus. Only SHA-256 hashes are stored; tokens expire in
+-- 30 minutes and are single-use.
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
   id TEXT PRIMARY KEY,
   account_kind TEXT NOT NULL CHECK (account_kind IN ('customer','vendor','nexus')),
