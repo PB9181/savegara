@@ -5,8 +5,9 @@ import { PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
 import { NexusBatch2, PayoutDetailsButton } from "./Batch2";
 import { DevQa } from "./DevQa";
 import { NexusUpgrade } from "./Upgrade";
+import { NexusInvoices } from "./Invoices";
 
-type Tab = "overview" | "vendors" | "categories" | "crm" | "money" | "rewards" | "analytics" | "support" | "dev" | "account";
+type Tab = "overview" | "vendors" | "categories" | "crm" | "money" | "invoices" | "rewards" | "analytics" | "support" | "dev" | "account";
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
@@ -26,15 +27,16 @@ export default function App() {
           <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setNexus(null); }}>Sign out</button></div>
       </header>
       <nav className="pt-tabs" aria-label="Nexus">
-        {(["overview", "vendors", "categories", "crm", "money", "rewards", "analytics", "support", "dev", "account"] as Tab[]).map((t) => (
+        {(["overview", "vendors", "categories", "crm", "money", "invoices", "rewards", "analytics", "support", "dev", "account"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ overview: "Overview", vendors: "Vendors", categories: "Categories & Roles", crm: "CRM + Takeover", money: "Money / payouts", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee", dev: "Dev / QA", account: "Account" }[t]}
+            {{ overview: "Overview", vendors: "Vendors", categories: "Categories & Roles", crm: "CRM + Takeover", money: "Money / payouts", invoices: "Invoices", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee", dev: "Dev / QA", account: "Account" }[t]}
           </button>))}
       </nav>
       {tab === "overview" && <Overview />}
       {tab === "vendors" && <><Vendors /><NexusOffers /><NexusBatch2 /></>}
       {tab === "categories" && <NexusUpgrade />}
       {tab === "money" && <Money />}
+      {tab === "invoices" && <NexusInvoices />}
       {tab === "rewards" && <Rewards />}
       {tab === "crm" && <Crm />}
       {tab === "analytics" && <AnalyticsApi />}
