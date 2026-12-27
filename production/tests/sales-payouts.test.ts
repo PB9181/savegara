@@ -6,7 +6,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 describe("Sales + Payouts combined (no Money tab)", () => {
   it("vendor nav has no Money tab; Sales page shows Analytics + Payouts", () => {
     const app = read("src/vendor/App.tsx");
-    expect(app).toContain('type Tab = "today" | "offers" | "sales" | "business"');
+    expect(app).toContain('type Tab = "bookings" | "offers" | "sales" | "business"');
     expect(app).not.toContain('money: "Money"');
     expect(app).not.toContain('tab === "money"');
     expect(app).toContain('{tab === "sales" && <><Analytics /><Payouts /></>}');
