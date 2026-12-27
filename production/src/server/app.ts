@@ -1059,6 +1059,11 @@ function mapClaim(r: any) {
   };
 }
 
+// Vendor registry number: SG-V-0001, assigned once at signup in joining
+// order, unique forever (never reused, even if the vendor leaves).
+export const vendorNumberLabel = (n: number | null | undefined) =>
+  n ? `SG-V-${String(n).padStart(4, "0")}` : null;
+
 // ---------------------------------------------------------------- vendor auth
 const vendorSignup = z.object({
   businessName: z.string().trim().min(2).max(120),
@@ -1079,11 +1084,22 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
   const existing = await first(c.env.DB, "SELECT id FROM vendors WHERE email = ?", input.email);
   if (existing) return c.json({ error: "conflict", message: "Vendor email already registered" }, 409);
   const vendorId = newId("ven"), staffId = newId("stf"), now = nowIso();
-  await run(c.env.DB,
-    `INSERT INTO vendors (id, business_name, slug, owner_name, email, mobile, category, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?)`,
-    vendorId, input.businessName, `${slugify(input.businessName)}-${vendorId.slice(-6)}`,
-    input.ownerName, input.email, input.mobile, input.category ?? null, now, now);
+  // Next registry number; unique index guards a simultaneous signup, retry once.
+  let vendorNumber = 0;
+  for (let attempt = 0; attempt < 3 && !vendorNumber; attempt++) {
+    const next = await first<any>(c.env.DB,
+      "SELECT COALESCE(MAX(vendor_number), 0) + 1 AS n FROM vendors");
+    try {
+      await run(c.env.DB,
+        `INSERT INTO vendors (id, vendor_number, business_name, slug, owner_name, email, mobile, category, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?)`,
+        vendorId, next.n, input.businessName, `${slugify(input.businessName)}-${vendorId.slice(-6)}`,
+        input.ownerName, input.email, input.mobile, input.category ?? null, now, now);
+      vendorNumber = next.n;
+    } catch (e: any) {
+      if (!String(e?.message ?? e).includes("vendor_number") || attempt === 2) throw e;
+    }
+  }
   await run(c.env.DB,
     `INSERT INTO vendor_staff (id, vendor_id, name, email, password_hash, role, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'owner', ?, ?)`,
@@ -1093,12 +1109,13 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
      VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
     newId("brn"), vendorId, input.businessName, input.area ?? null, input.city, now, now);
   await recordContractAcceptance(c, vendorId, input.signerName, staffId);
-  await notify(c.env.DB, "nexus", "nexus", "vendor_joined", `New vendor: ${input.businessName}`,
+  await notify(c.env.DB, "nexus", "nexus", "vendor_joined", `New vendor ${vendorNumberLabel(vendorNumber)}: ${input.businessName}`,
     "Pending Nexus approval — approve in Nexus Overview. This notice clears itself once decided.", "vendor", vendorId);
   await activity(c.env.DB, "vendor", vendorId, "vendor_joined", "vendor", vendorId,
-    `${input.businessName} registered, pending approval`);
+    `${vendorNumberLabel(vendorNumber)} ${input.businessName} registered, pending approval`);
   const token = await createSession(c, { vendorStaffId: staffId });
-  return c.json({ vendor: { id: vendorId, businessName: input.businessName, status: "pending_approval" }, token }, 201);
+  return c.json({ vendor: { id: vendorId, vendorNumber: vendorNumberLabel(vendorNumber),
+    businessName: input.businessName, status: "pending_approval" }, token }, 201);
 });
 
 app.post("/api/v1/vendor/auth/login", async (c) => {
@@ -1125,7 +1142,8 @@ app.get("/api/v1/vendor/me", requireKind("vendor"), async (c) => {
   const gate = await publishGate(c.env.DB, s.vendorId!);
   return c.json({
     vendor: {
-      id: vendor.id, businessName: vendor.business_name, status: vendor.status,
+      id: vendor.id, vendorNumber: vendorNumberLabel(vendor.vendor_number),
+      businessName: vendor.business_name, status: vendor.status,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category,
       contractSigned: !!acceptance, contractVersion: CONTRACT_VERSION, publishGate: gate,
       contractAcceptance: acceptance, description: vendor.description ?? undefined,
@@ -1301,9 +1319,9 @@ app.post("/api/v1/vendor/offers/:id/duplicate", requireKind("vendor"), async (c)
 });
 app.get("/api/v1/nexus/offers", requireKind("nexus"), async (c) => {
   const rows=await all<any>(c.env.DB,`${DEAL_SELECT} WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 200`);
-  const vendors=await all<any>(c.env.DB,"SELECT id,business_name,status FROM vendors WHERE deleted_at IS NULL ORDER BY business_name");
+  const vendors=await all<any>(c.env.DB,"SELECT id,vendor_number,business_name,status FROM vendors WHERE deleted_at IS NULL ORDER BY vendor_number IS NULL, vendor_number ASC");
   return c.json({offers:rows.map(r=>({...mapDeal(r),pausedReason:r.paused_reason})),
-    vendors:vendors.map(v=>({id:v.id,businessName:v.business_name,status:v.status}))});
+    vendors:vendors.map(v=>({id:v.id,vendorNumber:vendorNumberLabel(v.vendor_number),businessName:v.business_name,status:v.status}))});
 });
 app.post("/api/v1/nexus/offers/:id/duplicate", requireKind("nexus"), async (c) => {
   const input=await body(c,duplicateSchema); if(isResponse(input)) return input;
@@ -2053,6 +2071,12 @@ app.get("/api/v1/vendor/sales", requireKind("vendor"), async (c) => {
 
 // Nexus CRM + money (portal v1)
 app.get("/api/v1/nexus/vendors", requireKind("nexus"), async (c) => {
+  // Vendor registry: every vendor, permanent number, searchable/filterable.
+  const q = (c.req.query("q") ?? "").trim().toLowerCase();
+  const status = c.req.query("status") ?? "all";
+  const category = c.req.query("category") ?? "all";
+  const contract = c.req.query("contract") ?? "all";
+  const sort = c.req.query("sort") ?? "number";
   const rows = await all<any>(c.env.DB,
     `SELECT v.*, (SELECT COUNT(*) FROM deals d WHERE d.vendor_id=v.id AND d.deleted_at IS NULL) deals,
             (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id) claims,
@@ -2061,15 +2085,32 @@ app.get("/api/v1/nexus/vendors", requireKind("nexus"), async (c) => {
             (SELECT ca.signer_name FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_signer,
             (SELECT ca.accepted_at FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_accepted_at,
             (SELECT ca.content_hash FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_hash
-     FROM vendors v WHERE v.deleted_at IS NULL ORDER BY v.created_at DESC`,
+     FROM vendors v WHERE v.deleted_at IS NULL
+     ORDER BY v.vendor_number IS NULL, v.vendor_number ASC, v.created_at ASC`,
     CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION);
-  return c.json({ vendors: rows.map((v) => ({
-    id: v.id, businessName: v.business_name, ownerName: v.owner_name, email: v.email, mobile: v.mobile,
+  const allVendors = rows.map((v) => ({
+    id: v.id, vendorNumber: vendorNumberLabel(v.vendor_number), vendorNumberValue: v.vendor_number ?? null,
+    businessName: v.business_name, ownerName: v.owner_name, email: v.email, mobile: v.mobile,
     category: v.category, status: v.status, deals: v.deals, claims: v.claims, redeemed: v.redeemed,
     contractSigned: v.contracts > 0, contractVersion: CONTRACT_VERSION,
     contractSigner: v.contract_signer ?? undefined, contractAcceptedAt: v.contract_accepted_at ?? undefined,
     contractHash: v.contract_hash ?? undefined, createdAt: v.created_at,
-  })) });
+  }));
+  const vendors = allVendors.filter((v) =>
+    (status === "all" || v.status === status) &&
+    (category === "all" || (v.category ?? "") === category) &&
+    (contract === "all" || (contract === "signed") === v.contractSigned) &&
+    (!q || [v.vendorNumber, v.businessName, v.ownerName, v.email, v.mobile, v.category]
+      .some((f) => String(f ?? "").toLowerCase().includes(q))));
+  if (sort === "newest") vendors.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  if (sort === "name") vendors.sort((a, b) => a.businessName.localeCompare(b.businessName));
+  if (sort === "deals") vendors.sort((a, b) => b.deals - a.deals);
+  return c.json({ vendors, total: allVendors.length,
+    categories: [...new Set(allVendors.map((v) => v.category).filter(Boolean))].sort(),
+    counts: { all: allVendors.length,
+      pending: allVendors.filter((v) => v.status === "pending_approval").length,
+      active: allVendors.filter((v) => v.status === "active").length,
+      unsigned: allVendors.filter((v) => !v.contractSigned).length } });
 });
 
 app.get("/api/v1/nexus/money", requireKind("nexus"), async (c) => {
@@ -4883,15 +4924,23 @@ app.get("/api/v1/vendor/export/money.csv", requireKind("vendor"), async (c) => {
     rows.map((r) => [r.id, r.created_at, r.claim_id, r.entry_kind, r.amount_paisa / 100, r.method, r.reference, r.note]));
 });
 app.get("/api/v1/nexus/export/vendors.csv", requireKind("nexus"), async (c) => {
-  const rows = await all<any>(c.env.DB,
-    `SELECT v.id, v.business_name, v.owner_name, v.email, v.mobile, v.category, v.status,
+  const q = (c.req.query("q") ?? "").trim().toLowerCase();
+  const status = c.req.query("status") ?? "all";
+  const category = c.req.query("category") ?? "all";
+  const rows = (await all<any>(c.env.DB,
+    `SELECT v.id, v.vendor_number, v.business_name, v.owner_name, v.email, v.mobile, v.category, v.status,
             v.pan_or_registration, v.payout_method, v.payout_masked, v.created_at,
             (SELECT COUNT(*) FROM deals d WHERE d.vendor_id=v.id AND d.deleted_at IS NULL) deals,
             (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id) claims
-     FROM vendors v WHERE v.deleted_at IS NULL ORDER BY v.created_at DESC LIMIT 5000`);
-  return csvResponse("savegara-nexus-vendors.csv",
-    ["vendor_id","business","owner","email","mobile","category","status","pan_or_registration","payout_method","payout_masked","joined_at","deals","claims"],
-    rows.map((r) => [r.id, r.business_name, r.owner_name, r.email, r.mobile, r.category, r.status,
+     FROM vendors v WHERE v.deleted_at IS NULL
+     ORDER BY v.vendor_number IS NULL, v.vendor_number ASC LIMIT 5000`))
+    .filter((r) => (status === "all" || r.status === status) &&
+      (category === "all" || (r.category ?? "") === category) &&
+      (!q || [vendorNumberLabel(r.vendor_number), r.business_name, r.owner_name, r.email, r.mobile, r.category]
+        .some((f) => String(f ?? "").toLowerCase().includes(q))));
+  return csvResponse("savegara-vendor-registry.csv",
+    ["vendor_number","vendor_id","business","owner","email","mobile","category","status","pan_or_registration","payout_method","payout_masked","joined_at","deals","claims"],
+    rows.map((r) => [vendorNumberLabel(r.vendor_number), r.id, r.business_name, r.owner_name, r.email, r.mobile, r.category, r.status,
       r.pan_or_registration, r.payout_method, r.payout_masked, r.created_at, r.deals, r.claims]));
 });
 app.get("/api/v1/nexus/export/claims.csv", requireKind("nexus"), async (c) => {
