@@ -8,7 +8,7 @@ type Line = { description: string; category: string; quantity: string; unit: str
 const blankLine = (): Line => ({ description: "", category: "SaveGara service", quantity: "1",
   unit: "service", unitPrice: "", discount: "0", vatRate: "13" });
 
-export function NexusInvoices() {
+export function NexusInvoices({ onEditCompany }: { onEditCompany: () => void }) {
   const [data, setData] = useState<any>(null);
   const [vendors, setVendors] = useState<any[]>([]);
   const [error, setError] = useState(""); const [notice, setNotice] = useState("");
@@ -66,13 +66,6 @@ export function NexusInvoices() {
       await act(() => post<any>(`/nexus/invoices/${r.invoice.id}/send`, {}),
         "Invoice emailed to vendor with PDF attached.");
   }
-  async function saveProfile() {
-    await act(async () => {
-      const r = await fetch("/api/v1/nexus/invoice-profile", { method: "PUT", credentials: "include",
-        headers: { "content-type": "application/json" }, body: JSON.stringify(profile) });
-      const j:any = await r.json(); if (!r.ok) throw new Error(j.message ?? "Save failed"); return j;
-    }, "Invoice profile saved. Future invoices use these details.");
-  }
   const setLine = (i: number, k: keyof Line, v: string) =>
     setLines(lines.map((l, j) => j === i ? { ...l, [k]: v } : l));
   const s = data?.summary;
@@ -99,28 +92,25 @@ export function NexusInvoices() {
           <span>{label}</span><strong>{npr(v)}</strong></div>)}
     </div>}
 
-    <details className="pt-inv-section">
-      <summary><span className="pt-inv-step">⚙</span><strong>SaveGara invoice profile</strong>
-        <span className="pt-muted">legal name · PAN/VAT · payment details shown on every invoice</span></summary>
-      {profile && <div className="pt-form pt-inv-form">
-        <label className="pt-check"><input type="checkbox" checked={!!profile.vatRegistered}
-          onChange={(e) => setProfile({ ...profile, vatRegistered: e.target.checked })} />
-          SaveGara is VAT-registered (charge 13% VAT; otherwise PAN-only, no VAT)</label>
-        <div className="pt-inv-grid">
-          {[["legalName", "Legal name *"], ["panVat", "PAN / VAT no. *"], ["registration", "Company registration"],
-            ["address", "Registered address *"], ["email", "Invoice email"], ["phone", "Phone"],
-            ["issuedBy", "Issued by"], ["bankName", "Bank"], ["accountName", "Account name"],
-            ["accountNumber", "Account number"], ["esewa", "eSewa"], ["khalti", "Khalti"], ["fonepay", "FonePay"]]
-            .map(([k, label]) => <label key={k}>{label}<input value={profile[k] ?? ""}
-              placeholder={k === "legalName" || k === "panVat" || k === "address" ? "To confirm" : ""}
-              onChange={(e) => setProfile({ ...profile, [k]: e.target.value })} /></label>)}
-        </div>
-        <label>Payment instructions<textarea value={profile.paymentInstructions ?? ""}
-          onChange={(e) => setProfile({ ...profile, paymentInstructions: e.target.value })} /></label>
-        <div><button className="pt-btn" disabled={busy} onClick={saveProfile}>Save invoice profile</button></div>
-        <p className="pt-muted">Confirm legal name/address/PAN-VAT and IRD e-billing/CBMS duties with a Nepal accountant before first live invoice.</p>
-      </div>}
-    </details>
+    <div className="pt-inv-section">
+      <div className="pt-flex"><h3 className="pt-inv-title">SaveGara details on this invoice</h3>
+        <button className="pt-btn-ghost" onClick={onEditCompany}>Edit in Settings → Company profile</button></div>
+      {profile ? <div className="pt-inv-company-summary">
+        <p><strong>{profile.legalName || "Legal name not entered yet"}</strong>
+          {profile.panVat ? ` · PAN/VAT ${profile.panVat}` : " · PAN/VAT missing"}
+          {profile.vatRegistered ? " · VAT-registered (13%)" : " · PAN-only (no VAT)"}</p>
+        <p className="pt-muted">{profile.address || "Registered address missing"}
+          {profile.email ? ` · ${profile.email}` : ""}{profile.phone ? ` · ${profile.phone}` : ""}</p>
+        <p className="pt-muted">
+          {profile.bankName || profile.accountNumber
+            ? `Bank: ${profile.bankName} · ${profile.accountName} · ${profile.accountNumber}` : "Bank not entered"}
+          {profile.esewa ? ` · eSewa ${profile.esewa}` : ""}
+          {profile.khalti ? ` · Khalti ${profile.khalti}` : ""}
+          {profile.fonepay ? ` · FonePay ${profile.fonepay}` : ""}</p>
+        <p className="pt-muted">Entered once in Company profile and used on invoices, Plus payments,
+          footer, support and vendor communication. Issued invoices keep their snapshot.</p>
+      </div> : <p className="pt-muted">Loading company profile…</p>}
+    </div>
 
     <div className="pt-inv-section">
       <h3 className="pt-inv-title">New vendor invoice

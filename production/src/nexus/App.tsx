@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, post, npr, when, type Notification } from "../shared/portal-api";
-import { AccountSecurity, Analytics, ApiMonitoring, AuditLog, Customers, Support, VendorManage } from "./Extras";
+import { api, patch, post, npr, when, type Notification } from "../shared/portal-api";
+import { AccountSecurity, ApiMonitoring, AuditLog, VendorManage } from "./Extras";
+import { Analytics, CompanyProfile, Customers, Support } from "./Operations";
 import { PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
 import { NexusExports, NexusReview, PayoutDetailsButton } from "./Batch2";
 import { DevQa } from "./DevQa";
@@ -16,11 +17,11 @@ type Tab = "today" | "vendors" | "customers" | "money" | "support" | "insights" 
 const TABS: { id: Tab; label: string; purpose: string }[] = [
   { id: "today", label: "Today", purpose: "What needs you now: pending approvals, exceptions inbox, headline numbers." },
   { id: "vendors", label: "Vendors", purpose: "Vendor registry (SG-V numbers). Manage = CRM stage, notes, suspend, takeover, password reset. Review = documents + price proof. Duplicate = copy an offer to a vendor." },
-  { id: "customers", label: "Customers", purpose: "Customer list + password resets, SaveGara Plus payment verification, lucky draws & scratch." },
+  { id: "customers", label: "Customers", purpose: "Filtered customer segments at scale, exceptions, password resets, Plus, scratch/wheel/prize controls." },
   { id: "money", label: "Money", purpose: "All cash through SaveGara: vendor payouts, customer refunds, vendor invoices, CSV/PDF exports." },
-  { id: "support", label: "Support", purpose: "Tickets, Purchase Guarantee cases, community deals, reported reviews." },
-  { id: "insights", label: "Insights", purpose: "Trends only: daily claims/redemptions, popular deals, top vendors, revenue. (Today has the headline numbers.)" },
-  { id: "settings", label: "Settings", purpose: "Categories, Nexus team & roles, your account/password, audit log." },
+  { id: "support", label: "Support", purpose: "Assigned tickets with SLA/replies, Purchase Guarantee, community, reported reviews and deal reports." },
+  { id: "insights", label: "Insights", purpose: "Filtered period/category/vendor/payment/place insights with previous-period comparison. Today has headline numbers." },
+  { id: "settings", label: "Settings", purpose: "Company profile (legal/contact/bank/eSewa once), categories, team & roles, account, audit log." },
   { id: "dev", label: "Dev / QA", purpose: "Owner only: Coming Soon gate, site text, system checks, launch gates, QA checklist, API keys & logs." },
 ];
 
@@ -28,6 +29,7 @@ export default function App() {
   const [nexus, setNexus] = useState<any>(null);
   const [checked, setChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("today");
+  const [settingsSub, setSettingsSub] = useState<"company" | "categories" | "team" | "account" | "audit">("company");
   const check = useCallback(async () => {
     try { await api("/nexus/overview"); setNexus(true); } catch { setNexus(null); } finally { setChecked(true); }
   }, []);
@@ -52,10 +54,10 @@ export default function App() {
       {tab === "today" && <Overview go={setTab} />}
       {tab === "vendors" && <VendorsTab />}
       {tab === "customers" && <><Customers /><Rewards /></>}
-      {tab === "money" && <MoneyTab />}
+      {tab === "money" && <MoneyTab onEditCompany={() => { setSettingsSub("company"); setTab("settings"); }} />}
       {tab === "support" && <Support />}
       {tab === "insights" && <Analytics />}
-      {tab === "settings" && <SettingsTab />}
+      {tab === "settings" && <SettingsTab sub={settingsSub} setSub={setSettingsSub} />}
       {tab === "dev" && <><DevQa /><ApiMonitoring /></>}
     </main>
   );
@@ -82,7 +84,7 @@ function VendorsTab() {
   </>;
 }
 
-function MoneyTab() {
+function MoneyTab({ onEditCompany }: { onEditCompany: () => void }) {
   const [sub, setSub] = useState<"queues" | "invoices" | "exports">("queues");
   return <>
     <SubTabs label="Money sections" value={sub} onChange={setSub} items={[
@@ -90,19 +92,23 @@ function MoneyTab() {
       { id: "invoices", label: "Invoices" },
       { id: "exports", label: "Exports" }]} />
     {sub === "queues" && <><Money /><RefundQueue /></>}
-    {sub === "invoices" && <NexusInvoices />}
+    {sub === "invoices" && <NexusInvoices onEditCompany={onEditCompany} />}
     {sub === "exports" && <NexusExports />}
   </>;
 }
 
-function SettingsTab() {
-  const [sub, setSub] = useState<"categories" | "team" | "account" | "audit">("categories");
+function SettingsTab({ sub, setSub }: {
+  sub: "company" | "categories" | "team" | "account" | "audit";
+  setSub: (v: "company" | "categories" | "team" | "account" | "audit") => void;
+}) {
   return <>
     <SubTabs label="Settings sections" value={sub} onChange={setSub} items={[
+      { id: "company", label: "Company profile" },
       { id: "categories", label: "Categories" },
       { id: "team", label: "Team & roles" },
       { id: "account", label: "My account" },
       { id: "audit", label: "Audit log" }]} />
+    {sub === "company" && <CompanyProfile />}
     {sub === "categories" && <Categories />}
     {sub === "team" && <TeamRoles />}
     {sub === "account" && <AccountSecurity />}
@@ -271,7 +277,8 @@ function Overview({ go }: { go: (t: Tab) => void }) {
         <td><button className="pt-btn-ghost" onClick={() => go(t.id)}>Open</button></td></tr>)}</tbody></table>
       <p className="pt-muted">Merged so nothing is listed twice: CRM is now Vendors → Manage,
         refund queue + invoices + exports are under Money, Plus &amp; draws under Customers,
-        categories/team/account/audit under Settings, API keys under Dev/QA.</p>
+        Company profile/categories/team/account/audit under Settings, API keys under Dev/QA.
+        Enter bank/eSewa and real email/phone once in Settings → Company profile.</p>
     </details>
     <details className="pt-card"><summary><strong>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</strong>
       <span className="pt-muted"> — history; Live activity above is the action inbox</span></summary>
@@ -525,22 +532,37 @@ function Rewards() {
   const plus = useLoad<any>("/nexus/plus/pending");
   const rewards = useLoad<any>("/nexus/rewards");
   const [msg, setMsg] = useState("");
-  const [title, setTitle] = useState("");
-  const [prize, setPrize] = useState("");
-  const [endsAt, setEndsAt] = useState("");
   const [busy, setBusy] = useState("");
+  const [config, setConfig] = useState<any>(null);
+  const [drawForm, setDrawForm] = useState({ title: "", prizeDescription: "",
+    sponsorName: "", prizeValue: "", terms: "", maxEntriesPerUser: "20", endsAt: "" });
+  const [fulfil, setFulfil] = useState<Record<string, any>>({});
+  useEffect(() => {
+    if (rewards.data?.config && !config) setConfig(rewards.data.config);
+    if (rewards.data?.config && config?.updatedAt !== rewards.data.config.updatedAt &&
+        busy === "config-done") setConfig(rewards.data.config);
+  }, [rewards.data, config, busy]);
   async function act(key: string, fn: () => Promise<string>) {
     setBusy(key); setMsg("");
     try { setMsg(await fn()); plus.reload(); rewards.reload(); }
     catch (e: any) { setMsg(e.message); } finally { setBusy(""); }
   }
+  const oddsTotal = config ? ["weightSmall", "weightMedium", "weightLarge", "weightDrawEntry", "weightNone"]
+    .reduce((sum, k) => sum + Number(config[k] || 0), 0) : 0;
+  const expectedPoints = config && oddsTotal ? (
+    Number(config.weightSmall) * Number(config.pointsSmall) +
+    Number(config.weightMedium) * Number(config.pointsMedium) +
+    Number(config.weightLarge) * Number(config.pointsLarge)) / oddsTotal : 0;
+  const num = (key: string, text: string, min = 0, max = 100000) =>
+    <label key={key}>{text}<input type="number" min={min} max={max} value={config?.[key] ?? ""}
+      onChange={(e) => setConfig({ ...config, [key]: Number(e.target.value) })} /></label>;
   return <>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
     <section className="pt-card"><h2>SaveGara Plus — payments to verify</h2>
       {plus.error && <p className="pt-error">{plus.error}</p>}
       {plus.data && <>
         <p className="pt-muted">Active members: <strong>{plus.data.activeMembers}</strong>. {plus.data.note}</p>
-        {plus.data.pending.length ? <table className="pt-table"><thead><tr>
+        {plus.data.pending.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
           <th>Customer</th><th>Plan</th><th>Amount</th><th>Paid via</th><th>Transaction ID</th><th></th></tr></thead>
           <tbody>{plus.data.pending.map((r: any) => <tr key={r.id}>
             <td><strong>{r.customerName}</strong><br /><span className="pt-muted">{r.mobile}{r.email ? ` · ${r.email}` : ""}</span></td>
@@ -557,44 +579,164 @@ function Rewards() {
                   return `Rejected ${r.customerName}'s payment — customer notified to re-check the transaction ID.`;
                 })}>Reject</button>
             </div></td>
-          </tr>)}</tbody></table>
-          : <p className="pt-empty">No Plus payments waiting. Customers submit eSewa/Khalti/FonePay/bank transaction IDs in Rewards; they appear here for manual verification.</p>}
+          </tr>)}</tbody></table></div>
+          : <p className="pt-empty">No Plus payments waiting. Customers pay the bank/eSewa/Khalti/FonePay
+            details from Settings → Company profile and submit the transaction ID here.</p>}
       </>}
     </section>
-    <section className="pt-card"><h2>Lucky draws &amp; Scratch</h2>
-      {rewards.error && <p className="pt-error">{rewards.error} — if this mentions a missing table, run database/migrations/001-rewards.sql once in D1 Studio (Run all in sequence).</p>}
-      {rewards.data && <>
-        <p className="pt-muted">Scratch plays today: <strong>{rewards.data.scratchPlaysToday}</strong>. {rewards.data.note}</p>
-        {rewards.data.draws.length ? <table className="pt-table"><thead><tr>
-          <th>Draw</th><th>Prize</th><th>Status</th><th>Entries</th><th>Winner</th><th></th></tr></thead>
-          <tbody>{rewards.data.draws.map((d: any) => <tr key={d.id}>
-            <td><strong>{d.title}</strong>{d.endsAt ? <><br /><span className="pt-muted">ends {when(d.endsAt)}</span></> : null}</td>
-            <td>{d.prizeDescription}</td><td>{d.status}</td><td>{d.entries}</td>
-            <td>{d.winnerName ?? "—"}</td>
-            <td>{d.status !== "drawn" && <button className="pt-btn" disabled={busy === d.id}
+
+    <section className="pt-card pt-rewards-admin"><h2>Scratch, wheel &amp; prize controls</h2>
+      <p className="pt-muted">Decide budget first, then odds. Expected cost is shown before saving;
+        daily cap stops points when the day budget is used. Real prizes need sponsor, value,
+        terms and fulfilment follow-up.</p>
+      {rewards.error && <p className="pt-error">{rewards.error}</p>}
+      {rewards.data?.scratchToday && <div className="pt-grid">
+        {[["Scratch today", rewards.data.scratchToday.plays],
+          ["Points issued today", rewards.data.scratchToday.pointsAwarded],
+          ["Draw entries today", rewards.data.scratchToday.drawEntriesAwarded],
+          ["No prize today", rewards.data.scratchToday.noPrize],
+          ["Daily budget left", rewards.data.scratchToday.budgetLeft ?? "No cap"]]
+          .map(([k, v]: any) => <div className="pt-kpi" key={k}><b>{v}</b><span>{k}</span></div>)}
+      </div>}
+      {config && <div className="pt-form">
+        <div className="pt-flex">
+          <label className="pt-check"><input type="checkbox" checked={!!config.scratchEnabled}
+            onChange={(e) => setConfig({ ...config, scratchEnabled: e.target.checked })} /> Scratch on</label>
+          <label className="pt-check"><input type="checkbox" checked={!!config.wheelEnabled}
+            onChange={(e) => setConfig({ ...config, wheelEnabled: e.target.checked })} /> Wheel / draw entry on</label>
+          <span className={`pt-badge ${oddsTotal === 100 ? "" : "warn"}`}>Odds total {oddsTotal}%</span>
+          <span className="pt-badge">Expected {expectedPoints.toFixed(2)} points/play ·
+            {(expectedPoints * 100).toFixed(0)} points / 100 plays ·
+            ≈ {npr(Math.round(expectedPoints * 1000))} value / 100 plays</span>
+        </div>
+        <h3>Point prizes &amp; odds (%)</h3>
+        <div className="pt-filter-grid">
+          {num("pointsSmall", "Small prize points", 0, 10000)}
+          {num("weightSmall", "Small odds %", 0, 100)}
+          {num("pointsMedium", "Medium prize points", 0, 10000)}
+          {num("weightMedium", "Medium odds %", 0, 100)}
+          {num("pointsLarge", "Large prize points", 0, 10000)}
+          {num("weightLarge", "Large odds %", 0, 100)}
+          {num("weightDrawEntry", "Draw-entry odds %", 0, 100)}
+          {num("weightNone", "No-prize odds %", 0, 100)}
+        </div>
+        <h3>Budget &amp; entry rules</h3>
+        <div className="pt-filter-grid">
+          {num("dailyPointsBudget", "Daily points budget (0 = no cap)", 0, 10000000)}
+          {num("freeWheelEntries", "Free wheel entries / draw", 0, 100)}
+          {num("plusWheelEntries", "Extra entries for Plus", 0, 100)}
+          {num("scratchDrawEntries", "Entries when scratch wins draw", 0, 100)}
+          {num("maxEntriesPerUser", "Max entries per user / draw", 1, 1000)}
+          <label>Prize budget (NPR)<input type="number" min="0" value={(config.prizeBudgetPaisa ?? 0) / 100}
+            onChange={(e) => setConfig({ ...config, prizeBudgetPaisa: Math.round(Number(e.target.value) * 100) })} /></label>
+          <label>Default sponsor<input value={config.sponsorName ?? ""}
+            placeholder="Vendor sponsoring the prize"
+            onChange={(e) => setConfig({ ...config, sponsorName: e.target.value })} /></label>
+        </div>
+        <label>Prize terms shown to customers<textarea value={config.terms ?? ""}
+          onChange={(e) => setConfig({ ...config, terms: e.target.value })} /></label>
+        <div><button className="pt-btn" disabled={busy === "config" || oddsTotal !== 100}
+          onClick={() => act("config", async () => {
+            const r: any = await api("/nexus/rewards/config",
+              { method: "PUT", body: JSON.stringify(config) });
+            setConfig(r.config);
+            return `Reward controls saved ✓ Expected ${r.economics.expectedPointsPerPlay} points/play.`;
+          })}>Save scratch &amp; wheel controls</button></div>
+        <ul className="pt-muted">{(rewards.data?.decisionGuide ?? [])
+          .map((x: string) => <li key={x}>{x}</li>)}</ul>
+      </div>}
+
+      <h3>Lucky draws</h3>
+      {rewards.data?.draws?.length ? <div className="pt-list">{rewards.data.draws.map((d: any) => {
+        const f = fulfil[d.id] ?? {};
+        return <article className="pt-item" key={d.id}>
+          <div className="pt-flex"><strong>{d.title}</strong>
+            <span className="pt-badge">{d.status} · {d.entries} entries ·
+              fulfilment {String(d.fulfilmentStatus).replaceAll("_", " ")}</span></div>
+          <p className="pt-muted">{d.prizeDescription}
+            {d.prizeValuePaisa ? ` · value ${npr(d.prizeValuePaisa)}` : ""}
+            {d.sponsorName ? ` · sponsor ${d.sponsorName}` : ""}
+            {d.endsAt ? ` · ends ${when(d.endsAt)}` : ""} · max {d.maxEntriesPerUser}/user
+            {d.winnerName ? ` · winner ${d.winnerName}` : ""}</p>
+          {d.terms && <p className="pt-muted">{d.terms}</p>}
+          {d.fulfilmentNote && <p className="pt-muted">Fulfilment: {d.fulfilmentNote}</p>}
+          <div className="pt-filter-grid pt-filter-grid-3">
+            <label>Fulfilment status<select value={f.fulfilmentStatus ?? d.fulfilmentStatus}
+              onChange={(e) => setFulfil({ ...fulfil, [d.id]: { ...f, fulfilmentStatus: e.target.value } })}>
+              {["not_started", "contacted", "fulfilled", "unclaimed", "cancelled"]
+                .map((x) => <option key={x} value={x}>{x.replaceAll("_", " ")}</option>)}</select></label>
+            <label>Fulfilment note<input value={f.fulfilmentNote ?? d.fulfilmentNote ?? ""}
+              placeholder="Contacted winner, prize handed over, reference…"
+              onChange={(e) => setFulfil({ ...fulfil, [d.id]: { ...f, fulfilmentNote: e.target.value } })} /></label>
+          </div>
+          <div className="pt-flex">
+            {d.status === "open" && <button className="pt-btn-ghost" disabled={busy === d.id}
+              onClick={() => act(d.id, async () => {
+                await patch(`/nexus/draws/${d.id}`, { status: "closed" });
+                return "Draw closed — no new entries ✓";
+              })}>Close entries</button>}
+            {d.status === "closed" && <button className="pt-btn-ghost" disabled={busy === d.id}
+              onClick={() => act(d.id, async () => {
+                await patch(`/nexus/draws/${d.id}`, { status: "open" });
+                return "Draw reopened ✓";
+              })}>Reopen</button>}
+            {d.status !== "drawn" && <button className="pt-btn" disabled={busy === d.id}
               onClick={() => act(d.id, async () => {
                 const r: any = await post(`/nexus/draws/${d.id}/draw-winner`, {});
-                return `Winner: ${r.winner.name} (from ${r.entries} entries) 🎉 — notified in-app. Arrange the real prize.`;
-              })}>Draw winner</button>}</td>
-          </tr>)}</tbody></table>
-          : <p className="pt-empty">No draws yet — create the first real sponsored draw below.</p>}
-      </>}
+                return `Winner: ${r.winner.name} (from ${r.entries} entries) 🎉 — notified; now contact and fulfil the prize.`;
+              })}>Draw winner</button>}
+            <button className="pt-btn-ghost" disabled={busy === `fulfil-${d.id}`}
+              onClick={() => act(`fulfil-${d.id}`, async () => {
+                await patch(`/nexus/draws/${d.id}`, {
+                  fulfilmentStatus: f.fulfilmentStatus ?? d.fulfilmentStatus,
+                  fulfilmentNote: f.fulfilmentNote ?? d.fulfilmentNote ?? "" });
+                return "Prize fulfilment saved ✓";
+              })}>Save fulfilment</button>
+          </div>
+        </article>;
+      })}</div> : <p className="pt-empty">No draws yet — create the first real sponsored draw below.</p>}
+
       <form className="pt-form" onSubmit={(e) => { e.preventDefault();
         void act("create", async () => {
-          await post("/nexus/draws", { title, prizeDescription: prize,
-            ...(endsAt ? { endsAt: new Date(endsAt).toISOString() } : {}) });
-          setTitle(""); setPrize(""); setEndsAt("");
+          await post("/nexus/draws", {
+            title: drawForm.title, prizeDescription: drawForm.prizeDescription,
+            sponsorName: drawForm.sponsorName || undefined,
+            prizeValuePaisa: drawForm.prizeValue
+              ? Math.round(Number(drawForm.prizeValue) * 100) : undefined,
+            terms: drawForm.terms || undefined,
+            maxEntriesPerUser: Number(drawForm.maxEntriesPerUser) || undefined,
+            ...(drawForm.endsAt ? { endsAt: new Date(drawForm.endsAt).toISOString() } : {}) });
+          setDrawForm({ title: "", prizeDescription: "", sponsorName: "", prizeValue: "",
+            terms: "", maxEntriesPerUser: String(config?.maxEntriesPerUser ?? 20), endsAt: "" });
           return "Lucky draw created and open ✓ — customers enter free in Rewards.";
         }); }}>
-        <label>New draw title<input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Kathmandu Launch Draw" /></label>
-        <label>Real prize (only what you will actually give)<input required value={prize} onChange={(e) => setPrize(e.target.value)} placeholder="e.g. Free spa session at Thamel Spa" /></label>
-        <label>Ends (optional)<input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
-        <button className="pt-btn" disabled={busy === "create"}>{busy === "create" ? "Creating…" : "Create open draw"}</button>
+        <h3>Create draw</h3>
+        <div className="pt-filter-grid pt-filter-grid-3">
+          <label>Draw title<input required value={drawForm.title}
+            onChange={(e) => setDrawForm({ ...drawForm, title: e.target.value })}
+            placeholder="Kathmandu Launch Draw" /></label>
+          <label>Real prize<input required value={drawForm.prizeDescription}
+            onChange={(e) => setDrawForm({ ...drawForm, prizeDescription: e.target.value })}
+            placeholder="Free spa session at Thamel Spa" /></label>
+          <label>Sponsor<input value={drawForm.sponsorName}
+            onChange={(e) => setDrawForm({ ...drawForm, sponsorName: e.target.value })} /></label>
+          <label>Prize value (NPR)<input type="number" min="0" value={drawForm.prizeValue}
+            onChange={(e) => setDrawForm({ ...drawForm, prizeValue: e.target.value })} /></label>
+          <label>Max entries / user<input type="number" min="1" max="1000"
+            value={drawForm.maxEntriesPerUser}
+            onChange={(e) => setDrawForm({ ...drawForm, maxEntriesPerUser: e.target.value })} /></label>
+          <label>Ends<input type="datetime-local" value={drawForm.endsAt}
+            onChange={(e) => setDrawForm({ ...drawForm, endsAt: e.target.value })} /></label>
+        </div>
+        <label>Terms<textarea value={drawForm.terms}
+          placeholder="No purchase necessary. Winner contacted in-app; claim within 7 days."
+          onChange={(e) => setDrawForm({ ...drawForm, terms: e.target.value })} /></label>
+        <div><button className="pt-btn" disabled={busy === "create"}>
+          {busy === "create" ? "Creating…" : "Create open draw"}</button></div>
       </form>
     </section>
   </>;
 }
-
 
 function NexusOffers() {
   const { data, error, reload } = useLoad<any>("/nexus/offers");

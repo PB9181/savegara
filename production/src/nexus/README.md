@@ -14,16 +14,16 @@ Future business admin only. Development/launch tooling stays separate
    (reason + typed confirmation, vendor notified, vendor-visible audit),
    password reset; subtabs Review (documents, price proof) and
    Duplicate offer
-3. **Customers** — customer list + reset tokens, Plus payment
-   verification, lucky draws & scratch
+3. **Customers** — filtered segments/exceptions at scale, reset/block,
+   Plus verification, scratch/wheel/prize controls + fulfilment
 4. **Money** — payout queue (held → released on redemption → paid out),
    customer refund queue, Nepali-standard vendor invoices
    (issue/email/payments/credit notes), CSV/PDF exports
-5. **Support** — tickets, Purchase Guarantee cases, community deals,
-   reported reviews
-6. **Insights** — revenue, daily claims/redemptions, popular deals,
-   top vendors (headline KPIs live on Today only)
-7. **Settings** — categories/subcategories, Nexus team & roles,
-   my account/password resets, audit log
+5. **Support** — auto-assigned SLA tickets (reply/internal/resolution),
+   Purchase Guarantee, community, reported reviews/deal reports
+6. **Insights** — period/category/vendor/payment/status/place filters,
+   previous-period comparison, SQL aggregates only
+7. **Settings** — Company profile (legal/contact/bank/eSewa once),
+   categories, team & roles, account/password resets, audit log
 8. **Dev / QA** (owner) — Coming Soon, site text, system checks,
    launch gates, QA checklist, playbooks, vendor API keys & logs
