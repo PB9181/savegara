@@ -22,7 +22,7 @@ export function ScratchCard({ prizeLabel, onRevealed }: { prizeLabel: string; on
     ctx.scale(dpr, dpr);
     const w = canvas.width / dpr, h = 180;
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, "#6B4A7A"); grad.addColorStop(0.55, "#51345F"); grad.addColorStop(1, "#CDB47E");
+    grad.addColorStop(0, "#5A4E96"); grad.addColorStop(0.55, "#443B78"); grad.addColorStop(1, "#B8AED8");
     ctx.fillStyle = grad;
     ctx.beginPath(); ctx.roundRect(0, 0, w, h, 18); ctx.fill();
     ctx.fillStyle = "rgba(255,255,255,.16)";
@@ -104,10 +104,10 @@ export function ScratchCard({ prizeLabel, onRevealed }: { prizeLabel: string; on
 }
 
 const WHEEL = [
-  { label: "Entry ✓", color: "#6B4A7A" }, { label: "Plus", color: "#CDB47E" },
-  { label: "Points", color: "#3E2749" }, { label: "Spa", color: "#51345F" },
-  { label: "Entry ✓", color: "#8A6D3B" }, { label: "Dental", color: "#6B4A7A" },
-  { label: "Food", color: "#CDB47E" }, { label: "Entry ✓", color: "#6B4A7A" },
+  { label: "Entry ✓", color: "#5A4E96" }, { label: "Plus", color: "#B8AED8" },
+  { label: "Points", color: "#332C5C" }, { label: "Spa", color: "#443B78" },
+  { label: "Entry ✓", color: "#7A6FB0" }, { label: "Dental", color: "#5A4E96" },
+  { label: "Food", color: "#B8AED8" }, { label: "Entry ✓", color: "#5A4E96" },
 ];
 
 /** Lucky-draw wheel: spins with easing and lands on an "Entry ✓" segment.

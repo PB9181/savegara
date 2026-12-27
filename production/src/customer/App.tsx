@@ -1269,7 +1269,7 @@ function DealMedia({ deal }: { deal: Deal }) {
     {photos[active] && <img src={photos[active]} alt={deal.title} style={{ width: "100%", maxHeight: 280, objectFit: "cover", borderRadius: 16, marginBottom: 8 }} />}
     {photos.length > 1 && <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
       {photos.map((u, i) => <button key={u} onClick={() => setActive(i)} aria-label={`Photo ${i + 1}`}
-        style={{ padding: 0, border: i === active ? "2px solid #51345F" : "1px solid #E8E1D8", borderRadius: 10, background: "none", cursor: "pointer" }}>
+        style={{ padding: 0, border: i === active ? "2px solid #443B78" : "1px solid #E3DEF0", borderRadius: 10, background: "none", cursor: "pointer" }}>
         <img src={u} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8, display: "block" }} /></button>)}
     </div>}
     {yt && <iframe title={`${deal.title} video`} src={`https://www.youtube-nocookie.com/embed/${yt}`}
