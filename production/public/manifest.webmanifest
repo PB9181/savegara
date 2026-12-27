@@ -1,1 +1,23 @@
-{"background_color":"#ffffff","description":"Save gara! Nepal's deals, coupons & last-minute offers. Kathmandu Valley first.","display":"standalone","icons":[{"purpose":"any maskable","sizes":"any","src":"/icon.svg","type":"image/svg+xml"}],"lang":"en","name":"SaveGara","orientation":"portrait","scope":"/","short_name":"SaveGara","start_url":"/","theme_color":"#0a7a4b"}
+{
+  "name": "SaveGara — Nepal deals & coupons",
+  "short_name": "SaveGara",
+  "description": "Save gara! Nepal's deals, coupons & last-minute offers. Kathmandu Valley first.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#0a7a4b",
+  "categories": ["shopping", "food", "health", "education"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Today's deals", "url": "/", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Vendor Portal", "url": "/vendor", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
