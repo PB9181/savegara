@@ -1694,31 +1694,85 @@ app.post("/api/v1/nexus/payouts/:claimId/mark-paid", requireKind("nexus"), async
 });
 
 // ---------------------------------------------------------------- notifications
+// Informational notices (password/security confirmations, approval and
+// copy confirmations) are dismissible and auto-removed after 7 days.
+// Sales, bookings, cancellations/refunds, payouts, messages and every
+// other kind are important: never auto-removed and not dismissible.
+const INFORMATIONAL_NOTIFICATION_KINDS = [
+  "password_security", "vendor_approved", "offer_duplicated",
+] as const;
+const INFORMATIONAL_NOTIFICATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const isInformationalNotification = (kind: string) =>
+  (INFORMATIONAL_NOTIFICATION_KINDS as readonly string[]).includes(kind);
+const notificationRecipientId = (s: any) =>
+  s.kind === "customer" ? s.userId! : s.kind === "vendor" ? s.vendorId! : "nexus";
+
 app.get("/api/v1/notifications", async (c) => {
   const s = c.get("session");
   if (!s) return c.json({ error: "unauthorized" }, 401);
-  const recipientId = s.kind === "customer" ? s.userId! : s.kind === "vendor" ? s.vendorId! : "nexus";
+  const recipientId = notificationRecipientId(s);
+  const cutoff = new Date(Date.now() - INFORMATIONAL_NOTIFICATION_TTL_MS).toISOString();
+  await run(c.env.DB,
+    `DELETE FROM notifications
+      WHERE recipient_kind = ? AND recipient_id = ?
+        AND kind IN (${INFORMATIONAL_NOTIFICATION_KINDS.map(() => "?").join(",")})
+        AND created_at < ?`,
+    s.kind, recipientId, ...INFORMATIONAL_NOTIFICATION_KINDS, cutoff);
   const rows = await all<any>(c.env.DB,
-    `SELECT * FROM notifications WHERE recipient_kind = ? AND recipient_id = ?
-     ORDER BY created_at DESC LIMIT 100`, s.kind, recipientId);
-  return c.json({
-    notifications: rows.map((r) => ({
+    `SELECT * FROM notifications
+      WHERE recipient_kind = ? AND recipient_id = ? AND dismissed_at IS NULL
+      ORDER BY created_at DESC LIMIT 100`, s.kind, recipientId);
+  const notifications = rows.map((r) => {
+    const informational = isInformationalNotification(r.kind);
+    return {
       id: r.id, kind: r.kind, title: r.title, body: r.body,
       entityKind: r.entity_kind, entityId: r.entity_id,
       read: !!r.read_at, createdAt: r.created_at,
-    })),
-    unread: rows.filter((r) => !r.read_at).length,
+      category: informational ? "info" : "important",
+      dismissible: informational,
+      autoRemoveAt: informational
+        ? new Date(new Date(r.created_at).getTime() + INFORMATIONAL_NOTIFICATION_TTL_MS).toISOString()
+        : null,
+    };
+  });
+  return c.json({
+    notifications,
+    unread: notifications.filter((n) => !n.read).length,
+    importantUnread: notifications.filter((n) => !n.read && n.category === "important").length,
+    infoUnread: notifications.filter((n) => !n.read && n.category === "info").length,
   });
 });
 
 app.post("/api/v1/notifications/:id/read", async (c) => {
   const s = c.get("session");
   if (!s) return c.json({ error: "unauthorized" }, 401);
-  const recipientId = s.kind === "customer" ? s.userId! : s.kind === "vendor" ? s.vendorId! : "nexus";
+  const recipientId = notificationRecipientId(s);
   await run(c.env.DB,
-    "UPDATE notifications SET read_at = ? WHERE id = ? AND recipient_kind = ? AND recipient_id = ?",
+    "UPDATE notifications SET read_at = ? WHERE id = ? AND recipient_kind = ? AND recipient_id = ? AND dismissed_at IS NULL",
     nowIso(), c.req.param("id"), s.kind, recipientId);
   return c.json({ ok: true });
+});
+
+app.post("/api/v1/notifications/:id/dismiss", async (c) => {
+  const s = c.get("session");
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  const recipientId = notificationRecipientId(s);
+  const row = await first<any>(c.env.DB,
+    `SELECT * FROM notifications
+      WHERE id = ? AND recipient_kind = ? AND recipient_id = ? AND dismissed_at IS NULL`,
+    c.req.param("id"), s.kind, recipientId);
+  if (!row) return c.json({ error: "not_found", message: "Notification not found." }, 404);
+  if (!isInformationalNotification(row.kind)) {
+    return c.json({
+      error: "notification_important",
+      message: "Sales, refund and other important notifications cannot be dismissed.",
+    }, 409);
+  }
+  const now = nowIso();
+  await run(c.env.DB,
+    "UPDATE notifications SET dismissed_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ?",
+    now, now, row.id);
+  return c.json({ ok: true, id: row.id, dismissedAt: now });
 });
 
 // ---------------------------------------------------------------- Nexus
