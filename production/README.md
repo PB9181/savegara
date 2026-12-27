@@ -214,3 +214,11 @@ recorded manual refund), no geocoding provider (presets + GPS + area text),
 map is schematic pins + external directions (no tile provider). Tests 23/23.
 
 Vendor clarity update: duplicate offers (vendor + Nexus cross-vendor paused copies), aligned Offers, collapsible Today notifications and Business sections, visual Sales trend/best-seller charts. Nexus audit removed from Vendor Business and kept in Nexus. No migration.
+
+
+Vendor screenshot polish: Today notifications keep sales/refunds/payouts as
+important while password/approval/copy information notices are dismissible
+and auto-removed after 7 days (run migration
+`010-notification-dismissal.sql` before deploy); contract summary is five
+Why SaveGara one-liners without repeated cards; My Offers uses aligned
+media/price/stock/action/tool cards.
