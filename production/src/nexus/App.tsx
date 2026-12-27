@@ -255,7 +255,7 @@ function LiveActivity() {
     <p className="pt-muted">Critical never auto-archives. Important auto-archives after 30 days, routine 7 days, noise 2 days. Archived items are deleted after 180 days (critical kept).</p>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
     {error && <p className="pt-error" role="alert">{error}</p>}
-    <div className="pt-flex" role="tablist" aria-label="Activity view">
+    <div className="pt-flex pt-activity-tabs" role="tablist" aria-label="Activity view">
       {[["needs_action", `Needs action${c ? ` (${c.needsAction})` : ""}`],
         ["all", "All live"], ["archived", `Archived${c ? ` (${c.archived})` : ""}`]].map(([v, label]) =>
         <button key={v} className={`pt-tab ${view === v ? "active" : ""}`}
