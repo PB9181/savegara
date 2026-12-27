@@ -222,3 +222,14 @@ and auto-removed after 7 days (run migration
 `010-notification-dismissal.sql` before deploy); contract summary is five
 Why SaveGara one-liners without repeated cards; My Offers uses aligned
 media/price/stock/action/tool cards.
+
+Booking journey + Money update: one dynamic stage (Requested → Confirmed →
+Checked in → Redeemed; cancelled/no-show endings) shown to customer, vendor
+and Nexus with a shared timeline (`booking_events`). Vendor Today is an
+action-first queue with stage tabs/counts, search, pagination, bulk accept,
+camera QR scan (typed code fallback), optional check-in, one-scan redeem
+that auto-releases held payout, and no-show marking that leaves held money
+for Nexus to decide. Money page now states its purpose (only cash through
+SaveGara; Sales holds total revenue), ready/held/paid/refunded summary,
+payout destination action, 4-step flow and deal-level ledger. Run migration
+`011-booking-journey.sql` before deploying.
