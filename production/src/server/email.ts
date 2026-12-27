@@ -78,7 +78,7 @@ export async function sendPasswordResetEmail(
   const html = [
     `<p>Hi ${escapeHtml(input.name)},</p>`,
     `<p>Someone asked to reset the password for your SaveGara ${escapeHtml(label)} account.</p>`,
-    `<p><a href="${escapeHtml(input.resetUrl)}" style="display:inline-block;background:#51345F;color:#ffffff;` +
+    `<p><a href="${escapeHtml(input.resetUrl)}" style="display:inline-block;background:#443B78;color:#ffffff;` +
       `padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600">Reset my password</a></p>`,
     `<p>This link works <strong>once</strong> and expires in ${input.expiresInMinutes} minutes. ` +
       `If the button does not work, copy this address into your browser:</p>`,
