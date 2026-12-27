@@ -268,3 +268,27 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - Push honest placeholder: `GET /notifications/channels`;
   `POST /notifications/push/subscribe` → 501 `push_not_connected`
   (no provider/VAPID yet; nothing stored, nothing faked).
+- Nearby (GPS, migration 008): `GET /deals/nearby?lat&lng|preset&radius_miles|radius_km`
+  (1/3/5/10/25 mi or custom; haversine distance, pins, unlocated count;
+  coordinates used for the query only, never stored). `GET /locations/presets`
+  (Kathmandu Valley + Pokhara areas; no geocoding provider yet).
+  Vendor branch coordinates: `POST/PATCH /vendor/branches[/:id] {lat,lng}`.
+- Dynamic categories (008): `GET /categories` returns flat + tree (active
+  only, icons/images/counts). Nexus CRUD `GET/POST /nexus/categories`,
+  `PATCH/DELETE /nexus/categories/:id` (super/platform/vendor-manager;
+  delete only when unused, else deactivate; cycle guard). Offers accept
+  `categorySlugs[]` (multi-category, first = primary) + `dealType`
+  (`flash_sale` etc.); category filter rolls subcategories into parents.
+- Sorting: `sort=discount|savings|popularity|price_low|price_high|newest|
+  ending|rating|trending`, `flash=1`. Deal payload adds `discountPct`,
+  `savingsPaisa`, `categories[]`, `isFlash`, `latitude/longitude`.
+- `GET /recommendations` (saved/claimed categories, else biggest discount).
+- Referral: signup `referralCode` (or `?ref=` link); both +100 points on the
+  referred customer's first redemption. `GET /referral/me`.
+- Orders/refunds: `POST /claims/:id/cancel` (restores quantity/slot/points;
+  prepaid → `refund_due`), `GET /nexus/refunds`,
+  `POST /nexus/refunds/:claimId/mark-refunded {method,reference,confirmSent}`
+  (finance/super/platform; records manual send — gateway refunds await
+  merchant approval).
+- Nexus roles: `POST /nexus/users`, `PATCH /nexus/users/:id {role,status}`
+  (super admin only, last-super guard). Analytics adds revenue + popular deals.
