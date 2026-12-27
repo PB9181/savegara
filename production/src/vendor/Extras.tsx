@@ -134,13 +134,14 @@ export function BusinessExtras() {
       <p className="pt-muted">Set your shop pin from a laptop or phone: search your area (e.g. Balaju), click your exact shop on the map, or paste a Google Maps link / Plus Code / coordinates. Plus Code fills itself; Nearby + directions then work — no postcode, no paid Maps API.</p>
       {branches.data?.branches.map((b: any) => <div key={b.id} className="pt-branch">
         <p><strong>{b.name}</strong> · {b.formatted || `${b.area ?? ""} ${b.city}`}
-        {b.lat != null ? ` · 📍 pin set${b.plusCode ? ` (${b.plusCode})` : ""}` : " · ⚠ no pin yet (Nearby cannot show your distance)"}
+        {b.pinOutsideNepal ? ` · ⚠ pin outside Nepal${b.plusCode ? ` (${b.plusCode})` : ""} — Nearby cannot show your deals; set the pin on your shop below`
+          : b.lat != null ? ` · 📍 pin set${b.plusCode ? ` (${b.plusCode})` : ""}` : " · ⚠ no pin yet (Nearby cannot show your distance)"}
         {b.isPrimary ? " · primary" : ""}</p>
         <div className="pt-offer-actions">
           <button className="pt-btn-ghost" onClick={() => {
             if (pinEditorId === b.id) { setPinEditorId(null); return; }
             setPinEditorId(b.id);
-            setDraftPin(b.lat != null && b.lng != null ? { lat: b.lat, lng: b.lng } : null);
+            setDraftPin(b.lat != null && b.lng != null && !b.pinOutsideNepal ? { lat: b.lat, lng: b.lng } : null);
           }}>{pinEditorId === b.id ? "Close pin editor" : "🗺️ Set pin on map / paste link"}</button>
           <button className="pt-btn-ghost" onClick={() => {
             const landmark = window.prompt("Landmark (e.g. opposite Garden of Dreams gate)", b.landmark ?? "");

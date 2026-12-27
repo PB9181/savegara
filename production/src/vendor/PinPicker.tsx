@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { post } from "../shared/portal-api";
-import { encodePlusCode } from "../shared/address";
+import { encodePlusCode, isOutsideNepalPin } from "../shared/address";
 import {
   isGoogleShortMapLink, nominatimSearchUrl, osmEmbedUrl, panMapView,
   parseLocationInput, parseNominatimResults, pinPositionInMap,
@@ -21,8 +21,9 @@ export function PinPicker({ value, onChange, initialArea }: {
   initialArea?: string;
 }) {
   const startPlace = searchVendorMapPlaces(initialArea ?? "")[0];
-  const [view, setView] = useState<MapView>(() => value
-    ? { ...value, zoom: 17 }
+  const valueInNepal = value && !isOutsideNepalPin(value.lat, value.lng) ? value : null;
+  const [view, setView] = useState<MapView>(() => valueInNepal
+    ? { ...valueInNepal, zoom: 17 }
     : { lat: startPlace?.lat ?? 27.71, lng: startPlace?.lng ?? 85.32, zoom: startPlace ? 15 : 13 });
   const [query, setQuery] = useState(initialArea ?? "");
   const [results, setResults] = useState<MapPlace[]>(() => searchVendorMapPlaces(initialArea ?? ""));
@@ -119,6 +120,10 @@ export function PinPicker({ value, onChange, initialArea }: {
       setMsg("No exact pin found in that text. Paste a Google Maps link, a Plus Code (e.g. P8M2+GFM Balaju), or coordinates (27.73205, 85.304).");
       return;
     }
+    if (parsed.outsideNepal) {
+      setMsg(`That pin (${parsed.plusCode}) is outside Nepal — Nearby in Nepal would never show your deals. Search your shop area above and click the shop instead.`);
+      return;
+    }
     onChange({ lat: parsed.lat, lng: parsed.lng });
     setView({ lat: parsed.lat, lng: parsed.lng, zoom: 17 });
     setMsg(`Pin set ✓ ${parsed.plusCode}${parsed.note ? ` — ${parsed.note}` : ""}`);
@@ -188,6 +193,10 @@ export function PinPicker({ value, onChange, initialArea }: {
         if (!navigator.geolocation) { setMsg("No GPS on this device — search the map or paste a link."); return; }
         navigator.geolocation.getCurrentPosition((pos) => {
           const pin = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          if (isOutsideNepalPin(pin.lat, pin.lng)) {
+            setMsg(`Your GPS is outside Nepal (${encodePlusCode(pin.lat, pin.lng)}) — that pins where you are, not your shop. Search your shop area above (e.g. Thamel) and click the shop building instead.`);
+            return;
+          }
           onChange(pin); setView({ ...pin, zoom: 17 });
           setMsg(`GPS pin set ✓ ${encodePlusCode(pin.lat, pin.lng)}`);
         }, () => setMsg("Location denied. On a laptop, search Balaju/your area above and click your shop instead."),
@@ -195,7 +204,9 @@ export function PinPicker({ value, onChange, initialArea }: {
       }}>📍 Use my GPS</button>
     </div>
     {value
-      ? <p className="pt-pin-selected">📍 Pin: <strong>{value.lat.toFixed(6)}, {value.lng.toFixed(6)}</strong>
+      ? <p className="pt-pin-selected">{isOutsideNepalPin(value.lat, value.lng)
+          ? <>⚠ Saved pin is outside Nepal — it will not show in Nearby. Search your shop area and click the shop to fix it. </>
+          : null}📍 Pin: <strong>{value.lat.toFixed(6)}, {value.lng.toFixed(6)}</strong>
           {" "}· Plus Code <strong>{encodePlusCode(value.lat, value.lng)}</strong>
           {" "}· <a href={`https://www.google.com/maps/search/?api=1&query=${value.lat},${value.lng}`}
             target="_blank" rel="noreferrer">Check in Google Maps ↗</a></p>
