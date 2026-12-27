@@ -372,6 +372,11 @@ export default function App() {
           </nav>
         </div>
       </header>
+      <nav className="sg-mobile-links" aria-label="More">
+          <button className={tab === "deals" ? "active" : ""} onClick={() => setTab("deals")}>🎟️ Deals</button>
+          <button className={tab === "rewards" ? "active" : ""} onClick={() => setTab("rewards")}>⭐ Rewards &amp; Plus</button>
+          <button onClick={goVendor}>🏪 Sell on SaveGara</button>
+      </nav>
 
       {comingSoonGate ? (
         <section className="sg-panel" style={{ textAlign: "center", padding: 40 }}>
@@ -413,7 +418,7 @@ export default function App() {
               <label className="sg-search sg-search-light">
                 <span aria-hidden>🔍</span>
                 <input value={search} onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search dental, spa, food, stays…" aria-label="Search deals" />
+                  placeholder="Search spa, food, dental…" aria-label="Search deals" />
                 {search && <button type="button" onClick={() => setSearch("")}>Clear</button>}
               </label>
             </section>
@@ -434,7 +439,7 @@ export default function App() {
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search dental, spa, food, stays…"
+                    placeholder="Search spa, food, dental…"
                     aria-label="Search deals"
                   />
                   <button type="button" onClick={() => document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" })}>
@@ -557,12 +562,12 @@ export default function App() {
           )}
 
           </>)}
-          <button type="button" className="sg-filter-toggle" aria-expanded={filtersOpen}
+          <button type="button" className="sg-filter-toggle" aria-expanded={filtersOpen} aria-controls="sg-filters"
             onClick={() => setFiltersOpen((v) => !v)}>
-            <span>⚙ Filters{(area || maxPrice || minDiscount || paymentMode || bookableOnly || endingHours) ? " · on" : ""}</span>
-            <span aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
+            <span>⚙ {filtersOpen ? "Hide filters" : "Show filters"}{(area || maxPrice || minDiscount || paymentMode || bookableOnly || endingHours) ? " · active" : ""}</span>
+            <span className="sg-filter-chevron" aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
           </button>
-          <div className={filtersOpen ? "sg-filter-grid is-open" : "sg-filter-grid"} aria-label="More filters">
+          <div id="sg-filters" className={filtersOpen ? "sg-filter-grid is-open" : "sg-filter-grid"} aria-label="More filters">
             <label>Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
             <label>Max price NPR<input type="number" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
             <label>Min discount %<input type="number" min="0" max="99" value={minDiscount} onChange={(e) => setMinDiscount(e.target.value)} placeholder="Any" /></label>
@@ -586,7 +591,7 @@ export default function App() {
               <article className="sg-featured">
                 <div className="sg-featured-media">
                   {(featured.photoUrl || featured.imageUrl)
-                    ? <img src={featured.photoUrl || featured.imageUrl} alt={featured.title} />
+                    ? <img src={featured.photoUrl || featured.imageUrl} alt={featured.title} width={800} height={600} decoding="async" fetchPriority="high" />
                     : <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>}
                   {discountPct(featured) > 0 && <span className="sg-off-badge">{discountPct(featured)}% OFF</span>}
                 </div>
@@ -941,7 +946,7 @@ export default function App() {
         />
       )}
 
-      {!comingSoonGate && <AskSaveGara onOpenDeal={(d) => void openDeal(d as Deal)} />}
+      {!comingSoonGate && !selected && <AskSaveGara onOpenDeal={(d) => void openDeal(d as Deal)} />}
 
       <nav className="sg-bottom-nav" aria-label="Main">
         {(
@@ -978,7 +983,7 @@ function DealCard({
     <article className="sg-deal-card">
       <div className="sg-deal-media">
         {(deal.photoUrl || deal.imageUrl) ? (
-          <img src={deal.photoUrl || deal.imageUrl} alt={deal.title} loading="lazy" />
+          <img src={deal.photoUrl || deal.imageUrl} alt={deal.title} loading="lazy" width={640} height={480} decoding="async" />
         ) : (
           <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>
         )}
@@ -1333,11 +1338,11 @@ function DealMedia({ deal }: { deal: Deal }) {
     return () => { document.title = prevTitle; meta?.setAttribute("content", prevDesc); };
   }, [deal.id]);
   return <>
-    {photos[active] && <img src={photos[active]} alt={deal.title} style={{ width: "100%", maxHeight: 280, objectFit: "cover", borderRadius: 16, marginBottom: 8 }} />}
+    {photos[active] && <img src={photos[active]} alt={deal.title} width={960} height={640} decoding="async" style={{ width: "100%", maxHeight: 280, objectFit: "cover", borderRadius: 16, marginBottom: 8 }} />}
     {photos.length > 1 && <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
       {photos.map((u, i) => <button key={u} onClick={() => setActive(i)} aria-label={`Photo ${i + 1}`}
         style={{ padding: 0, border: i === active ? "2px solid #443B78" : "1px solid #E3DEF0", borderRadius: 10, background: "none", cursor: "pointer" }}>
-        <img src={u} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8, display: "block" }} /></button>)}
+        <img src={u} alt="" width={56} height={56} loading="lazy" decoding="async" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8, display: "block" }} /></button>)}
     </div>}
     {yt && <iframe title={`${deal.title} video`} src={`https://www.youtube-nocookie.com/embed/${yt}`}
       style={{ width: "100%", aspectRatio: "16/9", border: 0, borderRadius: 16, marginBottom: 12 }}
@@ -1899,7 +1904,7 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
   if (!open)
     return (
       <button className="sg-chat-fab" onClick={() => setOpen(true)} aria-label="Ask SaveGara">
-        💬 Ask SaveGara
+        <span aria-hidden>💬</span><span className="sg-chat-label">Ask SaveGara</span>
       </button>
     );
   return (

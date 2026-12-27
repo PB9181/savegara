@@ -214,7 +214,7 @@ export function CategoriesPage({ onPick }: { onPick: (slug: string) => void }) {
               aria-label={(cat.dealCount ?? 0) === 0
                 ? `${cat.name} — coming soon, no live deals yet` : cat.name}>
               {cat.imageUrl
-                ? <img src={cat.imageUrl} alt="" className="sg-cat-img" />
+                ? <img src={cat.imageUrl} alt="" className="sg-cat-img" width={96} height={96} loading="lazy" decoding="async" />
                 : <span className="sg-cat-icon" aria-hidden>{cat.icon ?? "🎟️"}</span>}
               <strong>{cat.name}</strong>
               {(cat.dealCount ?? 0) > 0

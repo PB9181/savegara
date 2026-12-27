@@ -1217,3 +1217,45 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-steps { grid-template-columns: 1fr 1fr; }
   .sg-deal-body h3 { font-size: 13px; }
 }
+
+/* ---------- mobile visible-fix pass (27 Dec 2026, Silver: "nothing changed") ----------
+   Deliberately unmistakable on a phone: hero is one compact block with
+   NO side cards and NO trust chips, Deals/Rewards/Sell get their own
+   row under the header, Ask shrinks to a round icon clear of the nav,
+   and the filter toggle reads as a button that opens something. */
+.sg-mobile-links { display: none; }
+.sg-deal-media img, .sg-featured-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sg-cat-img { aspect-ratio: 1; object-fit: cover; }
+@media (max-width: 760px) {
+  .sg-mobile-links { display: flex; gap: 8px; padding: 10px 0 0; background: transparent; }
+  .sg-mobile-links button { flex: 1; min-height: 44px; padding: 10px 6px;
+    border: 1.5px solid var(--sg-border); border-radius: 999px; background: #fff;
+    color: var(--sg-brand); font-size: 13px; font-weight: 650; white-space: nowrap; }
+  .sg-mobile-links button.active { background: var(--sg-brand); color: #fff; border-color: var(--sg-brand); }
+
+  /* Hero: compact. Side cards and trust chips are gone on mobile. */
+  .sg-hero-inner { padding: 18px 16px 16px; gap: 0; }
+  .sg-hero h1 { font-size: 28px; margin-bottom: 8px; }
+  .sg-hero p.sg-hero-sub { -webkit-line-clamp: 2; margin-bottom: 14px; }
+  .sg-hero-visual { display: none; }
+  .sg-trust-chips { display: none; }
+  .sg-search button { padding: 11px 14px; }
+
+  /* Ask: round icon only, clear above bottom nav, never covering cards wide. */
+  .sg-chat-fab { width: 54px; height: 54px; min-height: 54px; padding: 0;
+    border-radius: 50%; display: grid; place-items: center; font-size: 23px;
+    right: 14px; bottom: calc(86px + env(safe-area-inset-bottom)); }
+  .sg-chat-label { display: none; }
+  .sg-shell { padding-bottom: 158px; }
+  .sg-footer-inner { padding-bottom: 168px; }
+
+  /* Filter toggle: obvious button with chevron + active state. */
+  .sg-filter-toggle { border: 1.5px solid var(--sg-brand); background: #F5F3FA;
+    min-height: 52px; font-size: 15px; box-shadow: var(--sg-shadow); }
+  .sg-filter-chevron { display: grid; place-items: center; width: 30px; height: 30px;
+    border-radius: 50%; background: var(--sg-brand); color: #fff; font-size: 15px; }
+
+  /* Images keep shape while loading: no jump, no stretched cards. */
+  .sg-deal-media { aspect-ratio: 4/3; }
+  .sg-featured-media { aspect-ratio: 4/3; min-height: 0; }
+}
