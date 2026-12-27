@@ -3,17 +3,9 @@ import { api, post, patch, uploadOfferPhoto, npr, toPaisa, when, type VendorMe, 
 import { CATEGORIES } from "../shared/api";
 import { Analytics, BusinessExtras, DeliverySettings } from "./Extras";
 import { PortalChangePassword, PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
+import { CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_VERSION } from "../shared/vendor-contract";
 
 type Tab = "today" | "offers" | "sales" | "money" | "business";
-const CONTRACT_SECTIONS = [
-  "Vendor agreement — you run your offers; SaveGara governs the platform.",
-  "Deal terms — prices, quantity, slots and expiry you publish are honoured.",
-  "Refund / token — token and prepay rules, no-show and cancellation as published.",
-  "Commission / payout — commission only where money passes through SaveGara first; pay-at-venue has no commission to chase.",
-  "Privacy / data — customer contact stays in-app; use it only to fulfil the booking.",
-  "Price-proof — normal price is genuine; no fake discounts.",
-  "Honour claims — accepted customers are entitled; dishonour triggers the Purchase Guarantee.",
-];
 
 export default function App() {
   const [me, setMe] = useState<VendorMe | null>(null);
@@ -37,6 +29,7 @@ export default function App() {
         </div>
       </header>
       {me.vendor.status !== "active" && <p className="pt-alert" role="status">Pending Nexus approval — you can prepare offers now; they go live after approval. Contract {me.vendor.contractSigned ? "signed ✓" : "not signed yet"}.</p>}
+      {me.vendor.status === "active" && !me.vendor.contractSigned && <p className="pt-alert" role="status">New vendor agreement v{CONTRACT_VERSION} — no fee, no binding period, no exclusivity. Please review and accept it in the Business tab.</p>}
       <nav className="pt-tabs" aria-label="Vendor Portal">
         {(["today", "offers", "sales", "money", "business"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
@@ -65,7 +58,7 @@ function Auth({ onDone }: { onDone: () => void }) {
     try {
       if (mode === "login") await post("/vendor/auth/login", { email: f.email, password: f.password });
       else {
-        if (!ticked.every(Boolean)) throw new Error("Tick all seven contract sections to register.");
+        if (!ticked.every(Boolean)) throw new Error("Tick all contract sections to register.");
         await post("/vendor/auth/signup", { ...f, city: "Kathmandu Valley", contractAccepted: true });
       }
       onDone();
@@ -76,7 +69,7 @@ function Auth({ onDone }: { onDone: () => void }) {
       <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a></header>
       <section className="pt-card">
         <h1>{mode === "login" ? "Vendor login" : mode === "register" ? "Join as a vendor" : "Forgot vendor password"}</h1>
-        <p className="pt-muted">Vendors operate. The platform governs. No upfront fee; commission only where money passes through SaveGara first.</p>
+        <p className="pt-muted">No listing fee, no binding period, no exclusivity — leave any time. Commission only where money passes through SaveGara first.</p>
         {notice && <p className="pt-ok" role="status">{notice}</p>}
         {error && <p className="pt-error" role="alert">{error}</p>}
         {mode === "forgot" && <>
@@ -102,8 +95,9 @@ function Auth({ onDone }: { onDone: () => void }) {
           <label>Email<input required type="email" autoComplete="username" value={f.email} onChange={set("email")} /></label>
           <label>Password<input required type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={f.password} onChange={set("password")} /></label>
           {mode === "register" && <>
-            <h2>Vendor contract</h2>
-            <p className="pt-muted">Draft for Nepal lawyer review. Tick every section and type the signer name — acceptance is recorded with version, hash and date.</p>
+            <h2>Vendor agreement v{CONTRACT_VERSION}</h2>
+            <p className="pt-muted">Growth-first draft for Nepal lawyer review. Tick every section and type the signer name — acceptance is recorded with version, hash and date.</p>
+            <p className="pt-muted">{CONTRACT_SUMMARY_NP}</p>
             {CONTRACT_SECTIONS.map((s, i) => (
               <label key={s} className="pt-check"><input type="checkbox" checked={ticked[i]} onChange={() => setTicked(ticked.map((v, j) => j === i ? !v : v))} /><span>{s}</span></label>
             ))}
@@ -316,7 +310,13 @@ function Money() {
 function Business({ me, reload }: { me: VendorMe; reload: () => void }) {
   const [f, setF] = useState({ businessName: me.vendor.businessName, category: me.vendor.category ?? "", mobile: me.vendor.mobile ?? "", description: me.vendor.description ?? "" });
   const [msg, setMsg] = useState(""); const [error, setError] = useState("");
+  const [signer, setSigner] = useState("");
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  async function acceptContract(e: React.FormEvent) {
+    e.preventDefault(); setError("");
+    try { await post("/vendor/contract/accept", { signerName: signer, contractAccepted: true }); setMsg("Vendor agreement accepted ✓"); reload(); }
+    catch (err: any) { setError(err.message); }
+  }
   async function save(e: React.FormEvent) {
     e.preventDefault(); setMsg(""); setError("");
     try { await patch("/vendor/business", f); setMsg("Business profile saved ✓"); reload(); }
@@ -335,6 +335,13 @@ function Business({ me, reload }: { me: VendorMe; reload: () => void }) {
       <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
       <button className="pt-btn">Save business profile</button>
     </form>
+    {!me.vendor.contractSigned && <form className="pt-form" onSubmit={acceptContract}>
+      <h3>Vendor agreement v{CONTRACT_VERSION}</h3>
+      <p className="pt-muted">{CONTRACT_SUMMARY_NP}</p>
+      <ul>{CONTRACT_SECTIONS.map((x) => <li key={x}>{x}</li>)}</ul>
+      <label>Signer name<input required value={signer} onChange={(e) => setSigner(e.target.value)} /></label>
+      <button className="pt-btn">Accept vendor agreement</button>
+    </form>}
     <p className="pt-muted">Branches, hours, documents, staff/API and payout details land in the next portal step. Payout details are never shown in plain text.</p>
   </section>;
 }
