@@ -268,6 +268,8 @@ CREATE TABLE claims (
 );
 CREATE INDEX idx_claims_user ON claims(user_id, status);
 CREATE INDEX idx_claims_vendor ON claims(vendor_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_claims_vendor_deal_status
+  ON claims(vendor_id, deal_id, status, created_at);
 -- One active claim per deal per customer (anti-misuse).
 CREATE UNIQUE INDEX idx_claims_one_active
   ON claims(deal_id, user_id)
