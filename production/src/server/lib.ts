@@ -13,6 +13,8 @@ export interface Env {
   EMAIL_FROM?: string;
   /** Encrypts vendor payout details at rest (AES-GCM). Cloudflare secret only, 32+ chars. */
   PAYOUT_ENCRYPTION_KEY?: string;
+  /** Optional later: Google Maps Platform key. Free-pin works without it. */
+  GOOGLE_MAPS_API_KEY?: string;
 }
 
 export type SessionKind = "customer" | "vendor" | "nexus";

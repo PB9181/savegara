@@ -10,6 +10,7 @@ import { optionalSession, requireKind, createSession, logout, type AppContext } 
 import { emailResetConfigured, sendPasswordResetEmail, sendEmail } from "./email";
 import { pdfResponse } from "./pdf";
 import { generateCopy } from "../shared/copywriter";
+import { encodePlusCode, formatNepalAddress, googleDirectionsUrl } from "../shared/address";
 import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
 
 type Vars = { session?: import("./lib").SessionUser };
@@ -220,14 +221,18 @@ app.get("/api/v1/categories", async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT cat.*, (SELECT COUNT(DISTINCT d.id) FROM deals d
        LEFT JOIN deal_categories dc ON dc.deal_id=d.id
+       LEFT JOIN categories dc_cat ON dc_cat.id=dc.category_id
        WHERE d.status='live' AND d.deleted_at IS NULL
-         AND (dc.category_id=cat.id OR d.category_id=cat.id)) AS deal_count
+         AND (dc.category_id=cat.id OR d.category_id=cat.id OR dc_cat.parent_id=cat.id)) AS deal_count
      FROM categories cat WHERE COALESCE(cat.is_active,1)=1
      ORDER BY cat.sort_order, cat.name`).catch(() =>
     all<any>(c.env.DB, "SELECT * FROM categories ORDER BY sort_order, name"));
-  const flat = rows.length ? rows.map(mapCategory)
-    : DEFAULT_CATEGORIES.map(([id, name, slug, sortOrder, isHero]) =>
-        ({ id, name, slug, sortOrder, isHero: !!isHero, parentId: null, isActive: true }));
+  // Union DB rows with defaults so taxonomy is identical everywhere even
+  // before migration 009 seeds every category.
+  const bySlug = new Map<string, any>(rows.map((r: any) => [r.slug, mapCategory(r)]));
+  for (const [id, name, slug, sortOrder, isHero] of DEFAULT_CATEGORIES)
+    if (!bySlug.has(slug)) bySlug.set(slug, { id, name, slug, sortOrder, isHero: !!isHero, parentId: null, isActive: true, dealCount: 0 });
+  const flat = [...bySlug.values()].sort((a: any, b: any) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   const byId = new Map(flat.map((x: any) => [x.id, { ...x, children: [] as any[] }]));
   const tree: any[] = [];
   for (const node of byId.values()) {
@@ -241,7 +246,7 @@ app.get("/api/v1/categories", async (c) => {
 const DEAL_SELECT = `
   SELECT d.*, v.business_name AS vendor_name, v.status AS vendor_status, v.opening_hours_json, v.holidays_json,
          cat.slug AS category_slug, cat.name AS category_name,
-         b.area AS branch_area, b.city AS branch_city, b.lat AS branch_lat, b.lng AS branch_lng, b.address AS branch_address,
+         b.area AS branch_area, b.city AS branch_city, b.lat AS branch_lat, b.lng AS branch_lng, b.address AS branch_address, b.municipality AS branch_municipality, b.ward AS branch_ward, b.tole AS branch_tole, b.landmark AS branch_landmark, b.directions_note AS branch_directions, b.plus_code AS branch_plus_code,
          (SELECT GROUP_CONCAT(cat2.slug) FROM deal_categories dc JOIN categories cat2 ON cat2.id=dc.category_id WHERE dc.deal_id=d.id) AS category_slugs,
          (SELECT COUNT(*) FROM saved_deals sd WHERE sd.deal_id=d.id) AS saved_count,
          COALESCE((SELECT AVG(rating) FROM reviews r WHERE r.deal_id = d.id AND r.status='published'), 0) AS rating,
@@ -291,6 +296,13 @@ function mapDeal(r: any) {
     popularity: (r.quantity_claimed ?? 0) + (r.saved_count ?? 0),
     latitude: r.branch_lat ?? undefined, longitude: r.branch_lng ?? undefined,
     branchAddress: r.branch_address ?? undefined,
+    address: (() => { const a = { area: r.branch_area ?? undefined, city: r.branch_city ?? undefined,
+      municipality: r.branch_municipality ?? undefined, ward: r.branch_ward ?? undefined,
+      tole: r.branch_tole ?? undefined, landmark: r.branch_landmark ?? undefined,
+      directionsNote: r.branch_directions ?? undefined, address: r.branch_address ?? undefined,
+      latitude: r.branch_lat ?? undefined, longitude: r.branch_lng ?? undefined,
+      plusCode: r.branch_plus_code || (r.branch_lat != null && r.branch_lng != null ? encodePlusCode(r.branch_lat, r.branch_lng) : undefined) };
+      return { ...a, formatted: formatNepalAddress(a), directionsUrl: googleDirectionsUrl(a) }; })(),
     area: r.branch_area ?? "", city: r.branch_city ?? "Kathmandu Valley",
     normalPricePaisa: r.normal_price_paisa, dealPricePaisa: r.deal_price_paisa,
     memberPricePaisa: r.member_price_paisa ?? undefined,
@@ -326,13 +338,16 @@ app.get("/api/v1/deals", async (c) => {
     "(d.expires_at IS NULL OR d.expires_at > ?)"];
   const params: unknown[] = [nowIso()];
   if (q.search) { where.push("(d.title LIKE ? OR d.description LIKE ? OR v.business_name LIKE ?)"); const s = `%${q.search}%`; params.push(s, s, s); }
-  if (q.category && q.category !== "all") {
-    // Multi-category + subcategory roll-up: parent includes its children.
-    where.push(`(cat.slug = ? OR EXISTS (SELECT 1 FROM deal_categories dc
+  const catSlugs = (q.category ?? "").split(",").map((x) => x.trim()).filter((x) => x && x !== "all");
+  if (catSlugs.length) {
+    // Multi-category + subcategory roll-up: parent includes its children;
+    // comma list = collection (e.g. dental,health).
+    const ph = catSlugs.map(() => "?").join(",");
+    where.push(`(cat.slug IN (${ph}) OR EXISTS (SELECT 1 FROM deal_categories dc
       JOIN categories cc ON cc.id=dc.category_id
       LEFT JOIN categories pc ON pc.id=cc.parent_id
-      WHERE dc.deal_id=d.id AND (cc.slug=? OR pc.slug=?)))`);
-    params.push(q.category, q.category, q.category);
+      WHERE dc.deal_id=d.id AND (cc.slug IN (${ph}) OR pc.slug IN (${ph}))))`);
+    params.push(...catSlugs, ...catSlugs, ...catSlugs);
   }
   if (q.flash === "1") where.push("d.deal_type='flash_sale'");
   if (q.deal_type) { where.push("d.deal_type=?"); params.push(q.deal_type); }
@@ -363,7 +378,11 @@ app.get("/api/v1/deals", async (c) => {
   }[q.sort ?? "trending"] ?? "d.quantity_claimed DESC, d.created_at DESC";
   const limit = Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50));
   const rows = await all<any>(c.env.DB, `${DEAL_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`, ...params, limit);
-  return c.json({ deals: rows.map(mapDeal) });
+  const total = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM deals d JOIN vendors v ON v.id=d.vendor_id
+     WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+       AND (d.expires_at IS NULL OR d.expires_at > ?)`, nowIso());
+  return c.json({ deals: rows.map(mapDeal), totalLive: total?.n ?? rows.length });
 });
 
 
@@ -387,9 +406,11 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 app.get("/api/v1/locations/presets", (c) => c.json({
-  presets: LOCATION_PRESETS,
-  note: "Preset areas only — no geocoding provider connected yet. GPS or an area name search also works.",
+  presets: LOCATION_PRESETS.map((x) => ({ ...x, plusCode: encodePlusCode(x.lat, x.lng) })),
+  note: "Free-pin addressing: GPS pin + ward/tole/landmark + Plus Code. No postcode, no paid Maps API needed.",
   privacy: "Your GPS coordinates are sent only to calculate distances for this search; SaveGara does not store them.",
+  googleMaps: { directionsLinks: "free", apiConfigured: !!(c.env as Env).GOOGLE_MAPS_API_KEY,
+    note: "Paid Google Maps Platform API is optional later (free monthly caps, then per-1,000 pricing; set quotas/budget alerts first)." },
 }));
 app.get("/api/v1/deals/nearby", async (c) => {
   const q = c.req.query();
@@ -413,15 +434,21 @@ app.get("/api/v1/deals/nearby", async (c) => {
     .filter((d) => d.distanceKm <= radiusKm)
     .sort((a, b) => a.distanceKm - b.distanceKm)
     .slice(0, Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50)));
-  const unlocated = await first<any>(c.env.DB,
-    `SELECT COUNT(*) n FROM deals d JOIN vendors v ON v.id=d.vendor_id
-     LEFT JOIN vendor_branches b ON b.vendor_id=d.vendor_id AND b.is_primary=1
-     WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
-       AND (b.lat IS NULL OR b.lng IS NULL)`);
+  // Fallback: live deals whose vendor has not dropped a pin yet still show
+  // (area-matched first, no fake distance) instead of an empty Nearby.
+  const unlocatedRows = await all<any>(c.env.DB,
+    `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+       AND (d.expires_at IS NULL OR d.expires_at > ?) AND (b.lat IS NULL OR b.lng IS NULL)
+     LIMIT 100`, nowIso());
+  const areaWord = (preset?.label ?? "").split(",")[0].toLowerCase();
+  const unlocatedDeals = unlocatedRows.map((r) => ({ ...mapDeal(r),
+      areaMatch: !!areaWord && [r.branch_area, r.branch_tole, r.branch_municipality, r.branch_city]
+        .some((x: any) => x && String(x).toLowerCase().includes(areaWord)) }))
+    .sort((a: any, b: any) => Number(b.areaMatch) - Number(a.areaMatch));
   return c.json({ deals, radiusKm, centre: { lat, lng, label: preset?.label },
     pins: deals.map((d) => ({ dealId: d.id, title: d.title, lat: d.latitude, lng: d.longitude,
       distanceKm: d.distanceKm })),
-    unlocatedLiveDeals: unlocated?.n ?? 0,
+    unlocatedDeals, unlocatedLiveDeals: unlocatedDeals.length,
     privacy: "Coordinates used for this search only; not stored." });
 });
 // Personalised recommendations: saved/claimed categories first, then
@@ -462,7 +489,7 @@ app.get("/api/v1/deals/:id", async (c) => {
   const slots = await all<any>(c.env.DB,
     "SELECT * FROM deal_slots WHERE deal_id = ? ORDER BY slot_date, starts_at", row.id);
   const branches = await all<any>(c.env.DB,
-    "SELECT id, name, area, city, address FROM vendor_branches WHERE vendor_id = ? ORDER BY is_primary DESC", row.vendor_id);
+    "SELECT id, name, area, city, address, municipality, ward, tole, landmark, directions_note, plus_code, lat, lng FROM vendor_branches WHERE vendor_id = ? ORDER BY is_primary DESC", row.vendor_id);
   return c.json({
     deal: {
       ...mapDeal(row),
@@ -471,7 +498,12 @@ app.get("/api/v1/deals/:id", async (c) => {
         label: `${s.slot_date} ${s.starts_at}`, capacity: s.capacity,
         capacityLeft: Math.max(0, s.capacity - s.booked), isPeak: !!s.is_peak, branchId: s.branch_id,
       })),
-      branches,
+      branches: branches.map((b: any) => { const a = { area: b.area ?? undefined, city: b.city,
+        municipality: b.municipality ?? undefined, ward: b.ward ?? undefined, tole: b.tole ?? undefined,
+        landmark: b.landmark ?? undefined, directionsNote: b.directions_note ?? undefined,
+        address: b.address ?? undefined, latitude: b.lat ?? undefined, longitude: b.lng ?? undefined,
+        plusCode: b.plus_code || (b.lat != null && b.lng != null ? encodePlusCode(b.lat, b.lng) : undefined) };
+        return { id: b.id, name: b.name, ...a, formatted: formatNepalAddress(a), directionsUrl: googleDirectionsUrl(a) }; }),
     },
   });
 });
@@ -604,6 +636,76 @@ app.post("/api/v1/auth/otp/verify", requireKind("customer"), async (c) => {
   return c.json({ ok: true, verified: row.channel });
 });
 
+// ------------------------------------------------- customer saved addresses
+// Nepal free-pin: GPS pin + municipality/ward/tole/landmark + Plus Code.
+const addressInput = z.object({
+  label: z.string().trim().min(1).max(40).default("Home"),
+  recipient: z.string().trim().max(80).optional(), mobile: z.string().trim().max(30).optional(),
+  municipality: z.string().trim().max(80).optional(), ward: z.string().trim().max(20).optional(),
+  tole: z.string().trim().max(80).optional(), area: z.string().trim().max(80).optional(),
+  city: z.string().trim().max(80).default("Kathmandu Valley"),
+  landmark: z.string().trim().max(160).optional(), directionsNote: z.string().trim().max(300).optional(),
+  address: z.string().trim().max(300).optional(),
+  lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(),
+  isDefault: z.boolean().optional(),
+});
+const mapAddress = (r: any) => { const a = { label: r.label, recipient: r.recipient ?? undefined,
+  mobile: r.mobile ?? undefined, municipality: r.municipality ?? undefined, ward: r.ward ?? undefined,
+  tole: r.tole ?? undefined, area: r.area ?? undefined, city: r.city, landmark: r.landmark ?? undefined,
+  directionsNote: r.directions_note ?? undefined, address: r.address ?? undefined,
+  latitude: r.lat ?? undefined, longitude: r.lng ?? undefined,
+  plusCode: r.plus_code || (r.lat != null && r.lng != null ? encodePlusCode(r.lat, r.lng) : undefined) };
+  return { id: r.id, ...a, isDefault: !!r.is_default, formatted: formatNepalAddress(a),
+    directionsUrl: googleDirectionsUrl(a) }; };
+app.get("/api/v1/addresses", requireKind("customer"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    "SELECT * FROM customer_addresses WHERE user_id=? ORDER BY is_default DESC, created_at", c.get("session")!.userId);
+  return c.json({ addresses: rows.map(mapAddress) });
+});
+app.post("/api/v1/addresses", requireKind("customer"), async (c) => {
+  const input = await body(c, addressInput); if (isResponse(input)) return input;
+  if (!input.area && !input.tole && !input.landmark && input.lat == null)
+    return c.json({ error: "validation", message: "Add an area/tole, a landmark, or drop a GPS pin" }, 422);
+  const userId = c.get("session")!.userId!, id = newId("adr"), now = nowIso();
+  if (input.isDefault) await run(c.env.DB, "UPDATE customer_addresses SET is_default=0 WHERE user_id=?", userId);
+  await run(c.env.DB, `INSERT INTO customer_addresses (id, user_id, label, recipient, mobile, municipality,
+      ward, tole, area, city, landmark, directions_note, address, lat, lng, plus_code, is_default, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, userId, input.label, input.recipient ?? null, input.mobile ?? null, input.municipality ?? null,
+    input.ward ?? null, input.tole ?? null, input.area ?? null, input.city, input.landmark ?? null,
+    input.directionsNote ?? null, input.address ?? null, input.lat ?? null, input.lng ?? null,
+    input.lat != null && input.lng != null ? encodePlusCode(input.lat, input.lng) : null,
+    input.isDefault ? 1 : 0, now, now);
+  const row = await first<any>(c.env.DB, "SELECT * FROM customer_addresses WHERE id=?", id);
+  return c.json({ ok: true, address: mapAddress(row) }, 201);
+});
+app.patch("/api/v1/addresses/:id", requireKind("customer"), async (c) => {
+  const input = await body(c, addressInput.partial()); if (isResponse(input)) return input;
+  const userId = c.get("session")!.userId!;
+  const r = await first<any>(c.env.DB, "SELECT * FROM customer_addresses WHERE id=? AND user_id=?", c.req.param("id"), userId);
+  if (!r) return c.json({ error: "not_found" }, 404);
+  const lat = input.lat ?? r.lat, lng = input.lng ?? r.lng;
+  if (input.isDefault) await run(c.env.DB, "UPDATE customer_addresses SET is_default=0 WHERE user_id=?", userId);
+  await run(c.env.DB, `UPDATE customer_addresses SET label=?, recipient=?, mobile=?, municipality=?, ward=?,
+      tole=?, area=?, city=?, landmark=?, directions_note=?, address=?, lat=?, lng=?, plus_code=?,
+      is_default=?, updated_at=? WHERE id=?`,
+    input.label ?? r.label, input.recipient ?? r.recipient, input.mobile ?? r.mobile,
+    input.municipality ?? r.municipality, input.ward ?? r.ward, input.tole ?? r.tole,
+    input.area ?? r.area, input.city ?? r.city, input.landmark ?? r.landmark,
+    input.directionsNote ?? r.directions_note, input.address ?? r.address, lat, lng,
+    lat != null && lng != null ? encodePlusCode(lat, lng) : r.plus_code,
+    input.isDefault === undefined ? r.is_default : input.isDefault ? 1 : 0, nowIso(), r.id);
+  const row = await first<any>(c.env.DB, "SELECT * FROM customer_addresses WHERE id=?", r.id);
+  return c.json({ ok: true, address: mapAddress(row) });
+});
+app.delete("/api/v1/addresses/:id", requireKind("customer"), async (c) => {
+  const r = await first<any>(c.env.DB, "SELECT id FROM customer_addresses WHERE id=? AND user_id=?",
+    c.req.param("id"), c.get("session")!.userId);
+  if (!r) return c.json({ error: "not_found" }, 404);
+  await run(c.env.DB, "DELETE FROM customer_addresses WHERE id=?", r.id);
+  return c.json({ ok: true });
+});
+
 // ---------------------------------------------------------------- claims
 const claimCreate = z.object({
   dealId: z.string().min(1),
@@ -614,6 +716,12 @@ const claimCreate = z.object({
   deliveryPartner: z.enum(["pathao", "indrive", "business_rider", "cheapest"]).optional(),
   deliveryDistanceKm: z.number().positive().max(100).optional(),
   deliveryAddress: z.string().trim().min(5).max(300).optional(),
+  deliveryAddressId: z.string().max(128).optional(),
+  deliveryLandmark: z.string().trim().max(160).optional(),
+  deliveryWard: z.string().trim().max(20).optional(),
+  deliveryTole: z.string().trim().max(80).optional(),
+  deliveryLat: z.number().min(-90).max(90).optional(),
+  deliveryLng: z.number().min(-180).max(180).optional(),
   deliverySpeed: z.enum(["standard", "express"]).default("standard"),
   redeemPoints: z.number().int().min(0).max(100000).optional(),
 });
@@ -671,9 +779,20 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     deal.id, userId);
   if (active) return c.json({ error: "conflict", message: "You already have an active claim for this deal" }, 409);
 
-  let delivery: any = null;
+  let delivery: any = null; let savedAddr: any = null;
   if ((input.fulfillment ?? "visit") === "delivery") {
     if (deal.delivery_mode === "visit") return c.json({ error: "validation", message: "This deal is visit-only, delivery is not offered" }, 422);
+    if (input.deliveryAddressId) {
+      savedAddr = await first<any>(c.env.DB, "SELECT * FROM customer_addresses WHERE id=? AND user_id=?",
+        input.deliveryAddressId, userId).catch(() => null);
+      if (!savedAddr) return c.json({ error: "validation", message: "Saved address not found" }, 422);
+      if (!input.deliveryAddress) (input as any).deliveryAddress =
+        formatNepalAddress({ area: savedAddr.area, city: savedAddr.city, municipality: savedAddr.municipality,
+          ward: savedAddr.ward, tole: savedAddr.tole, landmark: savedAddr.landmark,
+          address: savedAddr.address, latitude: savedAddr.lat, longitude: savedAddr.lng, plusCode: savedAddr.plus_code });
+      if (!input.deliveryDistanceKm && savedAddr.lat != null && deal.branch_lat != null)
+        (input as any).deliveryDistanceKm = Math.max(0.1, Math.round(haversineKm(deal.branch_lat, deal.branch_lng, savedAddr.lat, savedAddr.lng) * 10) / 10);
+    }
     if (!input.deliveryAddress || !input.deliveryDistanceKm)
       return c.json({ error: "validation", message: "Delivery address and distance (km) are required" }, 422);
     const settings = await deliverySettings(c.env.DB, deal);
@@ -718,10 +837,15 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
       newId("pts"), userId, -points.pointsUsed, id, now).catch(() => {});
   }
   if (delivery) await run(c.env.DB,
-    `INSERT INTO claim_deliveries (id, claim_id, partner, address, distance_km, speed, fee_paisa, estimate_json, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?)`,
+    `INSERT INTO claim_deliveries (id, claim_id, partner, address, distance_km, speed, fee_paisa, estimate_json, status, created_at, updated_at,
+       address_id, landmark, ward, tole, plus_code, lat, lng)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     newId("dlv"), id, delivery.partner, input.deliveryAddress, input.deliveryDistanceKm,
-    input.deliverySpeed ?? "standard", delivery.feePaisa, JSON.stringify(delivery), now, now);
+    input.deliverySpeed ?? "standard", delivery.feePaisa, JSON.stringify(delivery), now, now,
+    savedAddr?.id ?? null, input.deliveryLandmark ?? savedAddr?.landmark ?? null,
+    input.deliveryWard ?? savedAddr?.ward ?? null, input.deliveryTole ?? savedAddr?.tole ?? null,
+    (input.deliveryLat != null && input.deliveryLng != null ? encodePlusCode(input.deliveryLat, input.deliveryLng) : savedAddr?.plus_code) ?? null,
+    input.deliveryLat ?? savedAddr?.lat ?? null, input.deliveryLng ?? savedAddr?.lng ?? null);
   await run(c.env.DB, "UPDATE deals SET quantity_claimed = quantity_claimed + ?, updated_at = ? WHERE id = ?",
     partySize, now, deal.id);
   if (slot) await run(c.env.DB, "UPDATE deal_slots SET booked = booked + ?, updated_at = ? WHERE id = ?",
@@ -3323,34 +3447,53 @@ app.get("/api/v1/vendor/analytics", requireKind("vendor"), async (c) => {
 });
 app.get("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
   const rows = await all<any>(c.env.DB, "SELECT * FROM vendor_branches WHERE vendor_id=? ORDER BY is_primary DESC, created_at", c.get("session")!.vendorId);
-  return c.json({ branches: rows.map((b) => ({ id: b.id, name: b.name, area: b.area, city: b.city, address: b.address, phone: b.phone, lat: b.lat ?? undefined, lng: b.lng ?? undefined, isPrimary: !!b.is_primary })) });
+  return c.json({ branches: rows.map((b) => { const a = { area: b.area ?? undefined, city: b.city,
+    municipality: b.municipality ?? undefined, ward: b.ward ?? undefined, tole: b.tole ?? undefined,
+    landmark: b.landmark ?? undefined, directionsNote: b.directions_note ?? undefined,
+    address: b.address ?? undefined, latitude: b.lat ?? undefined, longitude: b.lng ?? undefined,
+    plusCode: b.plus_code || (b.lat != null && b.lng != null ? encodePlusCode(b.lat, b.lng) : undefined) };
+    return { id: b.id, name: b.name, phone: b.phone, lat: b.lat ?? undefined, lng: b.lng ?? undefined,
+      ...a, formatted: formatNepalAddress(a), directionsUrl: googleDirectionsUrl(a), isPrimary: !!b.is_primary }; }) });
 });
 app.post("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
   const input = await body(c, z.object({ name: z.string().trim().min(2).max(120), area: z.string().trim().max(80).optional(),
     city: z.string().trim().max(80).default("Kathmandu Valley"), address: z.string().trim().max(300).optional(),
+    municipality: z.string().trim().max(80).optional(), ward: z.string().trim().max(20).optional(),
+    tole: z.string().trim().max(80).optional(), landmark: z.string().trim().max(160).optional(),
+    directionsNote: z.string().trim().max(300).optional(),
     phone: z.string().trim().max(30).optional(),
     lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }));
   if (isResponse(input)) return input;
   const id = newId("brn"), now = nowIso();
-  await run(c.env.DB, `INSERT INTO vendor_branches (id, vendor_id, name, area, city, address, phone, lat, lng, is_primary, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, id, c.get("session")!.vendorId, input.name, input.area ?? null,
-    input.city, input.address ?? null, input.phone ?? null, input.lat ?? null, input.lng ?? null, now, now);
+  await run(c.env.DB, `INSERT INTO vendor_branches (id, vendor_id, name, area, city, address, municipality, ward, tole, landmark, directions_note, plus_code, phone, lat, lng, is_primary, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, id, c.get("session")!.vendorId, input.name, input.area ?? null,
+    input.city, input.address ?? null, input.municipality ?? null, input.ward ?? null, input.tole ?? null,
+    input.landmark ?? null, input.directionsNote ?? null,
+    input.lat != null && input.lng != null ? encodePlusCode(input.lat, input.lng) : null,
+    input.phone ?? null, input.lat ?? null, input.lng ?? null, now, now);
   return c.json({ ok: true, branchId: id }, 201);
 });
 app.patch("/api/v1/vendor/branches/:id", requireKind("vendor"), async (c) => {
   const input = await body(c, z.object({ name: z.string().trim().min(2).max(120).optional(),
     area: z.string().trim().max(80).optional(), city: z.string().trim().max(80).optional(),
     address: z.string().trim().max(300).optional(), phone: z.string().trim().max(30).optional(),
+    municipality: z.string().trim().max(80).optional(), ward: z.string().trim().max(20).optional(),
+    tole: z.string().trim().max(80).optional(), landmark: z.string().trim().max(160).optional(),
+    directionsNote: z.string().trim().max(300).optional(),
     lat: z.number().min(-90).max(90).nullable().optional(),
     lng: z.number().min(-180).max(180).nullable().optional() }));
   if (isResponse(input)) return input;
   const b = await first<any>(c.env.DB, "SELECT * FROM vendor_branches WHERE id=? AND vendor_id=?",
     c.req.param("id"), c.get("session")!.vendorId);
   if (!b) return c.json({ error: "not_found" }, 404);
-  await run(c.env.DB, `UPDATE vendor_branches SET name=?, area=?, city=?, address=?, phone=?, lat=?, lng=?, updated_at=? WHERE id=?`,
+  const newLat = input.lat === undefined ? b.lat : input.lat;
+  const newLng = input.lng === undefined ? b.lng : input.lng;
+  await run(c.env.DB, `UPDATE vendor_branches SET name=?, area=?, city=?, address=?, municipality=?, ward=?, tole=?, landmark=?, directions_note=?, plus_code=?, phone=?, lat=?, lng=?, updated_at=? WHERE id=?`,
     input.name ?? b.name, input.area ?? b.area, input.city ?? b.city, input.address ?? b.address,
-    input.phone ?? b.phone, input.lat === undefined ? b.lat : input.lat,
-    input.lng === undefined ? b.lng : input.lng, nowIso(), b.id);
+    input.municipality ?? b.municipality, input.ward ?? b.ward, input.tole ?? b.tole,
+    input.landmark ?? b.landmark, input.directionsNote ?? b.directions_note,
+    newLat != null && newLng != null ? encodePlusCode(newLat, newLng) : b.plus_code,
+    input.phone ?? b.phone, newLat, newLng, nowIso(), b.id);
   return c.json({ ok: true });
 });
 app.delete("/api/v1/vendor/branches/:id", requireKind("vendor"), async (c) => {
