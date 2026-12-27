@@ -1,18 +1,23 @@
 /**
- * SaveGara design tokens — always-light, trustworthy, Groupon-style.
- * White/soft-grey base, navy text, SaveGara green primary,
+ * SaveGara design tokens — always-light premium marketplace (70% premium, 20% lifestyle, 10% playful).
+ * Professional blue/white base, navy text, SaveGara green primary,
  * orange/gold only for discounts, urgency and the Grab action.
  * Forced light on every device, including phone dark mode:
  * deals are money, and money needs trust.
  */
 export const tokens = {
   color: {
-    bg: "#ffffff",
-    bgSoft: "#f6f7f8",
+    bg: "#f4f7fb",
+    bgSoft: "#eef3f9",
     surface: "#ffffff",
-    border: "#e3e7ea",
-    text: "#14213d", // navy
-    textMuted: "#5b6b7a",
+    border: "#dde5ee",
+    text: "#0f1f3d", // navy
+    textMuted: "#5a6b82",
+    navy: "#0b2a5b",
+    navyDeep: "#071c3f",
+    blue: "#1463d8",
+    blueSoft: "#e8f0fd",
+    sky: "#38b6e8",
     primary: "#0a7a4b", // SaveGara green
     primaryDark: "#075e39",
     primarySoft: "#e6f4ec",
@@ -24,7 +29,7 @@ export const tokens = {
     warningBorder: "#f0d48a",
     successBg: "#e6f4ec",
   },
-  radius: { sm: "8px", md: "12px", lg: "16px", pill: "999px" },
+  radius: { sm: "10px", md: "14px", lg: "20px", pill: "999px" },
   space: { xs: "4px", sm: "8px", md: "16px", lg: "24px", xl: "32px" },
   font: {
     family:
@@ -38,8 +43,8 @@ export const tokens = {
     weightBold: 700,
   },
   shadow: {
-    card: "0 1px 3px rgba(20, 33, 61, 0.08)",
-    raised: "0 4px 16px rgba(20, 33, 61, 0.12)",
+    card: "0 2px 10px rgba(11, 42, 91, 0.07)",
+    raised: "0 14px 34px rgba(11, 42, 91, 0.16)",
   },
 } as const;
 
