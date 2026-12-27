@@ -1107,6 +1107,75 @@ app.get("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
   return c.json({ offers: rows.map((r) => ({ ...mapDeal(r), pausedReason: r.paused_reason })) });
 });
 
+
+// Duplicate offer: paused copy, claimed/price-proof reset, categories copied,
+// future slots copied unbooked. Vendor copies own; Nexus may copy to another vendor.
+const duplicateSchema = z.object({ targetVendorId: z.string().trim().min(1).max(80).optional(),
+  title: z.string().trim().min(3).max(160).optional(), copySlots: z.boolean().default(true) });
+async function duplicateOffer(c: any, source: any, targetVendorId: string, title?: string, copySlots = true) {
+  const target = await first<any>(c.env.DB, "SELECT id,status,business_name FROM vendors WHERE id=? AND deleted_at IS NULL", targetVendorId);
+  if (!target) return null;
+  const id = newId("deal"), now = nowIso();
+  const expires = source.expires_at && Date.parse(source.expires_at) > Date.now() ? source.expires_at : null;
+  await run(c.env.DB, `INSERT INTO deals (id,vendor_id,category_id,title,description,deal_type,status,paused_reason,
+    normal_price_paisa,deal_price_paisa,member_price_paisa,peak_price_paisa,off_peak_price_paisa,quantity_total,quantity_claimed,
+    payment_mode,token_amount_paisa,commission_rate_bps,terms_inclusions,redemption_method,cancellation_policy,photo_keys_json,video_key,
+    branch_ids_json,delivery_mode,delivery_json,bookable,accept_required,plus_early_access_minutes,plus_member_only,starts_at,expires_at,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id,targetVendorId,source.category_id,title ?? `${source.title} (copy)`.slice(0,160),source.description,source.deal_type ?? "discount",
+    "paused","Duplicated draft — review details, price proof and dates, then publish",
+    source.normal_price_paisa,source.deal_price_paisa,source.member_price_paisa,source.peak_price_paisa,source.off_peak_price_paisa,
+    source.quantity_total,0,source.payment_mode,source.token_amount_paisa,source.commission_rate_bps,source.terms_inclusions,
+    source.redemption_method,source.cancellation_policy,source.photo_keys_json,source.video_key,
+    targetVendorId===source.vendor_id ? source.branch_ids_json : null,source.delivery_mode,source.delivery_json,
+    source.bookable,source.accept_required,source.plus_early_access_minutes,source.plus_member_only,null,expires,now,now);
+  const cats = await all<any>(c.env.DB,"SELECT category_id,is_primary FROM deal_categories WHERE deal_id=?",source.id).catch(()=>[]);
+  for (const cat of cats) await run(c.env.DB,
+    "INSERT OR IGNORE INTO deal_categories (deal_id,category_id,is_primary,created_at) VALUES (?,?,?,?)",
+    id,cat.category_id,cat.is_primary,now).catch(()=>{});
+  let slotsCopied=0;
+  if (copySlots) {
+    const slots=await all<any>(c.env.DB,
+      "SELECT * FROM deal_slots WHERE deal_id=? AND slot_date>=date('now') ORDER BY slot_date,starts_at",source.id).catch(()=>[]);
+    for (const sl of slots) { await run(c.env.DB,`INSERT OR IGNORE INTO deal_slots
+      (id,deal_id,branch_id,slot_date,starts_at,ends_at,capacity,booked,is_peak,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,newId("slot"),id,
+      targetVendorId===source.vendor_id ? sl.branch_id : null,sl.slot_date,sl.starts_at,sl.ends_at,sl.capacity,0,sl.is_peak,now,now); slotsCopied++; }
+  }
+  const row=await first<any>(c.env.DB,`${DEAL_SELECT} WHERE d.id=?`,id);
+  return { offer:{...mapDeal(row),pausedReason:row.paused_reason}, sourceOfferId:source.id,
+    targetVendorId, targetVendorName:target.business_name, slotsCopied,
+    note:"Paused copy created. Edit details and re-attest price proof before publishing." };
+}
+app.post("/api/v1/vendor/offers/:id/duplicate", requireKind("vendor"), async (c) => {
+  const input=await body(c,duplicateSchema); if(isResponse(input)) return input;
+  const source=await first<any>(c.env.DB,"SELECT * FROM deals WHERE id=? AND vendor_id=? AND deleted_at IS NULL",
+    c.req.param("id"),c.get("session")!.vendorId);
+  if(!source) return c.json({error:"not_found",message:"Offer not found"},404);
+  const result=await duplicateOffer(c,source,c.get("session")!.vendorId!,input.title,input.copySlots);
+  await activity(c.env.DB,"vendor",c.get("session")!.vendorId!,"deal_duplicated","deal",result!.offer.id,`Duplicated ${source.title}`);
+  return c.json(result,201);
+});
+app.get("/api/v1/nexus/offers", requireKind("nexus"), async (c) => {
+  const rows=await all<any>(c.env.DB,`${DEAL_SELECT} WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 200`);
+  const vendors=await all<any>(c.env.DB,"SELECT id,business_name,status FROM vendors WHERE deleted_at IS NULL ORDER BY business_name");
+  return c.json({offers:rows.map(r=>({...mapDeal(r),pausedReason:r.paused_reason})),
+    vendors:vendors.map(v=>({id:v.id,businessName:v.business_name,status:v.status}))});
+});
+app.post("/api/v1/nexus/offers/:id/duplicate", requireKind("nexus"), async (c) => {
+  const input=await body(c,duplicateSchema); if(isResponse(input)) return input;
+  const source=await first<any>(c.env.DB,"SELECT * FROM deals WHERE id=? AND deleted_at IS NULL",c.req.param("id"));
+  if(!source) return c.json({error:"not_found",message:"Offer not found"},404);
+  const result=await duplicateOffer(c,source,input.targetVendorId ?? source.vendor_id,input.title,input.copySlots);
+  if(!result) return c.json({error:"not_found",message:"Target vendor not found"},404);
+  await run(c.env.DB,`INSERT INTO audit_log (id,actor_kind,actor_id,action,entity_kind,entity_id,vendor_id,reason,details_json,vendor_visible,created_at)
+    VALUES (?,'nexus',?,'offer_duplicated','deal',?,?,?, ?,0,?)`,newId("aud"),c.get("session")!.nexusUserId,
+    result.offer.id,result.targetVendorId,`Duplicated from ${source.id}`,JSON.stringify({sourceOfferId:source.id,sourceVendorId:source.vendor_id}),nowIso());
+  await notify(c.env.DB,"vendor",result.targetVendorId,"offer_duplicated","Offer copied to your portal",
+    `${result.offer.title} is a paused draft — review and publish when ready.`,"deal",result.offer.id);
+  return c.json(result,201);
+});
+
 app.get("/api/v1/vendor/orders", requireKind("vendor"), async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT cl.*, d.title AS deal_title, u.name AS customer_name,
@@ -3444,7 +3513,26 @@ app.get("/api/v1/vendor/analytics", requireKind("vendor"), async (c) => {
   if (offPeak.redeemed < peak.redeemed) recommendations.push("Off-peak is quieter than peak — add an off-peak price to fill empty slots.");
   if (rows.length && redeemed.length / rows.length < 0.5) recommendations.push("Many claims are not redeemed — check slot times, reminders and counter code process.");
   if (repeatCustomers) recommendations.push(`${repeatCustomers} repeat customer(s) — a Plus member price can lock them in.`);
+  const ktmDate=(iso:string)=>new Date(Date.parse(iso)+(5*60+45)*60_000).toISOString().slice(0,10);
+  const series=(count:number,stepDays:number,label:(d:Date)=>string)=>{
+    const out:any[]=[]; const today=new Date(Date.now()+(5*60+45)*60_000);
+    for(let i=count-1;i>=0;i--){const end=new Date(today);end.setUTCDate(end.getUTCDate()-i*stepDays);
+      const start=new Date(end);start.setUTCDate(start.getUTCDate()-(stepDays-1));
+      const a=start.toISOString().slice(0,10),b=end.toISOString().slice(0,10);
+      const rowsIn=redeemed.filter(r=>{const d=ktmDate(r.redeemed_at??r.created_at);return d>=a&&d<=b;});
+      out.push({label:label(end),from:a,to:b,redeemed:rowsIn.length,salesPaisa:rowsIn.reduce((x,r)=>x+amount(r),0)});}
+    return out;};
+  const daily=series(14,1,d=>d.toISOString().slice(5,10));
+  const weekly=series(8,7,d=>d.toISOString().slice(5,10));
+  const monthly=series(6,30,d=>d.toISOString().slice(0,7));
+  const totalSales=redeemed.reduce((x,r)=>x+amount(r),0);
+  const bestSellers=[...byOffer].sort((a:any,b:any)=>b.salesPaisa-a.salesPaisa)
+    .map((o:any)=>({...o,sharePct:totalSales?Math.round(o.salesPaisa/totalSales*100):0}));
+  const trend=(rows:any[])=>{const cur=rows.at(-1)?.salesPaisa??0,prev=rows.at(-2)?.salesPaisa??0;
+    return {currentPaisa:cur,previousPaisa:prev,changePct:prev?Math.round((cur-prev)/prev*100):null};};
   return c.json({
+    daily,weekly,monthly,bestSellers,
+    trends:{daily:trend(daily),weekly:trend(weekly),monthly:trend(monthly)},
     periods: { today: period(1), week: last7, month: period(30), quarter: period(90), year: period(365),
       total: { redeemed: redeemed.length, salesPaisa: redeemed.reduce((s, r) => s + amount(r), 0) } },
     growthWeekPct: prev7rows.length ? Math.round(((last7.redeemed - prev7rows.length) / prev7rows.length) * 100) : null,
