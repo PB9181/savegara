@@ -174,7 +174,7 @@ function Today() {
   </>;
 }
 
-const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", photoUrls: "", videoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: false, acceptRequired: false };
+const emptyOffer = { title: "", categorySlug: "spa", description: "", normal: "", deal: "", quantity: "20", paymentMode: "token", token: "500", terms: "", redemption: "", expires: "", photoUrl: "", photoUrls: "", videoUrl: "", deliveryMode: "visit", deliveryAreas: "", memberPrice: "", plusOnly: false, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: false, acceptRequired: false, extraCategories: "", dealType: "discount" };
 
 function Offers() {
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
@@ -201,12 +201,14 @@ function Offers() {
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
       quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
-      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", photoUrls: ((o as any).photoUrls ?? []).join("\n"), videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired });
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", photoUrls: ((o as any).photoUrls ?? []).join("\n"), videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired, extraCategories: ((o as any).categories ?? []).filter((x: string) => x !== o.category).join(", "), dealType: (o as any).dealType ?? "discount" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function save(publish: boolean) {
     setError(""); setMsg("");
-    const body = { title: f.title, categorySlug: f.categorySlug, description: f.description || undefined,
+    const body = { title: f.title, categorySlug: f.categorySlug,
+      categorySlugs: [f.categorySlug, ...f.extraCategories.split(",").map((x) => x.trim()).filter(Boolean)],
+      dealType: f.dealType, description: f.description || undefined,
       normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(f.deal),
       quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
@@ -242,9 +244,15 @@ function Offers() {
         <label>Title<input required value={f.title} onChange={set("title")} placeholder="Post-trekking massage in Thamel" /></label>
         <Copywriter form={f} apply={(v) => setF({ ...f, title: v.title, description: v.description, terms: v.terms, redemption: v.redemption })} />
         <div className="pt-row">
-          <label>Category<select value={f.categorySlug} onChange={set("categorySlug")}>{CATEGORIES.filter((c) => c.slug !== "all").map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></label>
+          <label>Main category<select value={f.categorySlug} onChange={set("categorySlug")}>{CATEGORIES.filter((c) => c.slug !== "all").map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></label>
+          <label>Deal type<select value={f.dealType} onChange={set("dealType")}>
+            <option value="discount">Discount</option><option value="flash_sale">⚡ Flash sale</option>
+            <option value="last_minute">Last-minute</option><option value="coupon">Coupon</option>
+            <option value="bundle">Bundle</option></select></label>
           <label>Quantity total<input required type="number" min="1" value={f.quantity} onChange={set("quantity")} /></label>
         </div>
+        <label>Also list in categories (slugs, comma separated — e.g. beauty, lifestyle)
+          <input value={f.extraCategories} onChange={set("extraCategories")} placeholder="beauty, lifestyle" /></label>
         <div className="pt-row">
           <label>Normal price (NPR)<input required type="number" min="1" value={f.normal} onChange={set("normal")} /></label>
           <label>Deal price (NPR)<input required type="number" min="1" value={f.deal} onChange={set("deal")} /></label>

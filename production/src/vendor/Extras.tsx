@@ -90,7 +90,7 @@ export function BusinessExtras() {
   const reviews = useLoad<any>("/vendor/reviews");
   const cashback = useLoad<any>("/vendor/cashback");
   const audit = useLoad<any>("/vendor/audit");
-  const [branch, setBranch] = useState({ name: "", area: "", address: "" });
+  const [branch, setBranch] = useState({ name: "", area: "", address: "", lat: "", lng: "" });
   const [member, setMember] = useState({ name: "", email: "", password: "", role: "staff" });
   const [keyName, setKeyName] = useState("");
   const deliveries = useLoad<any>("/vendor/webhook-deliveries");
@@ -103,7 +103,14 @@ export function BusinessExtras() {
   return <>
     {msg && <p className="pt-ok">{msg}</p>}
     <section className="pt-card"><h2>Branches</h2>
+      <p className="pt-muted">Add latitude/longitude so your deals appear in Nearby search. Tip: open Google Maps, long-press your shop, copy the coordinates.</p>
       {branches.data?.branches.map((b: any) => <p key={b.id}><strong>{b.name}</strong> · {b.area ?? ""} {b.city}
+        {b.lat != null ? ` · 📍 ${b.lat}, ${b.lng}` : " · ⚠ no coordinates (hidden from Nearby)"}
+        <button className="pt-btn-ghost" onClick={() => {
+          const v = window.prompt("Coordinates lat,lng (e.g. 27.7154,85.3123)", b.lat != null ? `${b.lat},${b.lng}` : "");
+          if (!v) return; const [lat, lng] = v.split(",").map((x) => parseFloat(x));
+          void act(async () => { await api(`/vendor/branches/${b.id}`, { method: "PATCH", body: JSON.stringify({ lat, lng }) }); branches.reload(); }, "Coordinates saved ✓ Nearby now includes this branch");
+        }}>Set coordinates</button>
         {b.isPrimary ? " · primary" : <> <button className="pt-btn-ghost" onClick={() => act(async () => {
           await api(`/vendor/branches/${b.id}`, { method: "DELETE" }); branches.reload(); }, "Branch deleted")}>Delete</button></>}</p>)}
       <div className="pt-form">
@@ -112,9 +119,16 @@ export function BusinessExtras() {
           <label>Area<input value={branch.area} onChange={(e) => setBranch({ ...branch, area: e.target.value })} /></label>
         </div>
         <label>Address<input value={branch.address} onChange={(e) => setBranch({ ...branch, address: e.target.value })} /></label>
+        <div className="pt-row">
+          <label>Latitude<input type="number" step="any" value={branch.lat} onChange={(e) => setBranch({ ...branch, lat: e.target.value })} placeholder="27.7154" /></label>
+          <label>Longitude<input type="number" step="any" value={branch.lng} onChange={(e) => setBranch({ ...branch, lng: e.target.value })} placeholder="85.3123" /></label>
+        </div>
         <button className="pt-btn" onClick={() => act(async () => {
-          await post("/vendor/branches", { ...branch, city: "Kathmandu Valley" });
-          setBranch({ name: "", area: "", address: "" }); branches.reload();
+          await post("/vendor/branches", { name: branch.name, area: branch.area, address: branch.address,
+            city: "Kathmandu Valley",
+            lat: branch.lat ? parseFloat(branch.lat) : undefined,
+            lng: branch.lng ? parseFloat(branch.lng) : undefined });
+          setBranch({ name: "", area: "", address: "", lat: "", lng: "" }); branches.reload();
         }, "Branch added ✓")}>Add branch</button>
       </div>
     </section>
