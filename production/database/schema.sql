@@ -53,6 +53,7 @@ CREATE TABLE sessions (
 -- -------------------------------------------------------------- vendors
 CREATE TABLE vendors (
   id              TEXT PRIMARY KEY,
+  vendor_number   INTEGER UNIQUE,          -- registry no. SG-V-0001, assigned at signup, never reused
   business_name   TEXT NOT NULL,
   slug            TEXT UNIQUE,
   owner_name      TEXT,
@@ -80,6 +81,8 @@ CREATE TABLE vendors (
   updated_at      TEXT NOT NULL,
   deleted_at      TEXT
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vendors_number ON vendors(vendor_number);
 
 CREATE TABLE vendor_branches (
   id          TEXT PRIMARY KEY,

@@ -21,8 +21,8 @@ INSERT OR IGNORE INTO nexus_users (id, name, email, password_hash, role, created
    'pbkdf2$100000$230d6e2f6111a539eefcd416b80d52c1$4c3219c75011649df5ab357a47954f2cc2731bef1fb7f0124d54ee980a6daef9',
    'nexus_super_admin', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
-INSERT OR IGNORE INTO vendors (id, business_name, slug, owner_name, email, mobile, category, status, created_at, updated_at) VALUES
-  ('demo_vendor', '[DEMO] Thamel Spa', 'demo-thamel-spa', 'Demo Owner',
+INSERT OR IGNORE INTO vendors (id, vendor_number, business_name, slug, owner_name, email, mobile, category, status, created_at, updated_at) VALUES
+  ('demo_vendor', 1, '[DEMO] Thamel Spa', 'demo-thamel-spa', 'Demo Owner',
    'demo-vendor@savegara.local', '9811111111', 'spa', 'active',
    '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
