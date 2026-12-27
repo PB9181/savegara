@@ -89,7 +89,8 @@ describe("vendor improvements", () => {
     const css = read("src/shared/portal.css");
     expect(vendorApp).toContain("pt-notifications");
     expect(vendorApp).toContain("⧉ Duplicate");
-    expect(vendorApp).toContain("Photos, video, delivery & Plus options");
+    expect(vendorApp).toContain("Video, delivery & Plus options");
+    expect(vendorApp).toContain("Offer photos");
     expect(vendorApp).toContain("Branches, staff, API, reviews & cashback");
     expect(extras).not.toContain("Nexus actions on your account");
     expect(extras).not.toContain('"/vendor/audit"');
