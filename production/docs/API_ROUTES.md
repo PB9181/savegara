@@ -322,3 +322,34 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - `GET /nexus/offers`; `POST /nexus/offers/:id/duplicate {targetVendorId?,title?,copySlots?}` — Nexus copy to same/another vendor, paused draft, vendor notified, Nexus audit.
 - `GET /vendor/analytics` also returns `daily[14]`, `weekly[8]`, `monthly[6]`, `bestSellers[]` with share, and `trends`.
 - Vendor Business UI no longer shows Nexus audit; audit remains in Nexus.
+
+## Booking journey + Money (27 Dec 2026, migration 011)
+- One dynamic stage everywhere (`stage` + `stageLabel` on claims/orders):
+  `awaiting_acceptance → confirmed → checked_in → redeemed`, endings
+  `cancelled|no_show|expired|disputed`. Stored claim status unchanged;
+  `checked_in_at` adds the optional arrived step. Most bookings need only
+  accept (when the offer requires it) + one scan.
+- `GET /vendor/orders?stage=action|awaiting_acceptance|confirmed|checked_in|redeemed|cancelled|all&search=&limit=&offset=`
+  — action-first then slot time, server search/pagination (max 100/page),
+  `counts` per stage for queue tabs. Scales to hundreds/day.
+- `POST /vendor/orders/check-in {claimCode}` and `POST /vendor/orders/:id/check-in`
+  — idempotent, customer notified. `POST /vendor/orders/redeem {claimCode}`
+  accepts typed code or `SAVEGARA:` QR payload, atomic single-redeem
+  (double scan = 409), auto-releases held payout + notifies/emails/webhooks.
+  Vendor UI adds camera QR scan (BarcodeDetector where supported; typed
+  code always works).
+- `POST /vendor/orders/bulk-accept {ids[≤100]}` — busy-day accept, each
+  customer notified. `POST /vendor/orders/:id/no-show {note?}` — confirmed,
+  not checked-in only; held money stays held and Nexus is notified to
+  decide refund/forfeit (no automatic split yet).
+- `GET /claims/:id/timeline` — customer, their vendor, or Nexus only;
+  `booking_events` records requested/confirmed/accepted/declined/
+  checked-in/redeemed/cancelled/no-show/payout-paid/refunded with actor.
+  Communication stays: in-app notifications + claim emails + private
+  claim messages + vendor webhooks; Nexus only sees exceptions
+  (refund due, no-show held money, guarantee cases).
+- `GET /vendor/money` — purpose + `summary` (held / ready to pay out /
+  paid out / refund due+refunded / commission / redeemed sales / collected
+  at venue), `payoutDestination` with next action, 4-step `flow`, ledger
+  with deal/code/method/reference. Money = only cash through SaveGara;
+  Sales = total revenue incl. venue cash.
