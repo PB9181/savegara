@@ -157,3 +157,9 @@ production/
 Each step is tested in practice with real accounts before moving on.
 
 Vendor agreement (growth-first, no binding period, draft for Nepal lawyer review): `docs/VENDOR_AGREEMENT.md`, version in `src/shared/vendor-contract.ts`. Portal shows one-page summary + full agreement with PDF downloads (`public/contracts/`) and digital sign (tick sections + signer; version/hash/date recorded, Nexus shows signer/date). Parity audit: `docs/PARITY_AUDIT_2026-12-27.md`.
+
+Parity batch 1 (27 Dec 2026): vendor slot creation UI, accept/decline
+bookings, private customer↔vendor claim messaging, Wallet QR + vendor QR
+poster (printable PNG, `/?deal=<id>` deep link), live countdowns, richer
+customer filters, Nexus payout mark-paid with method/reference. No D1
+migration needed (slots/messages/declined columns already in schema).
