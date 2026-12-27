@@ -3,8 +3,9 @@ import { api, post, npr, when, type Notification } from "../shared/portal-api";
 import { AccountSecurity, AnalyticsApi, Crm, Support } from "./Extras";
 import { PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
 import { NexusBatch2, PayoutDetailsButton } from "./Batch2";
+import { DevQa } from "./DevQa";
 
-type Tab = "overview" | "vendors" | "crm" | "money" | "rewards" | "analytics" | "support" | "account";
+type Tab = "overview" | "vendors" | "crm" | "money" | "rewards" | "analytics" | "support" | "dev" | "account";
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
@@ -25,9 +26,9 @@ export default function App() {
       </header>
       <p className="pt-muted">Vendors operate. The platform governs. Automation handles repetitive work. Nexus Admin handles exceptions.</p>
       <nav className="pt-tabs" aria-label="Nexus">
-        {(["overview", "vendors", "crm", "money", "rewards", "analytics", "support", "account"] as Tab[]).map((t) => (
+        {(["overview", "vendors", "crm", "money", "rewards", "analytics", "support", "dev", "account"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ overview: "Overview", vendors: "Vendors", crm: "CRM + Takeover", money: "Money / payouts", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee", account: "Account" }[t]}
+            {{ overview: "Overview", vendors: "Vendors", crm: "CRM + Takeover", money: "Money / payouts", rewards: "Plus & Rewards", analytics: "Analytics / API", support: "Support / Guarantee", dev: "Dev / QA", account: "Account" }[t]}
           </button>))}
       </nav>
       {tab === "overview" && <Overview />}
@@ -37,6 +38,7 @@ export default function App() {
       {tab === "crm" && <Crm />}
       {tab === "analytics" && <AnalyticsApi />}
       {tab === "support" && <Support />}
+      {tab === "dev" && <DevQa />}
       {tab === "account" && <AccountSecurity />}
     </main>
   );

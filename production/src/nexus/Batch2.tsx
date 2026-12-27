@@ -50,11 +50,13 @@ export function NexusBatch2() {
         </div>
       </article>)}</div> : <p className="pt-empty">No price-proof attestations yet.</p>}
     </section>
-    <section className="pt-card"><h2>Export CSV</h2>
+    <section className="pt-card"><h2>Export CSV / PDF</h2>
       <div className="pt-flex">
         <a className="pt-btn-ghost" href="/api/v1/nexus/export/vendors.csv">Vendors CSV</a>
         <a className="pt-btn-ghost" href="/api/v1/nexus/export/claims.csv">Claims CSV</a>
         <a className="pt-btn-ghost" href="/api/v1/nexus/export/payouts.csv">Payouts CSV</a>
+        <a className="pt-btn-ghost" href="/api/v1/nexus/export/claims.pdf">Claims PDF</a>
+        <a className="pt-btn-ghost" href="/api/v1/nexus/export/payouts.pdf">Payouts PDF</a>
       </div>
       <p className="pt-muted">Payout account numbers are never in CSV — masked only. Full details open per-vendor in Money, audited.</p>
     </section>
