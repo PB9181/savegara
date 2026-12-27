@@ -130,6 +130,15 @@ export function AnalyticsApi() {
           ["Open tickets", f.open_tickets], ["Open guarantees", f.open_guarantees]].map(([label, v]: any) => (
           <div className="pt-kpi" key={label}><b>{v}</b><span>{label}</span></div>))}
       </div>}
+      {analytics.data?.revenue && <div className="pt-grid">
+        {[["Gross paid via SaveGara", npr(analytics.data.revenue.grossPaidPaisa)],
+          ["Commission", npr(analytics.data.revenue.commissionPaisa)],
+          ["Vendor payable", npr(analytics.data.revenue.vendorPayablePaisa)],
+          ["Refunds due", npr(analytics.data.revenue.refundsDuePaisa)]].map(([label, v]: any) => (
+          <div className="pt-kpi" key={label}><b>{v}</b><span>{label}</span></div>))}
+      </div>}
+      {analytics.data?.popularDeals?.length > 0 && <><h3>Popular deals</h3>
+        {analytics.data.popularDeals.map((d: any) => <p key={d.id} className="pt-muted">{d.title} · {d.vendorName} · {d.claimed} claimed · {d.saved} saved · {d.redeemed} redeemed</p>)}</>}
       {analytics.data?.daily.length > 0 && <table className="pt-table"><thead><tr><th>Day</th><th>Claims</th><th>Redeemed</th><th>Commission</th></tr></thead>
         <tbody>{analytics.data.daily.map((d: any) => <tr key={d.day}><td>{d.day}</td><td>{d.claims}</td><td>{d.redeemed ?? 0}</td><td>{npr(d.commission)}</td></tr>)}</tbody></table>}
       {analytics.data?.topVendors.length > 0 && <><h3>Top vendors</h3>
