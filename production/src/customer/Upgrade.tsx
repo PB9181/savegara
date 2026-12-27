@@ -34,13 +34,20 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
   const [, setUnlocated] = useState(0);
   const [unlocatedDeals, setUnlocatedDeals] = useState<Deal[]>([]);
   const [msg, setMsg] = useState("");
+  const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     fetchLocationPresets().then((r) => setPresets(r.presets)).catch(() => {});
-    void search(null, "thamel"); // show something immediately, no dead end
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Radius/area/GPS changes detect offers automatically — no extra tap.
+  // Debounced so typing a custom radius does not fire per keystroke.
+  useEffect(() => {
+    const t = window.setTimeout(() => { void search(coords, preset); }, 350);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [radiusState, preset, coords]);
 
   const search = async (useCoords: { lat: number; lng: number } | null, presetId: string) => {
     setBusy(true); setMsg("");
@@ -50,8 +57,11 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
         ? { ...useCoords, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
         : { preset: presetId, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
       setDeals(result.deals); setUnlocated(result.unlocatedLiveDeals); setUnlocatedDeals(result.unlocatedDeals ?? []);
-      if (!result.deals.length)
-        setMsg("No located deals inside that radius yet — try a bigger radius or another area.");
+      const where = useCoords ? "your GPS location" : (result.centre?.label ?? presetId);
+      setStatus(result.deals.length
+        ? `✓ ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"} within ${r} ${rUnit === "mi" ? "miles" : "km"} of ${where}`
+        : `No deals with a map pin within ${r} ${rUnit === "mi" ? "miles" : "km"} of ${where} — widen the radius or pick another area.`);
+      if (!result.deals.length) setMsg("");
     } catch (e) {
       setDeals([]); setMsg(e instanceof Error ? e.message : "Nearby search failed.");
     } finally { setBusy(false); }
@@ -63,7 +73,7 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const c = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setCoords(c); void search(c, preset);
+        setCoords(c); // radius effect auto-searches from GPS
       },
       () => { setBusy(false); setMsg("Location permission denied — no problem, pick an area below instead."); },
       { timeout: 10000 },
@@ -122,6 +132,8 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
           onChange={(e) => setRadiusState((s) => ({ ...s, custom: e.target.value }))}
           aria-label={`Custom radius in ${unit}`} />
       </div>
+      {busy && <p className="sg-muted" role="status">Checking deals inside your radius…</p>}
+      {!busy && status && <p className="sg-nearby-status" role="status">{status}</p>}
       {msg && <p className="sg-muted" role="status">{msg}</p>}
       {deals && deals.length > 0 && (
         <>
@@ -157,7 +169,7 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
       )}
       {unlocatedDeals.length > 0 && (
         <>
-          <h2>Also live — pin not added yet</h2>
+          <h2>Also live — no map pin yet (not radius-checked)</h2>
           <p className="sg-muted">These vendors have not dropped a GPS pin yet, so no distance
             is shown (never guessed). Area, landmark and directions still work.</p>
           <div className="sg-deal-grid">

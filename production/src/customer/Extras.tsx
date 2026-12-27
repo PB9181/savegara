@@ -52,7 +52,7 @@ export function Community({ user, onNeedAuth }: { user: Customer | null; onNeedA
   const load = useCallback(() => { apiGet<any>("/community").then((d) => setItems(d.community)).catch(() => setItems([])); }, []);
   useEffect(load, [load]);
   return (
-    <section className="sg-panel">
+    <section className="sg-panel sg-community">
       <h2>👀 Community spotted deals</h2>
       <p className="sg-muted">Real deals spotted by customers, checked by Nexus before showing. Vote for the best.</p>
       {items.length === 0 ? <p className="sg-muted">None approved yet — spot one below.</p> :

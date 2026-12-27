@@ -1259,3 +1259,39 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-deal-media { aspect-ratio: 4/3; }
   .sg-featured-media { aspect-ratio: 4/3; min-height: 0; }
 }
+
+/* ---------- mobile declutter pass (27 Dec 2026, Silver) ----------
+   Customers first: one punch line, no Today card, no Community/Why/
+   Never-miss sections, Plus info only inside its page, compact
+   collections. Desktop keeps everything. */
+.sg-nearby-status { font-weight: 650; color: var(--sg-brand); background: #F5F3FA;
+  border: 1px solid var(--sg-border); border-radius: 12px; padding: 10px 14px; }
+@media (max-width: 760px) {
+  /* Hero: punch line only — no Today/How/Plus cards, no trust chips. */
+  .sg-hero-visual { display: none; }
+  .sg-trust-chips { display: none; }
+  .sg-hero p.sg-hero-sub { -webkit-line-clamp: 1; font-size: 15px; }
+
+  /* Collections: small 2-up tiles that fit, no description text. */
+  .sg-collections { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .sg-collection { min-height: 76px; padding: 12px 14px; border-radius: 14px; gap: 2px; }
+  .sg-collection span { display: none; }
+  .sg-collection strong { font-size: 16px; max-width: 78%; }
+  .sg-collection small { font-size: 10px; }
+  .sg-collection::after { font-size: 22px; right: 10px; top: 10px; width: 38px; height: 38px; }
+
+  /* Today's best steals: drop the live-offer explanation line. */
+  .sg-deals-sub > span { display: none; }
+  .sg-deals-sub { margin: 0; }
+
+  /* Plus: button only on mobile; details live inside Rewards & Plus. */
+  .sg-plus-band h2, .sg-plus-band p { display: none; }
+  .sg-plus-band { padding: 14px 16px; }
+  .sg-plus-band .sg-btn-primary { width: 100%; min-height: 50px; font-size: 16px; }
+
+  /* Sections removed on mobile/app for now. */
+  .sg-community { display: none; }
+  .sg-why { display: none; }
+  .sg-footer-alerts-col { display: none; }
+  .sg-footer-grid > div:first-child { grid-column: 1 / -1; }
+}

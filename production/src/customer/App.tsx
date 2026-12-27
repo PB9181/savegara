@@ -430,9 +430,7 @@ export default function App() {
                 <p className="sg-eyebrow"><i aria-hidden /> Live in Kathmandu Valley</p>
                 <h1>Great days out,<br /><span className="sg-hero-accent">for less. Save gara!</span></h1>
                 <p className="sg-hero-sub">
-                  {(result?.totalLive ?? 0) > 3
-                    ? "Empty chairs, quiet tables and unsold slots — filled today, for less. Dental, health, food, spa, stays and more, with verified codes and a Purchase Guarantee."
-                    : "We're onboarding Kathmandu Valley vendors now. Every deal below is a real vendor offer with a verified code and Purchase Guarantee — more categories land as vendors join."}
+                  Real deals near you — grab, show your code, save.
                 </p>
                 <label className="sg-search">
                   <span aria-hidden>🔍</span>
@@ -618,9 +616,9 @@ export default function App() {
                   : category !== "all"
                     ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
                     : "Today's best steals"}</h2>
-                <p className="sg-section-sub">{result === null ? "Loading live deals…"
-                  : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}
-                  {category !== "all" && <> · <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button></>}</p>
+                <p className="sg-section-sub sg-deals-sub"><span>{result === null ? "Loading live deals…"
+                  : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}</span>
+                  {category !== "all" && <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button>}</p>
               </div>
               {tab === "home" && (
               <button type="button" className="sg-view-all"
@@ -757,7 +755,7 @@ export default function App() {
               NPR 2,499/year. Normal deals never need a subscription.
             </p>
             <button className="sg-btn-primary" onClick={() => setTab("rewards")}>
-              See Plus &amp; Rewards
+              ⭐ SaveGara Plus — see benefits
             </button>
           </section></Reveal>
           <Community user={user} onNeedAuth={() => setTab("profile")} />
@@ -916,7 +914,7 @@ export default function App() {
                 <button onClick={() => setTab("categories")}>Categories</button>
               </nav>
             </div>
-            <div>
+            <div className="sg-footer-alerts-col">
               <h3>Never miss a steal</h3>
               <p>Set keyword &amp; price alerts in your account and we will surface
                 matching deals — no spam, normal deals never need a subscription.</p>

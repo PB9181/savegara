@@ -155,7 +155,7 @@ export function LandingInfo({ onVendor, onPlus, onCategory }: {
     ["Can my business join?", "Yes — vendors run their own portal (offers, bookings, money, analytics). Nexus governs quality and exceptions. Listing is free; commission only where money passes through SaveGara."],
   ];
   return <>
-    <section className="sg-panel">
+    <section className="sg-panel sg-why">
       <h2>Why SaveGara</h2>
       <div className="sg-why-grid">
         <div><strong>🪑 Empty chairs, filled today</strong><p>Last-minute slots, quiet tables and unsold capacity — for less, in Kathmandu Valley first.</p></div>
