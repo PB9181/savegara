@@ -221,3 +221,6 @@ button { font: inherit; cursor: pointer; }
 .pt-money-flow span{color:var(--sg-text-muted)}
 .pt-table-wrap{overflow-x:auto}
 @media(max-width:640px){.pt-money-flow li{grid-template-columns:1fr}.pt-journey li{padding-right:9px}}
+.pt-booking-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;margin:0 0 10px}
+.pt-booking-filters label{display:grid;gap:5px;font-weight:650;font-size:14px}
+.pt-booking-filters input,.pt-booking-filters select{font:inherit;padding:11px 13px;border:1.5px solid var(--sg-border);border-radius:var(--sg-radius-md);width:100%;min-height:44px;background:#fff}
