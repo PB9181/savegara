@@ -187,12 +187,14 @@ export function BusinessDetails({ me, reload }: { me: any; reload: () => void })
         <button className="pt-btn" disabled={!docFile || busy} onClick={uploadDoc}>Upload document</button>
       </div>
     </section>
-    <section className="pt-card"><h2>Export CSV</h2>
+    <section className="pt-card"><h2>Export CSV / PDF</h2>
       <p className="pt-muted">Your own data, for Excel/accounting.</p>
       <div className="pt-flex">
         <a className="pt-btn-ghost" href="/api/v1/vendor/export/orders.csv">Orders CSV</a>
         <a className="pt-btn-ghost" href="/api/v1/vendor/export/offers.csv">Offers CSV</a>
         <a className="pt-btn-ghost" href="/api/v1/vendor/export/money.csv">Money CSV</a>
+        <a className="pt-btn-ghost" href="/api/v1/vendor/export/orders.pdf">Orders PDF</a>
+        <a className="pt-btn-ghost" href="/api/v1/vendor/export/money.pdf">Money PDF</a>
       </div>
     </section>
   </>;

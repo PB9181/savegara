@@ -93,6 +93,8 @@ export function BusinessExtras() {
   const [branch, setBranch] = useState({ name: "", area: "", address: "" });
   const [member, setMember] = useState({ name: "", email: "", password: "", role: "staff" });
   const [keyName, setKeyName] = useState("");
+  const deliveries = useLoad<any>("/vendor/webhook-deliveries");
+  const [hookUrl, setHookUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [msg, setMsg] = useState("");
   const act = async (fn: () => Promise<any>, done: string) => {
@@ -146,6 +148,28 @@ export function BusinessExtras() {
           setSecret(r.apiKey); setKeyName(""); keys.reload();
         }, "API key created — copy it now")}>Create key</button>
       </div>
+      <h3>Webhooks</h3>
+      <p className="pt-muted">Events POST to your https URL, signed
+        (x-savegara-signature). Failures retry automatically with backoff;
+        retry manually below. Events: claim_new, claim_accepted,
+        claim_declined, claim_redeemed, payout_released.</p>
+      {keys.data?.webhooks.map((w: any) => <p key={w.id}>{w.url} · {(w.events ?? []).join(", ")} · {w.status}</p>)}
+      <div className="pt-row">
+        <input value={hookUrl} onChange={(e) => setHookUrl(e.target.value)} placeholder="https://your-pos.example/savegara" />
+        <button className="pt-btn" onClick={() => act(async () => {
+          const r = await post<any>("/vendor/webhooks", { url: hookUrl,
+            events: ["claim_new", "claim_accepted", "claim_declined", "claim_redeemed", "payout_released"] });
+          setSecret(r.signingSecret); setHookUrl(""); keys.reload();
+        }, "Webhook created — copy the signing secret now")}>Add webhook</button>
+      </div>
+      {deliveries.data?.note && <p className="pt-muted">{deliveries.data.note}</p>}
+      {deliveries.data?.deliveries?.slice(0, 10).map((d: any) => (
+        <p key={d.id} className="pt-muted">{d.event} · {d.status} · attempts {d.attempts}
+          {d.lastError ? ` · ${d.lastError}` : ""}{d.nextRetryAt ? ` · next retry ${when(d.nextRetryAt)}` : ""}
+          {d.status !== "delivered" && <> <button className="pt-btn-ghost" onClick={() => act(async () => {
+            await post(`/vendor/webhook-deliveries/${d.id}/retry`, {}); deliveries.reload();
+          }, "Retry sent — check status")}>Retry now</button></>}</p>
+      ))}
     </section>
     <section className="pt-card"><h2>Reviews</h2>
       {reviews.data?.reviews.length ? reviews.data.reviews.map((r: any) => (
