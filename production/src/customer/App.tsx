@@ -72,8 +72,11 @@ export default function App() {
   const goVendor = () => { window.location.href = "/vendor"; };
   const goNexus = () => { window.location.href = "/nexus"; };
   const [tab, setTab] = useState<Tab>("home");
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("all");
+  const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("search") ?? "");
+  const [category, setCategory] = useState(() => {
+    const slug = new URLSearchParams(window.location.search).get("category") ?? "all";
+    return CATEGORIES.some((c) => c.slug === slug) ? slug : "all";
+  });
   const [sort, setSort] = useState<(typeof QUICK_FILTERS)[number]["id"]>("trending");
   const [deliveryOnly, setDeliveryOnly] = useState(false);
   const [plusOnly, setPlusOnly] = useState(false);
@@ -801,6 +804,56 @@ function OtpVerify({
   );
 }
 
+function DealMedia({ deal }: { deal: Deal }) {
+  const photos = deal.photoUrls?.length ? deal.photoUrls : [deal.photoUrl || deal.imageUrl].filter(Boolean) as string[];
+  const [active, setActive] = useState(0);
+  const video = deal.videoUrl;
+  const yt = video?.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/)?.[1];
+  const vimeo = video?.match(/vimeo\.com\/(\d+)/)?.[1];
+  useEffect(() => {
+    // Share/SEO: title + description follow the open deal.
+    const prevTitle = document.title;
+    document.title = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} | SaveGara`;
+    const meta = document.querySelector('meta[name="description"]');
+    const prevDesc = meta?.getAttribute("content") ?? "";
+    meta?.setAttribute("content", `${deal.title} at ${deal.vendorName}${deal.area ? `, ${deal.area}` : ""}: ${formatNpr(deal.dealPricePaisa)} instead of ${formatNpr(deal.normalPricePaisa)} on SaveGara.`);
+    return () => { document.title = prevTitle; meta?.setAttribute("content", prevDesc); };
+  }, [deal.id]);
+  return <>
+    {photos[active] && <img src={photos[active]} alt={deal.title} style={{ width: "100%", maxHeight: 280, objectFit: "cover", borderRadius: 16, marginBottom: 8 }} />}
+    {photos.length > 1 && <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+      {photos.map((u, i) => <button key={u} onClick={() => setActive(i)} aria-label={`Photo ${i + 1}`}
+        style={{ padding: 0, border: i === active ? "2px solid #0a7a4b" : "1px solid #d9e2dc", borderRadius: 10, background: "none", cursor: "pointer" }}>
+        <img src={u} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8, display: "block" }} /></button>)}
+    </div>}
+    {yt && <iframe title={`${deal.title} video`} src={`https://www.youtube-nocookie.com/embed/${yt}`}
+      style={{ width: "100%", aspectRatio: "16/9", border: 0, borderRadius: 16, marginBottom: 12 }}
+      allow="accelerometer; encrypted-media; picture-in-picture" allowFullScreen loading="lazy" />}
+    {vimeo && <iframe title={`${deal.title} video`} src={`https://player.vimeo.com/video/${vimeo}`}
+      style={{ width: "100%", aspectRatio: "16/9", border: 0, borderRadius: 16, marginBottom: 12 }}
+      allow="fullscreen; picture-in-picture" allowFullScreen loading="lazy" />}
+    {video && !yt && !vimeo && <video src={video} controls playsInline preload="metadata"
+      style={{ width: "100%", maxHeight: 300, borderRadius: 16, marginBottom: 12, background: "#000" }} />}
+    <p><button className="sg-btn-ghost" onClick={async () => {
+      const url = `${window.location.origin}/?deal=${deal.id}`;
+      const text = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} on SaveGara`;
+      if (navigator.share) { try { await navigator.share({ title: deal.title, text, url }); } catch { /* user cancelled */ } }
+      else { await navigator.clipboard?.writeText(`${text} ${url}`).catch(() => {}); window.alert("Deal link copied — share it anywhere."); }
+    }}>Share this deal</button></p>
+  </>;
+}
+
+function OpeningHours({ deal }: { deal: Deal }) {
+  const hours = deal.openingHours;
+  if (!hours || !Object.keys(hours).length) return null;
+  const days: [string, string][] = [["mon","Mon"],["tue","Tue"],["wed","Wed"],["thu","Thu"],["fri","Fri"],["sat","Sat"],["sun","Sun"]];
+  const today = ["sun","mon","tue","wed","thu","fri","sat"][new Date().getDay()];
+  const t = hours[today];
+  return <p className="sg-muted">🕐 {t ? (t.closed ? "Closed today" : `Open today ${t.open}–${t.close}`) : "Hours vary"} ·{" "}
+    {days.map(([k, label]) => `${label} ${hours[k] ? (hours[k].closed ? "closed" : `${hours[k].open}–${hours[k].close}`) : "—"}`).join(" · ")}
+    {deal.holidays?.length ? <><br />Holidays: {deal.holidays.join("; ")}</> : null}</p>;
+}
+
 function DealDetail({
   deal, user, onUser, onClose, onClaimed, onGoWallet,
 }: {
@@ -865,9 +918,7 @@ function DealDetail({
     <div className="sg-sheet-backdrop" role="dialog" aria-modal="true" aria-label={deal.title}>
       <div className="sg-sheet">
         <button className="sg-sheet-close" onClick={onClose} aria-label="Close">✕</button>
-        {(deal.photoUrl || deal.imageUrl) && (
-          <img src={deal.photoUrl || deal.imageUrl} alt={deal.title} style={{ width: "100%", maxHeight: 280, objectFit: "cover", borderRadius: 16, marginBottom: 12 }} />
-        )}
+        <DealMedia deal={deal} />
         <h2>{deal.title}</h2>
         <p className="sg-muted">{deal.vendorName} · {deal.area}, {deal.city}</p>
         <p className="sg-price-row">
@@ -875,6 +926,9 @@ function DealDetail({
           <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
           <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>
         </p>
+        {deal.priceProof?.status === "verified" && <p><span className="sg-off-badge inline">✓ Price proof verified by SaveGara</span></p>}
+        {deal.priceProof?.status === "attested" && <p className="sg-muted">Normal price attested by vendor{deal.priceProof.source ? ` (${deal.priceProof.source.replace("_", " ")})` : ""} — SaveGara verification pending.</p>}
+        <OpeningHours deal={deal} />
         <p>
           {deal.quantityLeft} of {deal.quantityTotal} left ·{" "}
           {deal.paymentMode === "pay_at_venue"
