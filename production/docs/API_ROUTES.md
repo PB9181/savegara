@@ -152,7 +152,15 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   only while `nexus_users` is empty, requires `SETUP_TOKEN` Cloudflare
   secret (32+ chars) in body, owner password 12+ chars; 409 forever
   after first owner exists. Delete the secret after setup.
-- 🛡 `GET /nexus/overview` — exception dashboard, live activity feed, KPIs
+- 🛡 `GET /nexus/overview` — exception dashboard, KPIs, crucial activity only
+- 🛡 `GET /nexus/activity?view=needs_action|all|archived&priority=&category=&vendorId=&q=&from=&to=&group=vendor|category|day&page=&pageSize=`
+  — Live activity triage inbox: default critical+important only; filters,
+  company picker, search, grouping, pagination, counts. Auto-sweep on load:
+  important auto-archives 30d, routine 7d, noise 2d, critical never;
+  archived non-critical deleted after 180d
+- 🛡 `POST /nexus/activity/archive` {ids[]} or {filters, includeCritical?}
+  — bulk archive (filter mode keeps critical unless includeCritical)
+- 🛡 `POST /nexus/activity/:id/unarchive` · `POST /nexus/activity/sweep`
 - 🛡 `GET /nexus/vendors` — CRM pipeline, rankings, risk flags
 - 🛡 `GET /nexus/vendors/:id` — individual vendor dashboard
 - 🛡 `POST /nexus/vendors/:id/approve|request-info|suspend|reactivate`
