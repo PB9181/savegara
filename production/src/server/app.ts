@@ -198,6 +198,200 @@ async function bookingEvent(db: any, claimId: string, actorKind: string,
 const normaliseClaimCode = (raw: string) =>
   raw.toUpperCase().replace(/^SAVEGARA:/, "").trim();
 
+
+// ------------------------------------------------ central company profile
+// ONE source of truth (Nexus -> Settings -> Company profile) for legal /
+// contact / payment identity. Invoices, Plus payment details, footer,
+// support and vendor communication all read from here. Legacy
+// invoice_profile + payment_details settings are merged as fallbacks so
+// details Silver already entered are never lost.
+const companyProfileSchema = z.object({
+  tradingName: z.string().trim().max(120).default("SaveGara"),
+  legalName: z.string().trim().max(160).default(""),
+  registration: z.string().trim().max(80).default(""),
+  panVat: z.string().trim().max(30).default(""),
+  vatRegistered: z.boolean().default(false),
+  address: z.string().trim().max(300).default(""),
+  municipality: z.string().trim().max(120).default(""),
+  ward: z.string().trim().max(30).default(""),
+  tole: z.string().trim().max(120).default(""),
+  landmark: z.string().trim().max(200).default(""),
+  plusCode: z.string().trim().max(30).default(""),
+  website: z.string().trim().max(200).default("https://savegara.com"),
+  supportEmail: z.string().trim().max(160).default(""),
+  supportPhone: z.string().trim().max(60).default(""),
+  whatsapp: z.string().trim().max(60).default(""),
+  vendorEmail: z.string().trim().max(160).default(""),
+  vendorPhone: z.string().trim().max(60).default(""),
+  financeEmail: z.string().trim().max(160).default(""),
+  grievanceName: z.string().trim().max(120).default(""),
+  grievanceEmail: z.string().trim().max(160).default(""),
+  grievancePhone: z.string().trim().max(60).default(""),
+  supportHours: z.string().trim().max(160).default(""),
+  ownerName: z.string().trim().max(120).default(""),
+  ownerTitle: z.string().trim().max(120).default("Super Admin / Owner"),
+  ownerEmail: z.string().trim().max(160).default(""),
+  ownerPhone: z.string().trim().max(60).default(""),
+  showOwnerPublicly: z.boolean().default(false),
+  issuedBy: z.string().trim().max(120).default("SaveGara Nexus Admin"),
+  bankName: z.string().trim().max(120).default(""),
+  accountName: z.string().trim().max(160).default(""),
+  accountNumber: z.string().trim().max(80).default(""),
+  esewa: z.string().trim().max(80).default(""),
+  khalti: z.string().trim().max(80).default(""),
+  fonepay: z.string().trim().max(80).default(""),
+  paymentInstructions: z.string().trim().max(1000).default(""),
+  supportAutoAssign: z.boolean().default(true),
+});
+export type CompanyProfile = z.infer<typeof companyProfileSchema>;
+const DEFAULT_COMPANY_PROFILE = companyProfileSchema.parse({});
+async function companyProfile(db: D1Database): Promise<CompanyProfile> {
+  const [central, legacyInvoice, legacyPayment] = await Promise.all([
+    siteSetting(db, "company_profile").catch(() => null),
+    siteSetting(db, "invoice_profile").catch(() => null),
+    siteSetting(db, "payment_details").catch(() => null),
+  ]);
+  const legacy: any = {};
+  if (legacyInvoice && typeof legacyInvoice === "object") {
+    Object.assign(legacy, legacyInvoice);
+    if (!legacy.supportEmail && legacyInvoice.email) legacy.supportEmail = legacyInvoice.email;
+    if (!legacy.financeEmail && legacyInvoice.email) legacy.financeEmail = legacyInvoice.email;
+    if (!legacy.supportPhone && legacyInvoice.phone) legacy.supportPhone = legacyInvoice.phone;
+  }
+  if (legacyPayment && typeof legacyPayment === "object") {
+    for (const k of ["bankName", "accountName", "accountNumber", "esewa", "khalti", "fonepay"])
+      if (!legacy[k] && legacyPayment[k]) legacy[k] = legacyPayment[k];
+    if (!legacy.paymentInstructions && legacyPayment.instructions)
+      legacy.paymentInstructions = legacyPayment.instructions;
+  }
+  const merged: any = { ...legacy };
+  if (central && typeof central === "object")
+    for (const [k, v] of Object.entries(central))
+      if (typeof v === "boolean" || (typeof v === "string" && v.trim())) merged[k] = v;
+  const parsed = companyProfileSchema.safeParse(merged);
+  return parsed.success ? parsed.data : { ...DEFAULT_COMPANY_PROFILE };
+}
+function publicCompanyProfile(p: CompanyProfile) {
+  const address = [p.address, p.tole, p.ward ? `Ward ${p.ward}` : "", p.municipality,
+    p.landmark, p.plusCode].filter(Boolean).join(", ");
+  return {
+    tradingName: p.tradingName, legalName: p.legalName, registration: p.registration,
+    panVat: p.panVat, vatRegistered: p.vatRegistered, address,
+    website: p.website, supportEmail: p.supportEmail, supportPhone: p.supportPhone,
+    whatsapp: p.whatsapp, vendorEmail: p.vendorEmail || p.supportEmail,
+    vendorPhone: p.vendorPhone || p.supportPhone, financeEmail: p.financeEmail || p.supportEmail,
+    grievanceName: p.grievanceName, grievanceEmail: p.grievanceEmail || p.supportEmail,
+    grievancePhone: p.grievancePhone || p.supportPhone, supportHours: p.supportHours,
+    owner: p.showOwnerPublicly && p.ownerName
+      ? { name: p.ownerName, title: p.ownerTitle, email: p.ownerEmail, phone: p.ownerPhone }
+      : null,
+    configured: !!(p.legalName && p.address && (p.supportEmail || p.supportPhone)),
+  };
+}
+function companyPaymentDetails(p: CompanyProfile) {
+  const details = { bankName: p.bankName, accountName: p.accountName,
+    accountNumber: p.accountNumber, esewa: p.esewa, khalti: p.khalti, fonepay: p.fonepay,
+    instructions: p.paymentInstructions };
+  return Object.values(details).some((v) => String(v ?? "").trim()) ? details : null;
+}
+async function saveSiteSetting(db: D1Database, key: string, value: unknown, by: string | null) {
+  await run(db, `INSERT INTO site_settings (key,value_json,updated_by,updated_at) VALUES (?,?,?,?)
+    ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
+      updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+    key, JSON.stringify(value), by, nowIso());
+}
+
+
+// ------------------------------------------------ support operations
+export const SUPPORT_CATEGORIES = ["general", "booking", "payment_refund", "vendor", "account", "guarantee", "technical", "other"] as const;
+export const SUPPORT_PRIORITIES = ["urgent", "high", "normal", "low"] as const;
+export function triageSupport(subject: string, bodyText = "", source = "") {
+  const text = `${subject} ${bodyText}`.toLowerCase();
+  let category: string = "general";
+  if (/password|login|sign in|account|otp|locked/.test(text)) category = "account";
+  else if (/refund|payment|paid|esewa|khalti|fonepay|bank|invoice|payout|money/.test(text)) category = "payment_refund";
+  else if (/guarantee|dishonour|refused|not honoured|scam|fraud/.test(text)) category = "guarantee";
+  else if (/booking|claim|code|slot|redeem|vendor refused|cancel/.test(text)) category = "booking";
+  else if (/vendor|offer|listing|contract|commission/.test(text)) category = "vendor";
+  else if (/bug|error|not working|crash|website|app/.test(text)) category = "technical";
+  let priority: string = "normal";
+  if (/urgent|today|now|fraud|scam|safety|charged twice|money taken|refused entry/.test(text)) priority = "urgent";
+  else if (category === "guarantee" || category === "payment_refund" || source === "chatbot") priority = "high";
+  else if (/question|how|when|information/.test(text)) priority = "low";
+  const slaHours = priority === "urgent" ? 4 : priority === "high" ? 24 : priority === "normal" ? 72 : 120;
+  return { category, priority, slaHours,
+    dueAt: new Date(Date.now() + slaHours * 3600_000).toISOString() };
+}
+async function leastLoadedNexusAssignee(db: D1Database, roles = ["support_admin", "platform_admin", "nexus_super_admin"]) {
+  const marks = roles.map(() => "?").join(",");
+  const row = await first<any>(db,
+    `SELECT n.id, n.name, n.email, n.role,
+       (SELECT COUNT(*) FROM support_tickets t WHERE t.assigned_to=n.id AND t.status IN ('open','in_progress')) +
+       (SELECT COUNT(*) FROM guarantee_cases g WHERE g.assigned_to=n.id AND g.status='open') AS open_load
+     FROM nexus_users n WHERE n.status='active' AND n.role IN (${marks})
+     ORDER BY open_load ASC, CASE n.role WHEN 'support_admin' THEN 0 WHEN 'platform_admin' THEN 1 ELSE 2 END,
+       n.created_at ASC LIMIT 1`, ...roles).catch(() => null);
+  return row ?? null;
+}
+async function autoAssignee(db: D1Database) {
+  const profile = await companyProfile(db).catch(() => null);
+  if (profile && profile.supportAutoAssign === false) return null;
+  return leastLoadedNexusAssignee(db);
+}
+async function createSupportTicket(db: D1Database, input: {
+  userId?: string | null; vendorId?: string | null; claimId?: string | null;
+  source: string; subject: string; body?: string | null; transcript?: string | null;
+  category?: string; priority?: string;
+}) {
+  const triage = triageSupport(input.subject, input.body ?? "", input.source);
+  const category = input.category ?? triage.category;
+  const priority = input.priority ?? triage.priority;
+  const slaHours = priority === "urgent" ? 4 : priority === "high" ? 24 : priority === "normal" ? 72 : 120;
+  const dueAt = new Date(Date.now() + slaHours * 3600_000).toISOString();
+  const assignee = await autoAssignee(db);
+  const id = newId("tkt"), now = nowIso();
+  await run(db, `INSERT INTO support_tickets
+    (id,user_id,vendor_id,claim_id,source,subject,body,transcript,status,category,priority,
+     assigned_to,due_at,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?)`,
+    id, input.userId ?? null, input.vendorId ?? null, input.claimId ?? null, input.source,
+    input.subject, input.body ?? null, input.transcript ?? null, category, priority,
+    assignee?.id ?? null, dueAt, now, now);
+  await run(db, `INSERT INTO support_ticket_messages
+    (id,ticket_id,author_kind,author_id,visibility,body,created_at)
+    VALUES (?,?, 'system', NULL, 'internal', ?, ?)`, newId("stm"), id,
+    `Auto-triaged ${category} / ${priority}; SLA ${slaHours}h${assignee ? `; assigned to ${assignee.name}` : "; unassigned — assign in Nexus Support"}.`,
+    now).catch(() => {});
+  return { id, category, priority, dueAt, assignedTo: assignee?.id ?? null,
+    assignedName: assignee?.name ?? null };
+}
+async function sweepSupportAssignments(db: D1Database) {
+  // Backfill old/unassigned open work once Nexus opens Support. Critical
+  // guarantee cases get finance/platform-capable owners where possible.
+  const tickets = await all<any>(db,
+    `SELECT id,subject,body,source FROM support_tickets
+     WHERE status IN ('open','in_progress') AND (assigned_to IS NULL OR due_at IS NULL)
+     ORDER BY created_at ASC LIMIT 100`).catch(() => []);
+  for (const t of tickets) {
+    const triage = triageSupport(t.subject, t.body ?? "", t.source);
+    const assignee = await autoAssignee(db);
+    await run(db, `UPDATE support_tickets SET category=COALESCE(NULLIF(category,'general'),?),
+      priority=?, assigned_to=COALESCE(assigned_to,?), due_at=COALESCE(due_at,?), updated_at=?
+      WHERE id=?`, triage.category, triage.priority, assignee?.id ?? null, triage.dueAt, nowIso(), t.id)
+      .catch(() => {});
+  }
+  const guarantees = await all<any>(db,
+    `SELECT id FROM guarantee_cases WHERE status='open' AND (assigned_to IS NULL OR due_at IS NULL)
+     ORDER BY created_at ASC LIMIT 100`).catch(() => []);
+  for (const g of guarantees) {
+    const assignee = await leastLoadedNexusAssignee(db,
+      ["finance_admin", "platform_admin", "nexus_super_admin", "support_admin"]);
+    await run(db, `UPDATE guarantee_cases SET assigned_to=COALESCE(assigned_to,?),
+      due_at=COALESCE(due_at,?), updated_at=? WHERE id=?`, assignee?.id ?? null,
+      new Date(Date.now() + 24 * 3600_000).toISOString(), nowIso(), g.id).catch(() => {});
+  }
+}
+
 // ---------------------------------------------------------------- health/site
 app.get("/api/v1/health", (c) => c.json({ ok: true, service: "savegara-api", env: c.env.APP_ENV ?? "local" }));
 
@@ -210,6 +404,7 @@ async function nearbyHelpText(db: D1Database): Promise<string> {
   return typeof v === "string" && v.trim() ? v : NEARBY_HELP_DEFAULT;
 }
 app.get("/api/v1/site-status", async (c) => c.json({
+  company: publicCompanyProfile(await companyProfile(c.env.DB)),
   comingSoon: (await siteSetting(c.env.DB, "coming_soon")) === true,
   nearbyHelpText: await nearbyHelpText(c.env.DB),
   notifications: {
@@ -2755,21 +2950,16 @@ async function recordResetFallbackTicket(
     subject, `%Account: ${account.kind}/${account.id}%`,
     new Date(Date.now() - 24 * 3600_000).toISOString());
   if (recent) return;
-  const ticketId = newId("tkt");
-  const now = nowIso();
-  await run(c.env.DB,
-    `INSERT INTO support_tickets (id, user_id, vendor_id, source, subject, body, status, created_at, updated_at)
-     VALUES (?, ?, ?, 'in_app', ?, ?, 'open', ?, ?)`,
-    ticketId,
-    account.kind === "customer" ? account.id : null,
-    account.kind === "vendor" ? account.vendorId : null,
-    subject,
-    `Account: ${account.kind}/${account.id}\nIdentifier entered: ${identifier}\n` +
-    `How Nexus can reach / verify them: ${contactNote || "not provided"}\n` +
-    `No reset link was emailed (${why}). Nexus: verify identity out of band ` +
-    "(never ask for their current password), then issue a one-time reset token from CRM/Customers/Account " +
-    "and give it through a trusted channel. It expires in 30 minutes.",
-    now, now);
+  const created = await createSupportTicket(c.env.DB, {
+    userId: account.kind === "customer" ? account.id : null,
+    vendorId: account.kind === "vendor" ? account.vendorId : null,
+    source: "in_app", subject, category: "account", priority: "high",
+    body: `Account: ${account.kind}/${account.id}\nIdentifier entered: ${identifier}\n` +
+      `How Nexus can reach / verify them: ${contactNote || "not provided"}\n` +
+      `No reset link was emailed (${why}). Nexus: verify identity out of band ` +
+      "(never ask for their current password), then issue a one-time reset token from Support/Customers/Account " +
+      "and give it through a trusted channel. It expires in 30 minutes." });
+  const ticketId = created.id;
   await notify(c.env.DB, "nexus", "nexus", "password_reset_request",
     `Password reset requested (${account.kind})`,
     `No reset link was emailed (${why}). Verify identity out of band, then issue a one-time token.`,
@@ -3145,7 +3335,7 @@ function mapPlus(sub: any) {
 
 app.get("/api/v1/plus/plans", async (c) => {
   const prices = await plusPrices(c.env.DB);
-  const payment = await siteSetting(c.env.DB, "payment_details");
+  const payment = companyPaymentDetails(await companyProfile(c.env.DB));
   return c.json({
     plans: [
       { plan: "monthly", pricePaisa: prices.monthlyPaisa, days: 30, label: "Monthly" },
@@ -3285,6 +3475,56 @@ app.post("/api/v1/nexus/plus/:id/verify", requireKind("nexus"), async (c) => {
   return c.json({ ok: true, subscription: mapPlus(updated) });
 });
 
+
+// ------------------------------------------------ rewards controls
+// Silver decides budget/odds in Nexus -> Customers -> Scratch & wheel.
+// Defaults preserve the original honest odds. No purchase is ever needed;
+// real prizes only when sponsor/budget is entered and fulfilment is tracked.
+const rewardsConfigSchema = z.object({
+  scratchEnabled: z.boolean().default(true),
+  wheelEnabled: z.boolean().default(true),
+  pointsSmall: z.number().int().min(0).max(10000).default(5),
+  pointsMedium: z.number().int().min(0).max(10000).default(10),
+  pointsLarge: z.number().int().min(0).max(10000).default(25),
+  weightSmall: z.number().int().min(0).max(100).default(45),
+  weightMedium: z.number().int().min(0).max(100).default(25),
+  weightLarge: z.number().int().min(0).max(100).default(10),
+  weightDrawEntry: z.number().int().min(0).max(100).default(15),
+  weightNone: z.number().int().min(0).max(100).default(5),
+  dailyPointsBudget: z.number().int().min(0).max(10000000).default(0), // 0 = no cap
+  freeWheelEntries: z.number().int().min(0).max(100).default(1),
+  plusWheelEntries: z.number().int().min(0).max(100).default(2),
+  scratchDrawEntries: z.number().int().min(0).max(100).default(1),
+  maxEntriesPerUser: z.number().int().min(1).max(10000).default(100),
+  prizeBudgetPaisa: z.number().int().min(0).max(10000000000).default(0),
+  sponsorName: z.string().trim().max(160).default(""),
+  terms: z.string().trim().max(2000).default(
+    "Free entry, no purchase necessary. One scratch per customer per Nepal day. Points/draw entries only unless a real sponsored prize is shown. Winner is drawn randomly from real entries and notified in-app."),
+}).refine((v) => v.weightSmall + v.weightMedium + v.weightLarge + v.weightDrawEntry + v.weightNone === 100,
+  { message: "Scratch odds must add up to 100%" });
+export type RewardsConfig = z.infer<typeof rewardsConfigSchema>;
+const DEFAULT_REWARDS_CONFIG = rewardsConfigSchema.parse({});
+async function rewardsConfig(db: D1Database): Promise<RewardsConfig> {
+  const raw = await siteSetting(db, "rewards_config").catch(() => null);
+  const parsed = rewardsConfigSchema.safeParse({ ...DEFAULT_REWARDS_CONFIG, ...(raw ?? {}) });
+  return parsed.success ? parsed.data : { ...DEFAULT_REWARDS_CONFIG };
+}
+export function rewardsEconomics(cfg: RewardsConfig) {
+  const expectedPointsPerPlay = (cfg.weightSmall * cfg.pointsSmall +
+    cfg.weightMedium * cfg.pointsMedium + cfg.weightLarge * cfg.pointsLarge) / 100;
+  return { expectedPointsPerPlay,
+    expectedPointsPer100Plays: Math.round(expectedPointsPerPlay * 100),
+    expectedValuePaisaPer100Plays: Math.round(expectedPointsPerPlay * 100 *
+      POINTS_RULES.paisaPer100Points / 100),
+    odds: [
+      { prize: `${cfg.pointsSmall} points`, pct: cfg.weightSmall },
+      { prize: `${cfg.pointsMedium} points`, pct: cfg.weightMedium },
+      { prize: `${cfg.pointsLarge} points`, pct: cfg.weightLarge },
+      { prize: "Lucky-draw entry", pct: cfg.weightDrawEntry },
+      { prize: "No prize", pct: cfg.weightNone },
+    ] };
+}
+
 // ---------------------------------------------------------- scratch & draw
 /** Nepal calendar date (Asia/Kathmandu, UTC+5:45) — one scratch per day. */
 function kathmanduDate(d = new Date()): string {
@@ -3298,8 +3538,13 @@ async function currentDraw(db: D1Database) {
 function mapDraw(d: any, myEntries?: number) {
   return d ? {
     id: d.id, title: d.title, prizeDescription: d.prize_description, status: d.status,
-    endsAt: d.ends_at, winnerUserId: d.winner_user_id ?? undefined,
-    drawnAt: d.drawn_at ?? undefined, ...(myEntries != null ? { myEntries } : {}),
+    startsAt: d.starts_at, endsAt: d.ends_at, winnerUserId: d.winner_user_id ?? undefined,
+    drawnAt: d.drawn_at ?? undefined, sponsorName: d.sponsor_name ?? null,
+    prizeValuePaisa: d.prize_value_paisa ?? null, terms: d.terms ?? null,
+    maxEntriesPerUser: d.max_entries_per_user ?? null,
+    fulfilmentStatus: d.fulfilment_status ?? "not_started",
+    fulfilmentNote: d.fulfilment_note ?? null, fulfilledAt: d.fulfilled_at ?? null,
+    ...(myEntries != null ? { myEntries } : {}),
   } : null;
 }
 async function awardPoints(db: D1Database, userId: string, points: number, reason: string, entityId: string) {
@@ -3320,12 +3565,18 @@ app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
     ? (await first<any>(c.env.DB, "SELECT COUNT(*) n FROM draw_entries WHERE draw_id=? AND user_id=?", draw.id, userId).catch(() => null))?.n ?? 0
     : 0;
   const active = await activePlus(c.env.DB, userId);
+  const cfg = await rewardsConfig(c.env.DB);
   return c.json({
     pointsBalance: user?.points_balance ?? 0,
-    scratch: { playedToday: !!today, today: today ? {
+    scratch: { enabled: cfg.scratchEnabled, playedToday: !!today, today: today ? {
       prizeKind: today.prize_kind, pointsAwarded: today.points_awarded,
       drawEntriesAwarded: today.draw_entries_awarded } : null,
-      note: "One free scratch per day (Nepal time). Prizes are points / lucky-draw entries — vendor-funded prizes appear only with real sponsors." },
+      odds: rewardsEconomics(cfg).odds, terms: cfg.terms,
+      note: cfg.scratchEnabled
+        ? "One free scratch per day (Nepal time). Prizes are points / lucky-draw entries — vendor-funded prizes appear only with real sponsors."
+        : "Scratch is paused by SaveGara right now." },
+    wheel: { enabled: cfg.wheelEnabled, freeEntries: cfg.freeWheelEntries,
+      plusEntries: cfg.plusWheelEntries, terms: cfg.terms },
     draw: mapDraw(draw, entries),
     plus: { isMember: !!active, expiresAt: active?.expires_at ?? null },
     pointsCatalogue: { ...POINTS_RULES,
@@ -3343,15 +3594,31 @@ app.post("/api/v1/rewards/scratch", requireKind("customer"), async (c) => {
     return c.json({ error: "already_played", message: "You already scratched today — come back tomorrow (Nepal time).",
       today: { prizeKind: existing.prize_kind, pointsAwarded: existing.points_awarded,
         drawEntriesAwarded: existing.draw_entries_awarded } }, 409);
-  // Weighted, honest odds: 45% 5pts, 25% 10pts, 10% 25pts, 15% draw entry, 5% better luck.
+  const cfg = await rewardsConfig(c.env.DB);
+  if (!cfg.scratchEnabled)
+    return c.json({ error: "disabled", message: "Scratch is paused by SaveGara right now." }, 409);
   const roll = crypto.getRandomValues(new Uint32Array(1))[0] % 100;
-  let prizeKind = "points", points = 5, drawEntries = 0;
-  if (roll >= 95) { prizeKind = "none"; points = 0; }
-  else if (roll >= 80) { prizeKind = "draw_entry"; points = 0; drawEntries = 1; }
-  else if (roll >= 70) points = 25;
-  else if (roll >= 45) points = 10;
+  let prizeKind = "points", points = cfg.pointsSmall, drawEntries = 0, cursor = cfg.weightSmall;
+  if (roll >= cursor && roll < (cursor += cfg.weightMedium)) points = cfg.pointsMedium;
+  else if (roll >= cursor && roll < (cursor += cfg.weightLarge)) points = cfg.pointsLarge;
+  else if (roll >= cursor && roll < (cursor += cfg.weightDrawEntry)) {
+    prizeKind = "draw_entry"; points = 0; drawEntries = cfg.scratchDrawEntries;
+  } else if (roll >= cursor) { prizeKind = "none"; points = 0; }
   const draw = prizeKind === "draw_entry" ? await currentDraw(c.env.DB) : null;
-  if (prizeKind === "draw_entry" && !draw) { prizeKind = "points"; points = 10; drawEntries = 0; }
+  if (prizeKind === "draw_entry" && (!draw || drawEntries <= 0)) {
+    prizeKind = "points"; points = cfg.pointsMedium; drawEntries = 0;
+  }
+  if (prizeKind === "points" && cfg.dailyPointsBudget > 0 && points > 0) {
+    const spent = await first<any>(c.env.DB,
+      "SELECT COALESCE(SUM(points_awarded),0) n FROM scratch_plays WHERE play_date=?", today)
+      .catch(() => null);
+    if ((spent?.n ?? 0) + points > cfg.dailyPointsBudget) {
+      // Budget guard is explicit in Nexus; customer still gets the honest
+      // no-prize result rather than an unfunded points promise.
+      prizeKind = "none"; points = 0;
+    }
+  }
+  if (prizeKind === "points" && points <= 0) prizeKind = "none";
   const playId = newId("scr"), now = nowIso();
   try {
     await run(c.env.DB,
@@ -3361,10 +3628,20 @@ app.post("/api/v1/rewards/scratch", requireKind("customer"), async (c) => {
     return c.json({ error: "already_played", message: "You already scratched today — come back tomorrow (Nepal time)." }, 409);
   }
   if (points > 0) await awardPoints(c.env.DB, userId, points, "scratch_win", playId);
-  if (drawEntries > 0 && draw)
-    await run(c.env.DB,
-      "INSERT INTO draw_entries (id, draw_id, user_id, source, created_at) VALUES (?, ?, ?, 'scratch', ?)",
-      newId("ent"), draw.id, userId, now);
+  if (drawEntries > 0 && draw) {
+    const cap = draw.max_entries_per_user ?? cfg.maxEntriesPerUser;
+    const mine = await first<any>(c.env.DB,
+      "SELECT COUNT(*) n FROM draw_entries WHERE draw_id=? AND user_id=?", draw.id, userId);
+    const allowed = Math.max(0, Math.min(drawEntries, cap - (mine?.n ?? 0)));
+    for (let i = 0; i < allowed; i++)
+      await run(c.env.DB,
+        "INSERT INTO draw_entries (id, draw_id, user_id, source, created_at) VALUES (?, ?, ?, 'scratch', ?)",
+        newId("ent"), draw.id, userId, now);
+    drawEntries = allowed;
+    if (!allowed) prizeKind = "none";
+    await run(c.env.DB, "UPDATE scratch_plays SET prize_kind=?, draw_entries_awarded=? WHERE id=?",
+      prizeKind, drawEntries, playId);
+  }
   await activity(c.env.DB, "customer", userId, "scratch_played", "scratch_play", playId,
     prizeKind === "points" ? `Won ${points} points` : prizeKind === "draw_entry" ? "Won a lucky-draw entry" : "No prize today");
   const user = await first<any>(c.env.DB, "SELECT points_balance FROM users WHERE id = ?", userId);
@@ -3379,55 +3656,132 @@ app.post("/api/v1/rewards/scratch", requireKind("customer"), async (c) => {
 
 app.post("/api/v1/rewards/draw/enter", requireKind("customer"), async (c) => {
   const userId = c.get("session")!.userId!;
+  const cfg = await rewardsConfig(c.env.DB);
+  if (!cfg.wheelEnabled)
+    return c.json({ error: "disabled", message: "Lucky wheel is paused by SaveGara right now." }, 409);
   const draw = await currentDraw(c.env.DB);
   if (!draw)
     return c.json({ error: "no_open_draw", message: "No lucky draw is open right now. Scratch daily for points and entries when a draw opens." }, 404);
   const free = await first<any>(c.env.DB,
     "SELECT id FROM draw_entries WHERE draw_id=? AND user_id=? AND source='free'", draw.id, userId);
-  if (free)
-    return c.json({ error: "already_entered", message: "Your free entry is already in. Scratch daily or join Plus for extra entries." }, 409);
-  await run(c.env.DB,
-    "INSERT INTO draw_entries (id, draw_id, user_id, source, created_at) VALUES (?, ?, ?, 'free', ?)",
-    newId("ent"), draw.id, userId, nowIso());
+  const plusEntry = await first<any>(c.env.DB,
+    "SELECT id FROM draw_entries WHERE draw_id=? AND user_id=? AND source='plus'", draw.id, userId);
+  const plus = await activePlus(c.env.DB, userId);
+  if (free && (!plus || plusEntry || cfg.plusWheelEntries <= 0))
+    return c.json({ error: "already_entered", message: "Your free wheel entry is already in. Scratch daily for extra entries." }, 409);
+  const mineBefore = await first<any>(c.env.DB,
+    "SELECT COUNT(*) n FROM draw_entries WHERE draw_id=? AND user_id=?", draw.id, userId);
+  const cap = draw.max_entries_per_user ?? cfg.maxEntriesPerUser;
+  const wanted = (free ? 0 : cfg.freeWheelEntries) +
+    (plus && !plusEntry ? cfg.plusWheelEntries : 0);
+  const allowed = Math.max(0, Math.min(wanted, cap - (mineBefore?.n ?? 0)));
+  if (!allowed)
+    return c.json({ error: "entry_limit", message: `Entry limit reached (${cap} per customer for this draw).` }, 409);
+  for (let i = 0; i < allowed; i++)
+    await run(c.env.DB,
+      "INSERT INTO draw_entries (id, draw_id, user_id, source, created_at) VALUES (?, ?, ?, ?, ?)",
+      newId("ent"), draw.id, userId,
+      i < (free ? 0 : cfg.freeWheelEntries) ? "free" : "plus", nowIso());
   const mine = await first<any>(c.env.DB,
     "SELECT COUNT(*) n FROM draw_entries WHERE draw_id=? AND user_id=?", draw.id, userId);
   await activity(c.env.DB, "customer", userId, "draw_entered", "lucky_draw", draw.id, draw.title);
-  return c.json({ ok: true, draw: mapDraw(draw, mine?.n ?? 1),
-    message: "You're in 🎟️ Winner is drawn by Nexus and notified in-app." }, 201);
+  return c.json({ ok: true, entriesAdded: allowed, draw: mapDraw(draw, mine?.n ?? allowed),
+    message: `You're in 🎟️ ${allowed} entr${allowed === 1 ? "y" : "ies"} added${plus && cfg.plusWheelEntries ? " (includes Plus bonus)" : ""}. Winner is drawn by Nexus and notified in-app.` }, 201);
 });
 
 // Nexus: create draw + draw winner (audited, one winner only)
 app.get("/api/v1/nexus/rewards", requireKind("nexus"), async (c) => {
+  const cfg = await rewardsConfig(c.env.DB);
   const draws = await all<any>(c.env.DB,
     `SELECT d.*, (SELECT COUNT(*) FROM draw_entries e WHERE e.draw_id=d.id) entries,
             (SELECT name FROM users u WHERE u.id=d.winner_user_id) winner_name
      FROM lucky_draws d ORDER BY d.created_at DESC LIMIT 20`).catch(() => []);
   const scratchToday = await first<any>(c.env.DB,
     "SELECT COUNT(*) n FROM scratch_plays WHERE play_date = ?", kathmanduDate()).catch(() => null);
+  const todayStats = await first<any>(c.env.DB,
+    `SELECT COUNT(*) plays, COALESCE(SUM(points_awarded),0) points,
+       COALESCE(SUM(draw_entries_awarded),0) entries,
+       SUM(prize_kind='none') none_count FROM scratch_plays WHERE play_date=?`,
+    kathmanduDate()).catch(() => null);
   return c.json({
+    config: cfg, economics: rewardsEconomics(cfg),
     draws: draws.map((d) => ({ ...mapDraw(d), entries: d.entries, winnerName: d.winner_name ?? undefined })),
     scratchPlaysToday: scratchToday?.n ?? 0,
-    note: "Draw a winner only after the draw ends. Winner selection is random over real entries and audited; notify the winner in-app (automatic) and arrange the real prize yourself.",
+    scratchToday: { plays: todayStats?.plays ?? 0, pointsAwarded: todayStats?.points ?? 0,
+      drawEntriesAwarded: todayStats?.entries ?? 0, noPrize: todayStats?.none_count ?? 0,
+      budgetLeft: cfg.dailyPointsBudget ? Math.max(0, cfg.dailyPointsBudget - (todayStats?.points ?? 0)) : null },
+    decisionGuide: [
+      "Budget first: expected points cost is shown before you save; set a daily points cap.",
+      "Real prizes only with sponsor + prize value + terms + fulfilment owner.",
+      "Odds must total 100%. No purchase necessary; entry cap stops farming.",
+      "Draw after end time, then mark prize fulfilled with a note.",
+    ],
+    note: "Draw a winner only after the draw ends. Winner selection is random over real entries and audited; winner is notified in-app, then track fulfilment here.",
   });
 });
 
+
+app.put("/api/v1/nexus/rewards/config", requireKind("nexus"), async (c) => {
+  const role = c.get("session")?.nexusRole ?? "";
+  if (!["nexus_super_admin", "platform_admin", "finance_admin"].includes(role))
+    return c.json({ error: "forbidden", message: "Super Admin / Platform / Finance only" }, 403);
+  const rawInput = await body(c, rewardsConfigSchema); if (isResponse(rawInput)) return rawInput;
+  const input = rewardsConfigSchema.parse(rawInput);
+  await saveSiteSetting(c.env.DB, "rewards_config", input, c.get("session")!.nexusUserId!);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "rewards_config_updated",
+    "site_settings", "rewards_config", null, JSON.stringify(rewardsEconomics(input)));
+  return c.json({ ok: true, config: input, economics: rewardsEconomics(input),
+    message: "Scratch & wheel controls saved — customer odds/entries use them immediately." });
+});
 app.post("/api/v1/nexus/draws", requireKind("nexus"), async (c) => {
+  const cfg = await rewardsConfig(c.env.DB);
   const input = await body(c, z.object({
     title: z.string().trim().min(3).max(160),
     prizeDescription: z.string().trim().min(3).max(500),
     endsAt: z.string().datetime().optional(),
+    startsAt: z.string().datetime().optional(),
+    sponsorName: z.string().trim().max(160).optional(),
+    prizeValuePaisa: z.number().int().min(0).max(10000000000).optional(),
+    terms: z.string().trim().max(2000).optional(),
+    maxEntriesPerUser: z.number().int().min(1).max(10000).optional(),
   }));
   if (isResponse(input)) return input;
   const id = newId("draw"), now = nowIso();
   await run(c.env.DB,
-    `INSERT INTO lucky_draws (id, title, prize_description, status, starts_at, ends_at, created_at)
-     VALUES (?, ?, ?, 'open', ?, ?, ?)`,
-    id, input.title, input.prizeDescription, now, input.endsAt ?? null, now);
+    `INSERT INTO lucky_draws (id, title, prize_description, status, starts_at, ends_at,
+       sponsor_name, prize_value_paisa, terms, max_entries_per_user, created_at)
+     VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
+    id, input.title, input.prizeDescription, input.startsAt ?? now, input.endsAt ?? null,
+    input.sponsorName ?? cfg.sponsorName ?? null,
+    input.prizeValuePaisa ?? cfg.prizeBudgetPaisa ?? null,
+    input.terms ?? cfg.terms, input.maxEntriesPerUser ?? cfg.maxEntriesPerUser, now);
   await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId!, "draw_created", "lucky_draw", id, input.title);
-  return c.json({ ok: true, draw: { id, title: input.title, prizeDescription: input.prizeDescription,
-    status: "open", endsAt: input.endsAt ?? null } }, 201);
+  const created = await first<any>(c.env.DB, "SELECT * FROM lucky_draws WHERE id=?", id);
+  return c.json({ ok: true, draw: mapDraw(created) }, 201);
 });
 
+
+app.patch("/api/v1/nexus/draws/:id", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    status: z.enum(["open", "closed"]).optional(),
+    fulfilmentStatus: z.enum(["not_started", "contacted", "fulfilled", "unclaimed", "cancelled"]).optional(),
+    fulfilmentNote: z.string().trim().max(1000).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const draw = await first<any>(c.env.DB, "SELECT * FROM lucky_draws WHERE id=?", c.req.param("id")).catch(() => null);
+  if (!draw) return c.json({ error: "not_found" }, 404);
+  if (draw.status === "drawn" && input.status)
+    return c.json({ error: "conflict", message: "Drawn draws cannot reopen/close" }, 409);
+  await run(c.env.DB, `UPDATE lucky_draws SET status=?, fulfilment_status=?,
+      fulfilment_note=?, fulfilled_at=? WHERE id=?`,
+    input.status ?? draw.status, input.fulfilmentStatus ?? draw.fulfilment_status ?? "not_started",
+    input.fulfilmentNote ?? draw.fulfilment_note,
+    input.fulfilmentStatus === "fulfilled" ? nowIso() : draw.fulfilled_at, draw.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "draw_updated", "lucky_draw", draw.id,
+    null, input.fulfilmentNote ?? input.status ?? input.fulfilmentStatus ?? null);
+  const updated = await first<any>(c.env.DB, "SELECT * FROM lucky_draws WHERE id=?", draw.id);
+  return c.json({ ok: true, draw: mapDraw(updated) });
+});
 app.post("/api/v1/nexus/draws/:id/draw-winner", requireKind("nexus"), async (c) => {
   const s = c.get("session")!;
   const draw = await first<any>(c.env.DB, "SELECT * FROM lucky_draws WHERE id = ?", c.req.param("id")).catch(() => null);
@@ -3441,7 +3795,7 @@ app.post("/api/v1/nexus/draws/:id/draw-winner", requireKind("nexus"), async (c) 
   const pick = entries[crypto.getRandomValues(new Uint32Array(1))[0] % entries.length];
   const now = nowIso();
   await run(c.env.DB,
-    "UPDATE lucky_draws SET status='drawn', winner_entry_id=?, winner_user_id=?, drawn_at=?, drawn_by=? WHERE id=? AND winner_entry_id IS NULL",
+    "UPDATE lucky_draws SET status='drawn', fulfilment_status='contacted', winner_entry_id=?, winner_user_id=?, drawn_at=?, drawn_by=? WHERE id=? AND winner_entry_id IS NULL",
     pick.id, pick.user_id, now, s.nexusUserId, draw.id);
   await notify(c.env.DB, "customer", pick.user_id, "draw_won", "🎉 You won the lucky draw!",
     `${draw.title} — ${draw.prize_description}. SaveGara will contact you to arrange your prize.`,
@@ -3567,12 +3921,12 @@ app.post("/api/v1/chat/escalate", async (c) => {
   }));
   if (isResponse(input)) return input;
   const session = c.get("session");
-  const id = newId("tkt"), now = nowIso();
-  await run(c.env.DB,
-    `INSERT INTO support_tickets (id, user_id, source, subject, body, transcript, status, created_at, updated_at)
-     VALUES (?, ?, 'chatbot', ?, ?, ?, 'open', ?, ?)`,
-    id, session?.kind === "customer" ? session.userId : null,
-    input.message.slice(0, 120), input.message, input.transcript ?? null, now, now);
+  const created = await createSupportTicket(c.env.DB, {
+    userId: session?.kind === "customer" ? session.userId : null,
+    vendorId: session?.kind === "vendor" ? session.vendorId : null,
+    source: "chatbot", subject: input.message.slice(0, 120), body: input.message,
+    transcript: input.transcript ?? null });
+  const id = created.id;
   await notify(c.env.DB, "nexus", "nexus", "support_ticket", "New support ticket (Ask SaveGara)",
     input.message.slice(0, 200), "support_ticket", id);
   await activity(c.env.DB, "customer", session?.userId ?? null, "support_escalated", "support_ticket", id, "Chatbot escalation");
@@ -3580,6 +3934,61 @@ app.post("/api/v1/chat/escalate", async (c) => {
     message: "Ticket created for Nexus with this chat attached. We reply in-app; include your claim code if it is about a deal." }, 201);
 });
 
+
+
+// Explicit customer/vendor support: Ask SaveGara escalation, account help,
+// booking/payment/vendor problems. Auto-triage + least-loaded assignment.
+app.post("/api/v1/support/tickets", async (c) => {
+  const session = c.get("session");
+  if (!session || !["customer", "vendor"].includes(session.kind))
+    return c.json({ error: "unauthorized", message: "Sign in to contact support" }, 401);
+  const input = await body(c, z.object({
+    subject: z.string().trim().min(3).max(160),
+    body: z.string().trim().min(3).max(4000),
+    category: z.enum(SUPPORT_CATEGORIES).optional(),
+    claimId: z.string().trim().max(80).optional(),
+  }));
+  if (isResponse(input)) return input;
+  let claim: any = null;
+  if (input.claimId) {
+    claim = await first<any>(c.env.DB, "SELECT id,vendor_id FROM claims WHERE id=? AND (user_id=? OR vendor_id=?)",
+      input.claimId, session.userId ?? "", session.vendorId ?? "");
+    if (!claim) return c.json({ error: "not_found", message: "Claim not found for your account" }, 404);
+  }
+  const created = await createSupportTicket(c.env.DB, {
+    userId: session.kind === "customer" ? session.userId : null,
+    vendorId: session.kind === "vendor" ? session.vendorId : null,
+    claimId: claim?.id ?? null, source: "in_app", subject: input.subject,
+    body: input.body, category: input.category });
+  const company = publicCompanyProfile(await companyProfile(c.env.DB));
+  await notify(c.env.DB, "nexus", "nexus", "support_ticket", "New support ticket",
+    `${created.category} / ${created.priority}: ${input.subject}`, "support_ticket", created.id);
+  await activity(c.env.DB, session.kind, session.userId ?? session.vendorId ?? null,
+    "support_ticket_created", "support_ticket", created.id, input.subject);
+  return c.json({ ok: true, ticket: created,
+    message: `Support ticket created. ${created.assignedName ? `${created.assignedName} is assigned.` : "Nexus will assign it."} Target response by ${created.dueAt.slice(0, 16).replace("T", " ")} UTC.${company.supportEmail ? ` You can also email ${company.supportEmail}.` : ""}` }, 201);
+});
+app.get("/api/v1/support/tickets", async (c) => {
+  const session = c.get("session");
+  if (!session || !["customer", "vendor"].includes(session.kind))
+    return c.json({ error: "unauthorized", message: "Sign in first" }, 401);
+  const rows = await all<any>(c.env.DB,
+    `SELECT t.*, n.name AS assigned_name FROM support_tickets t
+     LEFT JOIN nexus_users n ON n.id=t.assigned_to
+     WHERE (t.user_id=? OR t.vendor_id=?) ORDER BY t.updated_at DESC LIMIT 50`,
+    session.userId ?? "", session.vendorId ?? "");
+  const messages = rows.length ? await all<any>(c.env.DB,
+    `SELECT m.ticket_id,m.body,m.created_at,n.name author_name
+     FROM support_ticket_messages m LEFT JOIN nexus_users n ON n.id=m.author_id
+     WHERE m.visibility='public' AND m.ticket_id IN (${rows.map(() => "?").join(",")})
+     ORDER BY m.created_at ASC`, ...rows.map((t) => t.id)).catch(() => []) : [];
+  return c.json({ tickets: rows.map((t) => ({ id: t.id, subject: t.subject, body: t.body,
+    status: t.status, category: t.category, priority: t.priority,
+    assignedName: t.assigned_name, dueAt: t.due_at, resolution: t.resolution,
+    messages: messages.filter((m: any) => m.ticket_id === t.id)
+      .map((m: any) => ({ body: m.body, authorName: m.author_name, createdAt: m.created_at })),
+    createdAt: t.created_at, updatedAt: t.updated_at })) });
+});
 
 // ---------------------------------------------------------------- delivery (Batch A)
 // Estimates only: Pathao/inDrive merchant APIs are not connected. The vendor
@@ -3721,7 +4130,12 @@ app.patch("/api/v1/vendor/reviews/:id/reply", requireKind("vendor"), async (c) =
   return c.json({ ok: true });
 });
 app.post("/api/v1/reviews/:id/report", requireKind("customer"), async (c) => {
-  await run(c.env.DB, "UPDATE reviews SET status='reported' WHERE id=? AND status='published'", c.req.param("id"));
+  const input = await body(c, z.object({ reason: z.string().trim().max(300).optional() }));
+  if (isResponse(input)) return input;
+  const assignee = await autoAssignee(c.env.DB);
+  await run(c.env.DB, `UPDATE reviews SET status='reported', reported_at=?, report_reason=?,
+    assigned_to=COALESCE(assigned_to,?) WHERE id=? AND status='published'`,
+    nowIso(), input.reason ?? null, assignee?.id ?? null, c.req.param("id"));
   await notify(c.env.DB, "nexus", "nexus", "review_reported", "Review reported for moderation", c.req.param("id"), "review", c.req.param("id"));
   return c.json({ ok: true });
 });
@@ -3793,7 +4207,9 @@ app.get("/api/v1/community", async (c) => {
 function mapCommunity(r: any) {
   return { id: r.id, title: r.title, vendorName: r.vendor_name, area: r.area, categorySlug: r.category_slug,
     normalPricePaisa: r.normal_price_paisa, dealPricePaisa: r.deal_price_paisa, details: r.details,
-    status: r.status, votes: r.votes ?? 0, scoutName: r.scout_name, createdAt: r.created_at };
+    status: r.status, votes: r.votes ?? 0, scoutName: r.scout_name, createdAt: r.created_at,
+    assignedTo: r.assigned_to ?? null, assignedName: r.assigned_name ?? null,
+    reviewReason: r.review_reason ?? null, reviewedAt: r.reviewed_at ?? null };
 }
 app.post("/api/v1/community", requireKind("customer"), async (c) => {
   const input = await body(c, z.object({ title: z.string().trim().min(3).max(160),
@@ -3802,11 +4218,13 @@ app.post("/api/v1/community", requireKind("customer"), async (c) => {
     dealPricePaisa: z.number().int().positive().optional(), details: z.string().trim().max(1000).optional() }));
   if (isResponse(input)) return input;
   const id = newId("com"), now = nowIso();
+  const assignee = await autoAssignee(c.env.DB);
   await run(c.env.DB, `INSERT INTO community_deals (id, user_id, title, vendor_name, area, category_slug,
-    normal_price_paisa, deal_price_paisa, details, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, id, c.get("session")!.userId,
+    normal_price_paisa, deal_price_paisa, details, status, assigned_to, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`, id, c.get("session")!.userId,
     input.title, input.vendorName, input.area ?? null, input.categorySlug ?? null,
-    input.normalPricePaisa ?? null, input.dealPricePaisa ?? null, input.details ?? null, now, now);
+    input.normalPricePaisa ?? null, input.dealPricePaisa ?? null, input.details ?? null,
+    assignee?.id ?? null, now, now);
   await notify(c.env.DB, "nexus", "nexus", "community_pending", "Community deal to moderate", input.title, "community_deal", id);
   return c.json({ ok: true, id, status: "pending", message: "Thanks scout — Nexus checks it before it shows publicly." }, 201);
 });
@@ -3822,8 +4240,10 @@ app.post("/api/v1/deals/:id/report", requireKind("customer"), async (c) => {
   const input = await body(c, z.object({ reason: z.string().trim().min(3).max(300) }));
   if (isResponse(input)) return input;
   const id = newId("rpt");
-  await run(c.env.DB, `INSERT INTO deal_reports (id, deal_id, user_id, reason, status, created_at)
-    VALUES (?, ?, ?, ?, 'open', ?)`, id, c.req.param("id"), c.get("session")!.userId, input.reason, nowIso());
+  const assignee = await autoAssignee(c.env.DB);
+  await run(c.env.DB, `INSERT INTO deal_reports (id, deal_id, user_id, reason, status, assigned_to, created_at)
+    VALUES (?, ?, ?, ?, 'open', ?, ?)`, id, c.req.param("id"), c.get("session")!.userId,
+    input.reason, assignee?.id ?? null, nowIso());
   const count = await first<any>(c.env.DB, "SELECT COUNT(*) n FROM deal_reports WHERE deal_id=? AND status='open'", c.req.param("id"));
   if ((count?.n ?? 0) >= 3)
     await run(c.env.DB, "UPDATE deals SET status='paused', paused_reason='Paused: 3 customer reports — Nexus checking', updated_at=? WHERE id=? AND status='live'", nowIso(), c.req.param("id"));
@@ -3950,17 +4370,89 @@ app.post("/api/v1/nexus/vendors/:id/status", requireKind("nexus"), async (c) => 
   return c.json({ ok: true, status: input.status });
 });
 app.get("/api/v1/nexus/customers", requireKind("nexus"), async (c) => {
+  // Scale rule: aggregate + filter in SQL, return one page (default 25).
+  // Nexus never receives 10,000 journals; exceptions are counted separately.
+  const q = c.req.query();
+  const page = Math.max(1, parseInt(q.page ?? "1") || 1);
+  const pageSize = Math.min(100, Math.max(10, parseInt(q.pageSize ?? "25") || 25));
+  const where = ["u.deleted_at IS NULL"], params: any[] = [];
+  if (q.q?.trim()) { where.push("(u.name LIKE ? OR u.mobile LIKE ? OR u.email LIKE ? OR u.referral_code LIKE ?)");
+    const like = `%${q.q.trim()}%`; params.push(like, like, like, like); }
+  if (["active", "blocked"].includes(q.status ?? "")) { where.push("u.status=?"); params.push(q.status); }
+  if (q.verified === "yes") where.push("u.mobile_verified_at IS NOT NULL");
+  if (q.verified === "no") where.push("u.mobile_verified_at IS NULL");
+  if (q.plus === "active") where.push(`EXISTS (SELECT 1 FROM plus_subscriptions p WHERE p.user_id=u.id
+    AND p.status='active' AND (p.expires_at IS NULL OR p.expires_at>?))`), params.push(nowIso());
+  if (q.plus === "pending") where.push(`EXISTS (SELECT 1 FROM plus_subscriptions p WHERE p.user_id=u.id AND p.status='pending_payment')`);
+  if (q.plus === "none") where.push(`NOT EXISTS (SELECT 1 FROM plus_subscriptions p WHERE p.user_id=u.id AND p.status IN ('active','pending_payment'))`);
+  if (q.from) { where.push("u.created_at>=?"); params.push(q.from); }
+  if (q.to) { where.push("u.created_at<=?"); params.push(q.to); }
+  if (q.minPoints) { where.push("u.points_balance>=?"); params.push(Math.max(0, parseInt(q.minPoints) || 0)); }
+  if (q.noShows === "yes") where.push("u.no_show_count>0");
+  const segmentSql = `CASE
+    WHEN EXISTS (SELECT 1 FROM plus_subscriptions p WHERE p.user_id=u.id AND p.status='active'
+      AND (p.expires_at IS NULL OR p.expires_at>'${nowIso()}')) THEN 'plus'
+    WHEN (SELECT COUNT(*) FROM claims cl WHERE cl.user_id=u.id AND cl.status='redeemed')>=3 THEN 'loyal'
+    WHEN EXISTS (SELECT 1 FROM claims cl WHERE cl.user_id=u.id AND cl.status='redeemed') THEN 'redeemed'
+    WHEN EXISTS (SELECT 1 FROM claims cl WHERE cl.user_id=u.id) THEN 'claimed'
+    ELSE 'new' END`;
+  if (["plus", "loyal", "redeemed", "claimed", "new"].includes(q.segment ?? ""))
+    { where.push(`${segmentSql}=?`); params.push(q.segment); }
+  if (q.activity === "active30") where.push(`EXISTS (SELECT 1 FROM claims cl WHERE cl.user_id=u.id AND cl.created_at>=?)`),
+    params.push(new Date(Date.now() - 30 * 86400000).toISOString());
+  if (q.activity === "dormant90") where.push(`NOT EXISTS (SELECT 1 FROM claims cl WHERE cl.user_id=u.id AND cl.created_at>=?)`),
+    params.push(new Date(Date.now() - 90 * 86400000).toISOString());
+  const order = q.sort === "points" ? "u.points_balance DESC, u.created_at DESC"
+    : q.sort === "claims" ? "claims DESC, u.created_at DESC"
+    : q.sort === "oldest" ? "u.created_at ASC" : "u.created_at DESC";
+  const totalRow = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM users u WHERE ${where.join(" AND ")}`, ...params);
   const rows = await all<any>(c.env.DB,
-    `SELECT u.id,u.name,u.mobile,u.email,u.mobile_verified_at,u.points_balance,u.status,u.created_at,
+    `SELECT u.id,u.name,u.mobile,u.email,u.mobile_verified_at,u.points_balance,u.status,
+            u.no_show_count,u.created_at, ${segmentSql} AS segment,
             (SELECT COUNT(*) FROM claims cl WHERE cl.user_id=u.id) claims,
             (SELECT COUNT(*) FROM claims cl WHERE cl.user_id=u.id AND cl.status='redeemed') redeemed,
-            (SELECT status FROM plus_subscriptions p WHERE p.user_id=u.id ORDER BY p.created_at DESC LIMIT 1) plus_status
-     FROM users u WHERE u.deleted_at IS NULL ORDER BY u.created_at DESC LIMIT 200`);
-  return c.json({ customers: rows.map((u) => ({ id: u.id, name: u.name, mobile: u.mobile, email: u.email,
-    mobileVerified: !!u.mobile_verified_at, pointsBalance: u.points_balance, status: u.status,
-    claims: u.claims, redeemed: u.redeemed, plusStatus: u.plus_status, createdAt: u.created_at,
-    segment: u.plus_status === "active" ? "plus" : u.redeemed > 0 ? "redeemed" : u.claims > 0 ? "claimed" : "new" })) });
+            (SELECT MAX(cl.created_at) FROM claims cl WHERE cl.user_id=u.id) last_claim_at,
+            (SELECT status FROM plus_subscriptions p WHERE p.user_id=u.id ORDER BY p.created_at DESC LIMIT 1) plus_status,
+            (SELECT expires_at FROM plus_subscriptions p WHERE p.user_id=u.id AND p.status='active'
+              ORDER BY p.expires_at DESC LIMIT 1) plus_expires_at
+     FROM users u WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ...params, pageSize, (page - 1) * pageSize);
+  const summary = await first<any>(c.env.DB, `SELECT
+    (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL) total,
+    (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND mobile_verified_at IS NOT NULL) verified,
+    (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND status='blocked') blocked,
+    (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND no_show_count>=2) repeat_no_show,
+    (SELECT COUNT(DISTINCT user_id) FROM plus_subscriptions WHERE status='active'
+      AND (expires_at IS NULL OR expires_at>?)) plus_active,
+    (SELECT COUNT(*) FROM plus_subscriptions WHERE status='pending_payment') plus_pending,
+    (SELECT COUNT(DISTINCT user_id) FROM claims WHERE created_at>=?) active30,
+    (SELECT COUNT(*) FROM users u WHERE u.deleted_at IS NULL AND u.points_balance>=500
+      AND NOT EXISTS (SELECT 1 FROM claims cl WHERE cl.user_id=u.id AND cl.created_at>=?)) dormant_points`,
+    nowIso(), new Date(Date.now() - 30 * 86400000).toISOString(),
+    new Date(Date.now() - 90 * 86400000).toISOString());
+  const segments = await all<any>(c.env.DB,
+    `SELECT ${segmentSql} segment, COUNT(*) n FROM users u WHERE u.deleted_at IS NULL GROUP BY segment`);
+  const total = totalRow?.n ?? 0;
+  return c.json({
+    customers: rows.map((u) => ({ id: u.id, name: u.name, mobile: u.mobile, email: u.email,
+      mobileVerified: !!u.mobile_verified_at, pointsBalance: u.points_balance, status: u.status,
+      noShowCount: u.no_show_count, claims: u.claims, redeemed: u.redeemed,
+      lastClaimAt: u.last_claim_at, plusStatus: u.plus_status, plusExpiresAt: u.plus_expires_at,
+      createdAt: u.created_at, segment: u.segment })),
+    total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)),
+    summary: { total: summary.total, verified: summary.verified, blocked: summary.blocked,
+      repeatNoShow: summary.repeat_no_show, plusActive: summary.plus_active,
+      plusPending: summary.plus_pending, active30: summary.active30,
+      dormantPoints: summary.dormant_points,
+      segments: Object.fromEntries(segments.map((r: any) => [r.segment, r.n])) },
+    automation: [
+      "Segments are calculated from claims/Plus — nobody maintains them by hand.",
+      "Work exceptions only: Plus pending, repeat no-shows, blocked, dormant points.",
+      "Search/filter server-side; one page at a time even at 10,000+ customers.",
+    ] });
 });
+
 app.post("/api/v1/nexus/customers/:id/status", requireKind("nexus"), async (c) => {
   const input = await body(c, z.object({ status: z.enum(["active", "blocked"]), reason: z.string().trim().min(3).max(300) }));
   if (isResponse(input)) return input;
@@ -4011,43 +4503,119 @@ app.get("/api/v1/nexus/audit", requireKind("nexus"), async (c) => {
   return c.json({ audit: rows.map(mapAudit) });
 });
 app.get("/api/v1/nexus/analytics", requireKind("nexus"), async (c) => {
+  // Filtered Insights: every number respects the same date/category/vendor/
+  // payment/status slice, compared with the previous equal-length period.
+  const q = c.req.query();
+  const days = [7, 30, 90, 365].includes(parseInt(q.days ?? "")) ? parseInt(q.days!) : 30;
+  const to = q.to ? new Date(q.to) : new Date();
+  const from = q.from ? new Date(q.from) : new Date(to.getTime() - days * 86400000);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to)
+    return c.json({ error: "validation", message: "Invalid date range" }, 422);
+  const span = Math.max(86400000, to.getTime() - from.getTime());
+  const prevFrom = new Date(from.getTime() - span), prevTo = from;
+  const filters: string[] = [], params: any[] = [];
+  if (q.category) { filters.push(`(cat.slug=? OR EXISTS (
+      SELECT 1 FROM categories parent WHERE parent.id=cat.parent_id AND parent.slug=?))`);
+    params.push(q.category, q.category); }
+  if (q.vendorId) { filters.push("cl.vendor_id=?"); params.push(q.vendorId); }
+  if (q.paymentMode) { filters.push("cl.payment_mode=?"); params.push(q.paymentMode); }
+  if (q.claimStatus) { filters.push("cl.status=?"); params.push(q.claimStatus); }
+  if (q.city) { filters.push("(b.city=? OR b.municipality=?)"); params.push(q.city, q.city); }
+  const filterSql = filters.length ? ` AND ${filters.join(" AND ")}` : "";
+  const joins = `FROM claims cl JOIN deals d ON d.id=cl.deal_id
+    LEFT JOIN categories cat ON cat.id=d.category_id
+    LEFT JOIN vendor_branches b ON b.vendor_id=cl.vendor_id AND b.is_primary=1`;
+  const period = async (a: Date, b: Date) => first<any>(c.env.DB,
+    `SELECT COUNT(*) claims, SUM(cl.status='redeemed') redeemed,
+       SUM(cl.status='cancelled') cancelled, SUM(cl.status='no_show') no_shows,
+       COUNT(DISTINCT cl.user_id) customers, COUNT(DISTINCT cl.vendor_id) vendors,
+       COALESCE(SUM(cl.amount_paid_paisa),0) gross_paid,
+       COALESCE(SUM(cl.commission_paisa),0) commission,
+       COALESCE(SUM(cl.vendor_payable_paisa),0) vendor_payable,
+       COALESCE(SUM(CASE WHEN cl.payout_status='refund_due' THEN cl.amount_paid_paisa ELSE 0 END),0) refunds_due,
+       COALESCE(SUM(cl.points_discount_paisa),0) points_discount
+     ${joins} WHERE cl.created_at>=? AND cl.created_at<?${filterSql}`,
+    a.toISOString(), b.toISOString(), ...params);
+  const [current, previous] = await Promise.all([period(from, to), period(prevFrom, prevTo)]);
   const daily = await all<any>(c.env.DB,
-    `SELECT substr(created_at,1,10) day, COUNT(*) claims, SUM(status='redeemed') redeemed,
-            COALESCE(SUM(commission_paisa),0) commission FROM claims GROUP BY day ORDER BY day DESC LIMIT 30`);
+    `SELECT substr(cl.created_at,1,10) day, COUNT(*) claims,
+       SUM(cl.status='redeemed') redeemed, COALESCE(SUM(cl.commission_paisa),0) commission,
+       COALESCE(SUM(cl.amount_paid_paisa),0) gross_paid
+     ${joins} WHERE cl.created_at>=? AND cl.created_at<?${filterSql}
+     GROUP BY day ORDER BY day ASC LIMIT 366`, from.toISOString(), to.toISOString(), ...params);
   const byCategory = await all<any>(c.env.DB,
-    `SELECT COALESCE(cat.name,'Uncategorised') category, COUNT(cl.id) claims, SUM(cl.status='redeemed') redeemed
-     FROM claims cl JOIN deals d ON d.id=cl.deal_id LEFT JOIN categories cat ON cat.id=d.category_id GROUP BY category`);
+    `SELECT COALESCE(cat.name,'Uncategorised') category, COALESCE(cat.slug,'uncategorised') slug,
+       COUNT(cl.id) claims, SUM(cl.status='redeemed') redeemed,
+       COALESCE(SUM(cl.commission_paisa),0) commission
+     ${joins} WHERE cl.created_at>=? AND cl.created_at<?${filterSql}
+     GROUP BY category, slug ORDER BY claims DESC LIMIT 30`, from.toISOString(), to.toISOString(), ...params);
   const topVendors = await all<any>(c.env.DB,
-    `SELECT v.business_name, COUNT(cl.id) claims, SUM(cl.status='redeemed') redeemed,
-            COALESCE(SUM(cl.commission_paisa),0) commission FROM vendors v LEFT JOIN claims cl ON cl.vendor_id=v.id
-     GROUP BY v.id ORDER BY redeemed DESC, claims DESC LIMIT 10`);
-  const funnel = await first<any>(c.env.DB,
-    `SELECT (SELECT COUNT(*) FROM users) customers, (SELECT COUNT(*) FROM vendors WHERE status='active') active_vendors,
-            (SELECT COUNT(*) FROM deals WHERE status='live') live_deals, (SELECT COUNT(*) FROM claims) claims,
-            (SELECT COUNT(*) FROM claims WHERE status='redeemed') redeemed,
-            (SELECT COUNT(*) FROM plus_subscriptions WHERE status='active') plus_active,
-            (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress')) open_tickets,
-            (SELECT COUNT(*) FROM guarantee_cases WHERE status='open') open_guarantees`);
-  const revenue = await first<any>(c.env.DB,
-    `SELECT COALESCE(SUM(amount_paid_paisa),0) gross_paid,
-            COALESCE(SUM(commission_paisa),0) commission,
-            COALESCE(SUM(vendor_payable_paisa),0) vendor_payable,
-            COALESCE(SUM(CASE WHEN payout_status='refund_due' THEN amount_paid_paisa ELSE 0 END),0) refunds_due
-     FROM claims`);
+    `SELECT v.id, v.vendor_number, v.business_name, COUNT(cl.id) claims,
+       SUM(cl.status='redeemed') redeemed, COALESCE(SUM(cl.commission_paisa),0) commission
+     FROM vendors v JOIN claims cl ON cl.vendor_id=v.id JOIN deals d ON d.id=cl.deal_id
+     LEFT JOIN categories cat ON cat.id=d.category_id
+     LEFT JOIN vendor_branches b ON b.vendor_id=cl.vendor_id AND b.is_primary=1
+     WHERE cl.created_at>=? AND cl.created_at<?${filterSql}
+     GROUP BY v.id ORDER BY redeemed DESC, claims DESC LIMIT 15`,
+    from.toISOString(), to.toISOString(), ...params);
   const popularDeals = await all<any>(c.env.DB,
-    `SELECT d.id, d.title, v.business_name, d.quantity_claimed,
-            (SELECT COUNT(*) FROM saved_deals sd WHERE sd.deal_id=d.id) saved,
-            (SELECT COUNT(*) FROM claims cl WHERE cl.deal_id=d.id AND cl.status='redeemed') redeemed
-     FROM deals d JOIN vendors v ON v.id=d.vendor_id WHERE d.deleted_at IS NULL
-     ORDER BY d.quantity_claimed DESC, saved DESC LIMIT 10`);
-  return c.json({ revenue: { grossPaidPaisa: revenue.gross_paid, commissionPaisa: revenue.commission,
-      vendorPayablePaisa: revenue.vendor_payable, refundsDuePaisa: revenue.refunds_due },
-    popularDeals: popularDeals.map((d) => ({ id: d.id, title: d.title, vendorName: d.business_name,
-      claimed: d.quantity_claimed, saved: d.saved, redeemed: d.redeemed })),
-    daily: daily.reverse(), byCategory, topVendors: topVendors.map((v) => ({
-      businessName: v.business_name, claims: v.claims, redeemed: v.redeemed ?? 0, commissionPaisa: v.commission })),
-    funnel, northStar: "redemptions/week", note: "Real rows only — empty means no activity yet." });
+    `SELECT d.id, d.title, v.business_name, COUNT(cl.id) claimed,
+       SUM(cl.status='redeemed') redeemed,
+       (SELECT COUNT(*) FROM saved_deals sd WHERE sd.deal_id=d.id) saved
+     FROM deals d JOIN vendors v ON v.id=d.vendor_id JOIN claims cl ON cl.deal_id=d.id
+     LEFT JOIN categories cat ON cat.id=d.category_id
+     LEFT JOIN vendor_branches b ON b.vendor_id=cl.vendor_id AND b.is_primary=1
+     WHERE d.deleted_at IS NULL AND cl.created_at>=? AND cl.created_at<?${filterSql}
+     GROUP BY d.id ORDER BY claimed DESC, redeemed DESC LIMIT 15`,
+    from.toISOString(), to.toISOString(), ...params);
+  const [categories, vendors, cities] = await Promise.all([
+    all<any>(c.env.DB, "SELECT slug,name FROM categories WHERE is_active=1 ORDER BY sort_order,name"),
+    all<any>(c.env.DB, `SELECT id,vendor_number,business_name FROM vendors
+      WHERE deleted_at IS NULL ORDER BY vendor_number,business_name LIMIT 500`),
+    all<any>(c.env.DB, `SELECT DISTINCT COALESCE(NULLIF(city,''),municipality) city
+      FROM vendor_branches WHERE COALESCE(NULLIF(city,''),municipality) IS NOT NULL ORDER BY city LIMIT 100`),
+  ]);
+  const funnel = await first<any>(c.env.DB,
+    `SELECT (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL) customers,
+       (SELECT COUNT(*) FROM vendors WHERE status='active') active_vendors,
+       (SELECT COUNT(*) FROM deals WHERE status='live') live_deals,
+       (SELECT COUNT(*) FROM plus_subscriptions WHERE status='active'
+         AND (expires_at IS NULL OR expires_at>?)) plus_active,
+       (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress')) open_tickets,
+       (SELECT COUNT(*) FROM guarantee_cases WHERE status='open') open_guarantees`, nowIso());
+  const delta = (a: any, b: any) => b ? Math.round(((a ?? 0) - b) / b * 1000) / 10 : null;
+  const mapPeriod = (r: any) => ({ claims: r.claims ?? 0, redeemed: r.redeemed ?? 0,
+    cancelled: r.cancelled ?? 0, noShows: r.no_shows ?? 0, customers: r.customers ?? 0,
+    vendors: r.vendors ?? 0, grossPaidPaisa: r.gross_paid ?? 0,
+    commissionPaisa: r.commission ?? 0, vendorPayablePaisa: r.vendor_payable ?? 0,
+    refundsDuePaisa: r.refunds_due ?? 0, pointsDiscountPaisa: r.points_discount ?? 0,
+    redemptionRate: r.claims ? Math.round((r.redeemed ?? 0) / r.claims * 1000) / 10 : 0 });
+  const cur = mapPeriod(current), prev = mapPeriod(previous);
+  return c.json({
+    filters: { days, from: from.toISOString(), to: to.toISOString(),
+      category: q.category ?? "", vendorId: q.vendorId ?? "",
+      paymentMode: q.paymentMode ?? "", claimStatus: q.claimStatus ?? "", city: q.city ?? "" },
+    options: { categories, vendors: vendors.map((v: any) => ({ id: v.id,
+      label: `${vendorNumberLabel(v.vendor_number) ?? ""} ${v.business_name}`.trim() })),
+      cities: cities.map((r: any) => r.city).filter(Boolean) },
+    summary: cur, previous: prev,
+    changePct: { claims: delta(cur.claims, prev.claims), redeemed: delta(cur.redeemed, prev.redeemed),
+      commission: delta(cur.commissionPaisa, prev.commissionPaisa),
+      grossPaid: delta(cur.grossPaidPaisa, prev.grossPaidPaisa) },
+    revenue: { grossPaidPaisa: cur.grossPaidPaisa, commissionPaisa: cur.commissionPaisa,
+      vendorPayablePaisa: cur.vendorPayablePaisa, refundsDuePaisa: cur.refundsDuePaisa },
+    daily: daily.map((d: any) => ({ day: d.day, claims: d.claims, redeemed: d.redeemed ?? 0,
+      commission: d.commission, grossPaidPaisa: d.gross_paid })),
+    byCategory, funnel, northStar: "redemptions/week",
+    popularDeals: popularDeals.map((d: any) => ({ id: d.id, title: d.title,
+      vendorName: d.business_name, claimed: d.claimed, saved: d.saved, redeemed: d.redeemed ?? 0 })),
+    topVendors: topVendors.map((v: any) => ({ id: v.id,
+      vendorNumber: vendorNumberLabel(v.vendor_number), businessName: v.business_name,
+      claims: v.claims, redeemed: v.redeemed ?? 0, commissionPaisa: v.commission })),
+    note: "Every figure respects the filters above and is compared with the previous equal period. Aggregated in SQL — no raw journal is loaded.",
+  });
 });
+
 app.get("/api/v1/nexus/api-monitoring", requireKind("nexus"), async (c) => {
   const keys = await all<any>(c.env.DB,
     `SELECT k.id,k.vendor_id,k.name,k.key_prefix,k.scopes_json,k.rate_limit_per_minute,k.last_used_at,k.revoked_at,k.created_at,
@@ -4068,52 +4636,236 @@ app.post("/api/v1/nexus/api-keys/:id/revoke", requireKind("nexus"), async (c) =>
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "api_key_revoked", "api_key", c.req.param("id")!, null, null);
   return c.json({ ok: true });
 });
-// Support + guarantee + community moderation + reported reviews
+// Support + guarantee + community moderation + reported reviews.
+// Business cases: tickets = help/account/booking/payment problems;
+// guarantee = vendor dishonoured a paid/valid claim (refund/rebook/points);
+// community = customer-spotted deal needing truth check before public;
+// reports = fake/abusive review or misleading deal needing moderation.
 app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
+  await sweepSupportAssignments(c.env.DB);
+  const q = c.req.query(), me = c.get("session")!.nexusUserId!;
+  const page = Math.max(1, parseInt(q.page ?? "1") || 1);
+  const pageSize = Math.min(100, Math.max(10, parseInt(q.pageSize ?? "25") || 25));
+  const view = q.view ?? "action"; // action|mine|unassigned|overdue|all|closed
+  const where: string[] = [], params: any[] = [];
+  if (view === "action") where.push("t.status IN ('open','in_progress')");
+  if (view === "closed") where.push("t.status IN ('resolved','closed')");
+  if (view === "mine") { where.push("t.assigned_to=? AND t.status IN ('open','in_progress')"); params.push(me); }
+  if (view === "unassigned") where.push("t.assigned_to IS NULL AND t.status IN ('open','in_progress')");
+  if (view === "overdue") { where.push("t.status IN ('open','in_progress') AND t.due_at IS NOT NULL AND t.due_at<?"); params.push(nowIso()); }
+  if (q.status) { where.push("t.status=?"); params.push(q.status); }
+  if (q.category) { where.push("t.category=?"); params.push(q.category); }
+  if (q.priority) { where.push("t.priority=?"); params.push(q.priority); }
+  if (q.source) { where.push("t.source=?"); params.push(q.source); }
+  if (q.assignee === "unassigned") where.push("t.assigned_to IS NULL");
+  else if (q.assignee) { where.push("t.assigned_to=?"); params.push(q.assignee); }
+  if (q.q?.trim()) { where.push("(t.subject LIKE ? OR t.body LIKE ? OR u.name LIKE ? OR v.business_name LIKE ?)");
+    const like = `%${q.q.trim()}%`; params.push(like, like, like, like); }
+  if (q.from) { where.push("t.created_at>=?"); params.push(q.from); }
+  if (q.to) { where.push("t.created_at<=?"); params.push(q.to); }
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const totalRow = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM support_tickets t LEFT JOIN users u ON u.id=t.user_id
+     LEFT JOIN vendors v ON v.id=t.vendor_id ${whereSql}`, ...params);
   const tickets = await all<any>(c.env.DB,
-    `SELECT t.*, u.name AS customer_name, v.business_name AS vendor_name
+    `SELECT t.*, u.name AS customer_name, u.email AS customer_email, u.mobile AS customer_mobile,
+            v.business_name AS vendor_name, v.email AS vendor_email,
+            n.name AS assigned_name, cl.claim_code
      FROM support_tickets t LEFT JOIN users u ON u.id=t.user_id
      LEFT JOIN vendors v ON v.id=t.vendor_id
-     ORDER BY t.created_at DESC LIMIT 100`);
+     LEFT JOIN nexus_users n ON n.id=t.assigned_to
+     LEFT JOIN claims cl ON cl.id=t.claim_id
+     ${whereSql}
+     ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
+       CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+       COALESCE(t.due_at,'9999') ASC, t.created_at DESC LIMIT ? OFFSET ?`,
+    ...params, pageSize, (page - 1) * pageSize);
+  const messages = tickets.length ? await all<any>(c.env.DB,
+    `SELECT m.*, n.name AS author_name FROM support_ticket_messages m
+     LEFT JOIN nexus_users n ON n.id=m.author_id
+     WHERE m.ticket_id IN (${tickets.map(() => "?").join(",")}) ORDER BY m.created_at ASC`,
+    ...tickets.map((t) => t.id)).catch(() => []) : [];
+  const byTicket = new Map<string, any[]>();
+  for (const m of messages) byTicket.set(m.ticket_id, [...(byTicket.get(m.ticket_id) ?? []), {
+    id: m.id, authorKind: m.author_kind, authorName: m.author_name, visibility: m.visibility,
+    body: m.body, createdAt: m.created_at }]);
+  const guaranteeWhere = q.guaranteeStatus ? "WHERE g.status=?" : "WHERE g.status='open'";
   const guarantees = await all<any>(c.env.DB,
-    `SELECT g.*, cl.claim_code, d.title AS deal_title, u.name AS customer_name FROM guarantee_cases g
-     JOIN claims cl ON cl.id=g.claim_id JOIN deals d ON d.id=cl.deal_id JOIN users u ON u.id=g.user_id
-     ORDER BY g.created_at DESC LIMIT 100`);
+    `SELECT g.*, cl.claim_code, cl.status AS claim_status, cl.amount_paid_paisa,
+            cl.balance_due_paisa, cl.payment_mode, d.title AS deal_title,
+            u.name AS customer_name, u.email AS customer_email,
+            v.business_name AS vendor_name, n.name AS assigned_name
+     FROM guarantee_cases g JOIN claims cl ON cl.id=g.claim_id
+     JOIN deals d ON d.id=cl.deal_id JOIN users u ON u.id=g.user_id
+     JOIN vendors v ON v.id=cl.vendor_id LEFT JOIN nexus_users n ON n.id=g.assigned_to
+     ${guaranteeWhere}
+     ORDER BY CASE g.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
+       COALESCE(g.due_at,'9999'), g.created_at DESC LIMIT 50`,
+    ...(q.guaranteeStatus ? [q.guaranteeStatus] : []));
   const community = await all<any>(c.env.DB,
-    `SELECT cd.*, u.name AS scout_name, 0 AS votes FROM community_deals cd JOIN users u ON u.id=cd.user_id
-     WHERE cd.status='pending' ORDER BY cd.created_at DESC`).catch(() => []);
+    `SELECT cd.*, u.name AS scout_name, n.name AS assigned_name,
+       (SELECT COUNT(*) FROM community_votes cv WHERE cv.community_deal_id=cd.id) votes
+     FROM community_deals cd JOIN users u ON u.id=cd.user_id
+     LEFT JOIN nexus_users n ON n.id=cd.assigned_to
+     WHERE cd.status=? ORDER BY cd.created_at ASC LIMIT 50`, q.communityStatus ?? "pending").catch(() => []);
   const reportedReviews = await all<any>(c.env.DB,
-    `SELECT r.*, u.name AS customer_name FROM reviews r JOIN users u ON u.id=r.user_id WHERE r.status='reported'`);
-  const reports = await all<any>(c.env.DB, "SELECT * FROM deal_reports WHERE status='open' ORDER BY created_at DESC").catch(() => []);
-  return c.json({ tickets: tickets.map((t) => ({ id: t.id, subject: t.subject, body: t.body, transcript: t.transcript,
-      status: t.status, source: t.source, customerName: t.customer_name, vendorName: t.vendor_name,
-      userId: t.user_id, vendorId: t.vendor_id, createdAt: t.created_at })),
-    guarantees: guarantees.map((g) => ({ id: g.id, claimCode: g.claim_code, dealTitle: g.deal_title,
-      customerName: g.customer_name, reason: g.reason, status: g.status, createdAt: g.created_at })),
+    `SELECT r.*, u.name AS customer_name, d.title AS deal_title, v.business_name AS vendor_name,
+            n.name AS assigned_name
+     FROM reviews r JOIN users u ON u.id=r.user_id JOIN deals d ON d.id=r.deal_id
+     JOIN vendors v ON v.id=r.vendor_id LEFT JOIN nexus_users n ON n.id=r.assigned_to
+     WHERE r.status='reported' ORDER BY COALESCE(r.reported_at,r.created_at) ASC LIMIT 50`);
+  const reports = await all<any>(c.env.DB,
+    `SELECT r.*, d.title AS deal_title, d.status AS deal_status, v.business_name AS vendor_name,
+            u.name AS customer_name, n.name AS assigned_name
+     FROM deal_reports r LEFT JOIN deals d ON d.id=r.deal_id
+     LEFT JOIN vendors v ON v.id=d.vendor_id JOIN users u ON u.id=r.user_id
+     LEFT JOIN nexus_users n ON n.id=r.assigned_to
+     WHERE r.status=? ORDER BY r.created_at ASC LIMIT 50`, q.reportStatus ?? "open").catch(() => []);
+  const team = await all<any>(c.env.DB,
+    `SELECT n.id,n.name,n.email,n.role,n.status,
+       (SELECT COUNT(*) FROM support_tickets t WHERE t.assigned_to=n.id AND t.status IN ('open','in_progress')) open_tickets,
+       (SELECT COUNT(*) FROM guarantee_cases g WHERE g.assigned_to=n.id AND g.status='open') open_guarantees
+     FROM nexus_users n WHERE n.status='active' ORDER BY n.role,n.name`);
+  const counts = await first<any>(c.env.DB, `SELECT
+    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress')) open_tickets,
+    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress') AND assigned_to=?) mine,
+    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress') AND assigned_to IS NULL) unassigned,
+    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress') AND due_at<?) overdue,
+    (SELECT COUNT(*) FROM guarantee_cases WHERE status='open') guarantees,
+    (SELECT COUNT(*) FROM community_deals WHERE status='pending') community,
+    (SELECT COUNT(*) FROM reviews WHERE status='reported') reported_reviews,
+    (SELECT COUNT(*) FROM deal_reports WHERE status='open') deal_reports`, me, nowIso());
+  const total = totalRow?.n ?? 0;
+  return c.json({
+    tickets: tickets.map((t) => ({ id: t.id, subject: t.subject, body: t.body,
+      transcript: t.transcript, status: t.status, source: t.source, category: t.category,
+      priority: t.priority, assignedTo: t.assigned_to, assignedName: t.assigned_name,
+      dueAt: t.due_at, overdue: !!t.due_at && t.due_at < nowIso() &&
+        ["open", "in_progress"].includes(t.status),
+      firstResponseAt: t.first_response_at, resolvedAt: t.resolved_at,
+      resolution: t.resolution, customerName: t.customer_name, customerEmail: t.customer_email,
+      customerMobile: t.customer_mobile, vendorName: t.vendor_name, vendorEmail: t.vendor_email,
+      userId: t.user_id, vendorId: t.vendor_id, claimId: t.claim_id, claimCode: t.claim_code,
+      messages: byTicket.get(t.id) ?? [], createdAt: t.created_at, updatedAt: t.updated_at })),
+    total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)),
+    counts: { openTickets: counts.open_tickets, mine: counts.mine, unassigned: counts.unassigned,
+      overdue: counts.overdue, guarantees: counts.guarantees, community: counts.community,
+      reportedReviews: counts.reported_reviews, dealReports: counts.deal_reports },
+    team: team.map((n: any) => ({ id: n.id, name: n.name, email: n.email, role: n.role,
+      openTickets: n.open_tickets, openGuarantees: n.open_guarantees })),
+    guarantees: guarantees.map((g) => ({ id: g.id, claimId: g.claim_id, claimCode: g.claim_code,
+      claimStatus: g.claim_status, amountPaidPaisa: g.amount_paid_paisa,
+      balanceDuePaisa: g.balance_due_paisa, paymentMode: g.payment_mode,
+      dealTitle: g.deal_title, vendorName: g.vendor_name, customerName: g.customer_name,
+      customerEmail: g.customer_email, reason: g.reason, status: g.status,
+      priority: g.priority, assignedTo: g.assigned_to, assignedName: g.assigned_name,
+      dueAt: g.due_at, resolutionNote: g.resolution_note, vendorResponse: g.vendor_response,
+      createdAt: g.created_at })),
     communityPending: community.map(mapCommunity),
-    reportedReviews: reportedReviews.map((r) => ({ id: r.id, rating: r.rating, body: r.body, customerName: r.customer_name })),
-    dealReports: reports.map((r: any) => ({ id: r.id, dealId: r.deal_id, reason: r.reason, createdAt: r.created_at })) });
+    reportedReviews: reportedReviews.map((r) => ({ id: r.id, rating: r.rating, body: r.body,
+      customerName: r.customer_name, dealTitle: r.deal_title, vendorName: r.vendor_name,
+      reportReason: r.report_reason, reportedAt: r.reported_at,
+      assignedTo: r.assigned_to, assignedName: r.assigned_name, createdAt: r.created_at })),
+    dealReports: reports.map((r: any) => ({ id: r.id, dealId: r.deal_id, dealTitle: r.deal_title,
+      dealStatus: r.deal_status, vendorName: r.vendor_name, customerName: r.customer_name,
+      reason: r.reason, status: r.status, assignedTo: r.assigned_to,
+      assignedName: r.assigned_name, createdAt: r.created_at })),
+    workflow: {
+      tickets: "Auto-triaged + assigned to least-loaded support admin. Reply publicly, note internally, resolve with a resolution; customer/vendor is notified in-app (email when configured).",
+      guarantee: "Vendor dishonoured a valid claim: check claim/payment/vendor response, then refund (Money queue), rebook, points, or reject with evidence note.",
+      community: "Customer-spotted deal: verify vendor/price/area before approving; approval awards scout 25 points once. Reject with reason.",
+      reports: "Reported review/deal: hide/restore review or resolve/dismiss deal report; 3 open deal reports auto-pause the deal.",
+    } });
 });
 app.patch("/api/v1/nexus/support/:id", requireKind("nexus"), async (c) => {
-  const input = await body(c, z.object({ status: z.enum(["open", "in_progress", "resolved", "closed"]).optional(),
-    reply: z.string().trim().min(1).max(2000).optional() }));
+  const input = await body(c, z.object({
+    status: z.enum(["open", "in_progress", "resolved", "closed"]).optional(),
+    category: z.enum(SUPPORT_CATEGORIES).optional(),
+    priority: z.enum(SUPPORT_PRIORITIES).optional(),
+    assignedTo: z.string().trim().max(80).nullable().optional(),
+    dueAt: z.string().datetime().nullable().optional(),
+    reply: z.string().trim().min(1).max(4000).optional(),
+    internalNote: z.string().trim().min(1).max(4000).optional(),
+    resolution: z.string().trim().min(3).max(1000).optional(),
+  }));
   if (isResponse(input)) return input;
   const t = await first<any>(c.env.DB, "SELECT * FROM support_tickets WHERE id=?", c.req.param("id"));
   if (!t) return c.json({ error: "not_found" }, 404);
-  await run(c.env.DB, "UPDATE support_tickets SET status=?, updated_at=? WHERE id=?", input.status ?? t.status, nowIso(), t.id);
-  if (input.reply && t.user_id) await notify(c.env.DB, "customer", t.user_id, "support_reply", "SaveGara support replied", input.reply, "support_ticket", t.id);
-  return c.json({ ok: true });
+  if (input.assignedTo) {
+    const assignee = await first(c.env.DB,
+      "SELECT id FROM nexus_users WHERE id=? AND status='active'", input.assignedTo);
+    if (!assignee) return c.json({ error: "validation", message: "Assignee is not an active Nexus admin" }, 422);
+  }
+  const now = nowIso(), actor = c.get("session")!.nexusUserId!;
+  const status = input.status ?? (input.reply && t.status === "open" ? "in_progress" : t.status);
+  if (["resolved", "closed"].includes(status) && !input.resolution && !t.resolution && !input.reply)
+    return c.json({ error: "validation",
+      message: "Add a resolution (what was done) before resolving/closing" }, 422);
+  await run(c.env.DB, `UPDATE support_tickets SET status=?, category=?, priority=?,
+      assigned_to=?, due_at=?, resolution=?, first_response_at=COALESCE(first_response_at,?),
+      resolved_at=?, closed_at=?, updated_at=? WHERE id=?`,
+    status, input.category ?? t.category, input.priority ?? t.priority,
+    input.assignedTo === undefined ? t.assigned_to : input.assignedTo,
+    input.dueAt === undefined ? t.due_at : input.dueAt,
+    input.resolution ?? t.resolution, input.reply ? now : null,
+    status === "resolved" ? (t.resolved_at ?? now) : t.resolved_at,
+    status === "closed" ? (t.closed_at ?? now) : t.closed_at, now, t.id);
+  const addMessage = async (visibility: string, text?: string) => {
+    if (!text) return;
+    await run(c.env.DB, `INSERT INTO support_ticket_messages
+      (id,ticket_id,author_kind,author_id,visibility,body,created_at)
+      VALUES (?,?, 'nexus', ?, ?, ?, ?)`, newId("stm"), t.id, actor, visibility, text, now);
+  };
+  await addMessage("public", input.reply);
+  await addMessage("internal", input.internalNote);
+  if (input.resolution && input.resolution !== t.resolution)
+    await addMessage("internal", `Resolution: ${input.resolution}`);
+  const publicText = input.reply ?? (["resolved", "closed"].includes(status) && input.resolution
+    ? `Resolved: ${input.resolution}` : null);
+  if (publicText) {
+    if (t.user_id) await notify(c.env.DB, "customer", t.user_id, "support_reply",
+      "SaveGara support replied", publicText, "support_ticket", t.id);
+    if (t.vendor_id) await notify(c.env.DB, "vendor", t.vendor_id, "support_reply",
+      "SaveGara support replied", publicText, "support_ticket", t.id);
+    if (emailResetConfigured(c.env)) {
+      const company = await companyProfile(c.env.DB);
+      const recipient = t.user_id
+        ? (await first<any>(c.env.DB, "SELECT email FROM users WHERE id=?", t.user_id))?.email
+        : t.vendor_id ? (await first<any>(c.env.DB, "SELECT email FROM vendors WHERE id=?", t.vendor_id))?.email : null;
+      if (recipient) background(c, sendEmail(c.env, { to: recipient,
+        subject: `SaveGara support: ${t.subject}`,
+        text: `${publicText}
+
+Ticket ${t.id} · Status ${status}` +
+          `${company.supportEmail ? `
+Reply: ${company.supportEmail}` : ""}` +
+          `${company.supportPhone ? `
+Phone/WhatsApp: ${company.supportPhone}` : ""}`,
+        idempotencyKey: `support/${t.id}/${now}`, tag: "support_reply" }));
+    }
+  }
+  await audit(c.env.DB, actor, "support_ticket_updated", "support_ticket", t.id, t.vendor_id,
+    input.resolution ?? input.reply ?? status,
+    { status, assignedTo: input.assignedTo, priority: input.priority, category: input.category });
+  return c.json({ ok: true, status });
 });
 app.post("/api/v1/nexus/guarantee/:id/resolve", requireKind("nexus"), async (c) => {
   const input = await body(c, z.object({ resolution: z.enum(["refund", "rebook", "points_credit", "rejected"]),
-    points: z.number().int().min(0).max(10000).optional(), note: z.string().trim().max(500).optional() }));
+    points: z.number().int().min(0).max(10000).optional(),
+    note: z.string().trim().min(3).max(1000).optional(),
+    assignedTo: z.string().trim().max(80).nullable().optional(),
+    priority: z.enum(SUPPORT_PRIORITIES).optional(),
+    vendorResponse: z.string().trim().max(1000).optional() }));
   if (isResponse(input)) return input;
   const g = await first<any>(c.env.DB, "SELECT * FROM guarantee_cases WHERE id=?", c.req.param("id"));
   if (!g) return c.json({ error: "not_found" }, 404);
   if (g.status !== "open") return c.json({ error: "conflict", message: `Already ${g.status}` }, 409);
   const now = nowIso();
-  await run(c.env.DB, "UPDATE guarantee_cases SET status=?, resolved_by=?, updated_at=? WHERE id=?",
-    input.resolution, c.get("session")!.nexusUserId, now, g.id);
+  await run(c.env.DB, `UPDATE guarantee_cases SET status=?, resolved_by=?, resolution_note=?,
+      assigned_to=?, priority=?, vendor_response=?, updated_at=? WHERE id=?`,
+    input.resolution, c.get("session")!.nexusUserId, input.note ?? null,
+    input.assignedTo === undefined ? g.assigned_to : input.assignedTo,
+    input.priority ?? g.priority, input.vendorResponse ?? g.vendor_response, now, g.id);
   if (input.resolution === "points_credit" && (input.points ?? 0) > 0) {
     await run(c.env.DB, "UPDATE users SET points_balance=points_balance+? WHERE id=?", input.points, g.user_id);
     await run(c.env.DB, `INSERT INTO points_ledger (id,user_id,delta,reason,entity_kind,entity_id,created_at)
@@ -4124,40 +4876,116 @@ app.post("/api/v1/nexus/guarantee/:id/resolve", requireKind("nexus"), async (c) 
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "guarantee_resolved", "guarantee_case", g.id, null, input.note ?? input.resolution);
   await notify(c.env.DB, "customer", g.user_id, "guarantee_resolved", `Purchase Guarantee: ${input.resolution.replaceAll("_", " ")}`,
     input.note ?? "Nexus resolved your case.", "guarantee_case", g.id);
-  return c.json({ ok: true, resolution: input.resolution });
+  return c.json({ ok: true, resolution: input.resolution,
+    next: input.resolution === "refund" ? "Refund is now in Money → Payouts & refunds." : undefined });
+});
+app.patch("/api/v1/nexus/guarantee/:id", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    assignedTo: z.string().trim().max(80).nullable().optional(),
+    priority: z.enum(SUPPORT_PRIORITIES).optional(),
+    dueAt: z.string().datetime().nullable().optional(),
+    vendorResponse: z.string().trim().max(1000).optional() }));
+  if (isResponse(input)) return input;
+  const g = await first<any>(c.env.DB, "SELECT * FROM guarantee_cases WHERE id=?", c.req.param("id"));
+  if (!g) return c.json({ error: "not_found" }, 404);
+  await run(c.env.DB, `UPDATE guarantee_cases SET assigned_to=?, priority=?, due_at=?,
+      vendor_response=?, updated_at=? WHERE id=?`,
+    input.assignedTo === undefined ? g.assigned_to : input.assignedTo,
+    input.priority ?? g.priority, input.dueAt === undefined ? g.due_at : input.dueAt,
+    input.vendorResponse ?? g.vendor_response, nowIso(), g.id);
+  return c.json({ ok: true });
 });
 app.post("/api/v1/claims/:id/guarantee", requireKind("customer"), async (c) => {
   const input = await body(c, z.object({ reason: z.string().trim().min(5).max(1000) }));
   if (isResponse(input)) return input;
   const claim = await first<any>(c.env.DB, "SELECT * FROM claims WHERE id=? AND user_id=?", c.req.param("id"), c.get("session")!.userId);
   if (!claim) return c.json({ error: "not_found" }, 404);
+  const open = await first(c.env.DB,
+    "SELECT id FROM guarantee_cases WHERE claim_id=? AND status='open'", claim.id);
+  if (open) return c.json({ error: "conflict", message: "A guarantee case is already open for this claim" }, 409);
+  const assignee = await leastLoadedNexusAssignee(c.env.DB,
+    ["finance_admin", "platform_admin", "nexus_super_admin", "support_admin"]);
   const id = newId("gua"), now = nowIso();
-  await run(c.env.DB, `INSERT INTO guarantee_cases (id, claim_id, user_id, reason, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'open', ?, ?)`, id, claim.id, claim.user_id, input.reason, now, now);
+  await run(c.env.DB, `INSERT INTO guarantee_cases
+    (id, claim_id, user_id, reason, status, priority, assigned_to, due_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'open', 'high', ?, ?, ?, ?)`, id, claim.id, claim.user_id, input.reason,
+    assignee?.id ?? null, new Date(Date.now() + 24 * 3600_000).toISOString(), now, now);
   await notify(c.env.DB, "nexus", "nexus", "guarantee_case", "Purchase Guarantee case opened", input.reason, "guarantee_case", id);
-  return c.json({ ok: true, id, message: "Guarantee case opened — Nexus will refund, rebook or credit points if the vendor dishonoured the deal." }, 201);
+  await notify(c.env.DB, "vendor", claim.vendor_id, "guarantee_case",
+    "Purchase Guarantee case opened", "Nexus is checking this claim. Reply in claim messages with evidence.",
+    "guarantee_case", id);
+  return c.json({ ok: true, id, assignedName: assignee?.name ?? null,
+    message: "Guarantee case opened — Nexus checks the claim/payment and vendor response, then refunds, rebooks or credits points if the vendor dishonoured the deal." }, 201);
 });
 app.post("/api/v1/nexus/community/:id/moderate", requireKind("nexus"), async (c) => {
-  const input = await body(c, z.object({ approve: z.boolean() }));
+  const input = await body(c, z.object({ approve: z.boolean(),
+    reason: z.string().trim().max(500).optional(),
+    assignedTo: z.string().trim().max(80).nullable().optional() }));
   if (isResponse(input)) return input;
   const row = await first<any>(c.env.DB, "SELECT * FROM community_deals WHERE id=?", c.req.param("id"));
   if (!row) return c.json({ error: "not_found" }, 404);
-  await run(c.env.DB, "UPDATE community_deals SET status=?, updated_at=? WHERE id=?",
-    input.approve ? "approved" : "rejected", nowIso(), row.id);
+  if (row.status !== "pending")
+    return c.json({ error: "conflict", message: `Already ${row.status} — scout points are awarded once only` }, 409);
+  const now = nowIso(), actor = c.get("session")!.nexusUserId!;
+  await run(c.env.DB, `UPDATE community_deals SET status=?, assigned_to=?, reviewed_by=?,
+      review_reason=?, reviewed_at=?, updated_at=? WHERE id=? AND status='pending'`,
+    input.approve ? "approved" : "rejected",
+    input.assignedTo === undefined ? row.assigned_to : input.assignedTo,
+    actor, input.reason ?? null, now, now, row.id);
   if (input.approve) {
     await run(c.env.DB, "UPDATE users SET points_balance=points_balance+25 WHERE id=?", row.user_id);
     await run(c.env.DB, `INSERT INTO points_ledger (id,user_id,delta,reason,entity_kind,entity_id,created_at)
-      VALUES (?, ?, 25, 'community_scout', 'community_deal', ?, ?)`, newId("pts"), row.user_id, row.id, nowIso());
+      VALUES (?, ?, 25, 'community_scout', 'community_deal', ?, ?)`, newId("pts"), row.user_id, row.id, now);
   }
+  await audit(c.env.DB, actor, input.approve ? "community_approved" : "community_rejected",
+    "community_deal", row.id, null, input.reason ?? row.title);
   await notify(c.env.DB, "customer", row.user_id, "community_moderated",
-    input.approve ? "Your spotted deal is live +25 points 🎉" : "Spotted deal not approved", row.title, "community_deal", row.id);
+    input.approve ? "Your spotted deal is live +25 points 🎉" : "Spotted deal not approved",
+    input.reason ?? row.title, "community_deal", row.id);
   return c.json({ ok: true, status: input.approve ? "approved" : "rejected" });
 });
 app.post("/api/v1/nexus/reviews/:id/moderate", requireKind("nexus"), async (c) => {
-  const input = await body(c, z.object({ action: z.enum(["publish", "hide"]) }));
+  const input = await body(c, z.object({ action: z.enum(["publish", "hide"]),
+    reason: z.string().trim().max(500).optional(),
+    assignedTo: z.string().trim().max(80).nullable().optional() }));
   if (isResponse(input)) return input;
-  await run(c.env.DB, "UPDATE reviews SET status=? WHERE id=?", input.action === "publish" ? "published" : "hidden", c.req.param("id"));
-  return c.json({ ok: true });
+  const row = await first<any>(c.env.DB, "SELECT * FROM reviews WHERE id=?", c.req.param("id"));
+  if (!row) return c.json({ error: "not_found" }, 404);
+  const now = nowIso(), actor = c.get("session")!.nexusUserId!;
+  await run(c.env.DB, `UPDATE reviews SET status=?, assigned_to=?, moderated_by=?,
+      moderation_reason=?, moderated_at=? WHERE id=?`,
+    input.action === "publish" ? "published" : "hidden",
+    input.assignedTo === undefined ? row.assigned_to : input.assignedTo,
+    actor, input.reason ?? null, now, row.id);
+  await audit(c.env.DB, actor, `review_${input.action}`, "review", row.id, row.vendor_id, input.reason ?? null);
+  return c.json({ ok: true, status: input.action === "publish" ? "published" : "hidden" });
+});
+app.post("/api/v1/nexus/deal-reports/:id/resolve", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    action: z.enum(["resolved", "dismissed"]),
+    resolution: z.string().trim().min(3).max(500),
+    pauseDeal: z.boolean().optional(), restoreDeal: z.boolean().optional(),
+    assignedTo: z.string().trim().max(80).nullable().optional() }));
+  if (isResponse(input)) return input;
+  const row = await first<any>(c.env.DB, "SELECT * FROM deal_reports WHERE id=?", c.req.param("id"));
+  if (!row) return c.json({ error: "not_found" }, 404);
+  if (row.status !== "open") return c.json({ error: "conflict", message: `Already ${row.status}` }, 409);
+  const now = nowIso(), actor = c.get("session")!.nexusUserId!;
+  await run(c.env.DB, `UPDATE deal_reports SET status=?, assigned_to=?, resolved_by=?,
+      resolution=?, resolved_at=? WHERE id=?`, input.action,
+    input.assignedTo === undefined ? row.assigned_to : input.assignedTo,
+    actor, input.resolution, now, row.id);
+  if (row.deal_id && input.pauseDeal)
+    await run(c.env.DB, "UPDATE deals SET status='paused', paused_reason=?, updated_at=? WHERE id=?",
+      `Paused by Nexus: ${input.resolution}`, now, row.deal_id);
+  if (row.deal_id && input.restoreDeal)
+    await run(c.env.DB, `UPDATE deals SET status='live', paused_reason=NULL, updated_at=?
+      WHERE id=? AND status='paused' AND paused_reason LIKE 'Paused:%report%'`,
+      now, row.deal_id);
+  await audit(c.env.DB, actor, `deal_report_${input.action}`, "deal_report", row.id, null, input.resolution);
+  await notify(c.env.DB, "customer", row.user_id, "deal_report_resolved",
+    "Deal report checked", input.resolution, "deal_report", row.id);
+  return c.json({ ok: true, status: input.action });
 });
 app.post("/api/v1/nexus/cashback/:id/review", requireKind("nexus"), async (c) => {
   const input = await body(c, z.object({ approve: z.boolean() }));
@@ -4496,6 +5324,38 @@ app.post("/api/v1/plus/promo/redeem", requireKind("customer"), async (c) => {
   return c.json({ ok: true, kind: "percent_off", percentOff: promo.percent_off,
     monthlyPricePaisa: discounted, message: `${promo.percent_off}% off — pay ${Math.round(discounted / 100)} NPR for monthly Plus and submit the transaction ID.` });
 });
+
+app.get("/api/v1/nexus/company-profile", requireKind("nexus"), async (c) => c.json({
+  profile: await companyProfile(c.env.DB),
+  publicProfile: publicCompanyProfile(await companyProfile(c.env.DB)),
+  guidance: "One central profile: invoices, Plus payment details, customer footer, support and vendor communication read from here. Owner contact stays private unless Show owner publicly is on. Confirm legal/PAN/VAT details before live invoices.",
+}));
+app.put("/api/v1/nexus/company-profile", requireKind("nexus"), async (c) => {
+  const role = c.get("session")?.nexusRole ?? "";
+  if (!["nexus_super_admin", "platform_admin", "finance_admin"].includes(role))
+    return c.json({ error: "forbidden", message: "Super Admin / Platform / Finance only" }, 403);
+  const rawInput = await body(c, companyProfileSchema); if (isResponse(rawInput)) return rawInput;
+  const input = companyProfileSchema.parse(rawInput);
+  for (const k of ["supportEmail", "vendorEmail", "financeEmail", "grievanceEmail", "ownerEmail"] as const)
+    if (input[k] && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input[k]))
+      return c.json({ error: "validation", message: `${k} is not a valid email` }, 422);
+  const by = c.get("session")!.nexusUserId!;
+  await saveSiteSetting(c.env.DB, "company_profile", input, by);
+  // Keep legacy keys in sync for any older reader; central profile wins.
+  await saveSiteSetting(c.env.DB, "invoice_profile", {
+    legalName: input.legalName, address: publicCompanyProfile(input).address,
+    panVat: input.panVat, registration: input.registration,
+    email: input.financeEmail || input.supportEmail, phone: input.supportPhone,
+    issuedBy: input.issuedBy, vatRegistered: input.vatRegistered,
+    paymentInstructions: input.paymentInstructions, bankName: input.bankName,
+    accountName: input.accountName, accountNumber: input.accountNumber,
+    esewa: input.esewa, khalti: input.khalti, fonepay: input.fonepay }, by);
+  await saveSiteSetting(c.env.DB, "payment_details", companyPaymentDetails(input) ?? {}, by);
+  await audit(c.env.DB, by, "company_profile_updated", "site_settings", "company_profile", null,
+    "Central company/contact/payment profile updated");
+  return c.json({ ok: true, profile: input, publicProfile: publicCompanyProfile(input),
+    message: "Company profile saved — invoices, Plus payments, footer and support now use it." });
+});
 app.get("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
   return c.json({ plusPrices: await plusPrices(c.env.DB), paymentDetails: await siteSetting(c.env.DB, "payment_details"),
     comingSoon: await siteSetting(c.env.DB, "coming_soon"),
@@ -4521,7 +5381,11 @@ app.patch("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
     const cur = await plusPrices(c.env.DB);
     await set("plus_prices", { monthlyPaisa: input.plusMonthlyPaisa ?? cur.monthlyPaisa, yearlyPaisa: input.plusYearlyPaisa ?? cur.yearlyPaisa });
   }
-  if (input.paymentDetails) await set("payment_details", input.paymentDetails);
+  if (input.paymentDetails) {
+    await set("payment_details", input.paymentDetails);
+    const central = { ...(await companyProfile(c.env.DB)), ...input.paymentDetails };
+    await set("company_profile", central);
+  }
   if (input.comingSoon != null) await set("coming_soon", input.comingSoon);
   if (input.nearbyHelpText != null) await set("nearby_help_text", input.nearbyHelpText.trim());
   await audit(c.env.DB, by!, "settings_updated", "site_settings", "settings", null, JSON.stringify(Object.keys(input)));
@@ -5419,9 +6283,16 @@ const invoiceProfileSchema = z.object({
 });
 const DEFAULT_INVOICE_PROFILE = invoiceProfileSchema.parse({});
 async function invoiceProfile(db: D1Database) {
-  const row = await first<any>(db, "SELECT value_json FROM site_settings WHERE key='invoice_profile'").catch(() => null);
-  try { return { ...DEFAULT_INVOICE_PROFILE, ...(row ? JSON.parse(row.value_json) : {}) }; }
-  catch { return { ...DEFAULT_INVOICE_PROFILE }; }
+  const p = await companyProfile(db);
+  return { ...DEFAULT_INVOICE_PROFILE, legalName: p.legalName,
+    address: publicCompanyProfile(p).address, panVat: p.panVat,
+    registration: p.registration, email: p.financeEmail || p.supportEmail,
+    phone: p.supportPhone, issuedBy: p.issuedBy, vatRegistered: p.vatRegistered,
+    paymentInstructions: p.paymentInstructions, bankName: p.bankName,
+    accountName: p.accountName, accountNumber: p.accountNumber,
+    esewa: p.esewa, khalti: p.khalti, fonepay: p.fonepay,
+    tradingName: p.tradingName, supportEmail: p.supportEmail,
+    supportPhone: p.supportPhone, whatsapp: p.whatsapp, website: p.website };
 }
 function nepalFiscalYear(date: string) {
   const [y, m, d] = date.split("-").map(Number);
@@ -5547,11 +6418,16 @@ async function saveInvoice(c: AppContext, input: z.infer<typeof invoiceInputSche
   const dueDate = due.toISOString().slice(0, 10);
   const address = input.vendorAddress || [vendor.branch_address, vendor.tole, vendor.ward ? `Ward ${vendor.ward}` : "",
     vendor.municipality, vendor.landmark].filter(Boolean).join(", ") || null;
-  const paymentInstructions = input.paymentInstructions || profile.paymentInstructions ||
-    [profile.bankName && `Bank: ${profile.bankName}`, profile.accountName && `Account name: ${profile.accountName}`,
-     profile.accountNumber && `Account: ${profile.accountNumber}`, profile.esewa && `eSewa: ${profile.esewa}`,
-     profile.khalti && `Khalti: ${profile.khalti}`, profile.fonepay && `FonePay: ${profile.fonepay}`]
-      .filter(Boolean).join("\n") || null;
+  const paymentLines = [
+    input.paymentInstructions || profile.paymentInstructions,
+    profile.bankName && `Bank: ${profile.bankName}`,
+    profile.accountName && `Account name: ${profile.accountName}`,
+    profile.accountNumber && `Account: ${profile.accountNumber}`,
+    profile.esewa && `eSewa: ${profile.esewa}`,
+    profile.khalti && `Khalti: ${profile.khalti}`,
+    profile.fonepay && `FonePay: ${profile.fonepay}`,
+  ].filter(Boolean) as string[];
+  const paymentInstructions = [...new Set(paymentLines)].join("\n") || null;
   const now = nowIso(), id = existingId ?? newId("inv");
   let numbering: any = null;
   if (input.issue) numbering = await nextInvoiceNumber(c.env.DB, "vendor_invoices", issueDate, "SG-INV");
@@ -5599,11 +6475,17 @@ app.get("/api/v1/nexus/invoice-profile", requireKind("nexus"), async (c) =>
 app.put("/api/v1/nexus/invoice-profile", requireKind("nexus"), async (c) => {
   if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const input = await body(c, invoiceProfileSchema); if (isResponse(input)) return input;
-  await run(c.env.DB, `INSERT INTO site_settings (key,value_json,updated_by,updated_at) VALUES ('invoice_profile',?,?,?)
-    ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
-    JSON.stringify(input), c.get("session")!.nexusUserId, nowIso());
-  await audit(c.env.DB, c.get("session")!.nexusUserId!, "invoice_profile_updated", "site_settings", "invoice_profile", null, null);
-  return c.json({ profile: input });
+  const central = { ...(await companyProfile(c.env.DB)), legalName: input.legalName,
+    address: input.address, panVat: input.panVat, registration: input.registration,
+    supportEmail: input.email, financeEmail: input.email, supportPhone: input.phone,
+    issuedBy: input.issuedBy, vatRegistered: input.vatRegistered,
+    paymentInstructions: input.paymentInstructions, bankName: input.bankName,
+    accountName: input.accountName, accountNumber: input.accountNumber,
+    esewa: input.esewa, khalti: input.khalti, fonepay: input.fonepay };
+  await saveSiteSetting(c.env.DB, "company_profile", central, c.get("session")!.nexusUserId!);
+  await saveSiteSetting(c.env.DB, "invoice_profile", input, c.get("session")!.nexusUserId!);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "company_profile_updated", "site_settings", "company_profile", null, "Updated via invoice profile");
+  return c.json({ profile: await invoiceProfile(c.env.DB) });
 });
 app.get("/api/v1/nexus/invoices", requireKind("nexus"), async (c) => {
   const rows = await all<any>(c.env.DB, "SELECT * FROM vendor_invoices ORDER BY issue_date DESC, created_at DESC LIMIT 1000");
