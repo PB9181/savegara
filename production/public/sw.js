@@ -5,13 +5,21 @@
  * deals show offline (labelled by the app's offline banner). Auth, claims,
  * vendor/Nexus and every non-GET request always go to the network — money
  * and account actions are never served from cache. */
-const VERSION = "savegara-v20261227-admin-nearby";
+const VERSION = "savegara-v20261227-silent-update";
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/offline.html"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(SHELL_URLS)).catch(() => {}));
+  // Silent auto-update: a new worker activates immediately instead of
+  // waiting for every tab to close or for a banner tap. The page reloads
+  // once on controllerchange (see PwaTools), so users just see the new
+  // version. The SKIP_WAITING message below stays as a fallback for pages
+  // still running older code.
+  event.waitUntil(
+    caches.open(SHELL).then((cache) => cache.addAll(SHELL_URLS)).catch(() => {})
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener("activate", (event) => {
