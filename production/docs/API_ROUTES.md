@@ -220,7 +220,7 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - Offers accept `photoUrls[]` (max 8 https or `/media/…`, deduped) and
   `videoUrl` (YouTube/Vimeo or direct https .mp4/.webm). Deal payload adds
   `photoUrls`, `videoUrl`, `priceProof`, `openingHours`, `holidays`.
-  `POST /vendor/offers/:id/photo` now appends to the gallery (max 8);
+  `POST /vendor/offers/:id/photo` appends to the gallery (max 8), or prepends as cover with form field `position=front`; `PATCH /vendor/offers/:id {photoUrls[]}` sets exact gallery order/removals and returns the full saved offer (removed R2 objects deleted only if no other deal references them — duplicates share keys);
   `DELETE /vendor/offers/:id/photo {photoUrl}` removes one (+R2 object).
 - `POST /vendor/offers/:id/price-proof {attested:true,signerName,source,evidenceUrl?,note?}`
   — vendor attests normal price is genuine. Changing normal/deal price
