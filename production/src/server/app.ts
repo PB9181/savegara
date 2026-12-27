@@ -7,7 +7,8 @@ import {
   type Env,
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
-import { emailResetConfigured, sendPasswordResetEmail } from "./email";
+import { emailResetConfigured, sendPasswordResetEmail, sendEmail } from "./email";
+import { pdfResponse } from "./pdf";
 import { generateCopy } from "../shared/copywriter";
 import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
 
@@ -31,8 +32,151 @@ async function body<T>(c: AppContext, schema: z.ZodType<T>): Promise<T | Respons
 }
 const isResponse = (v: unknown): v is Response => v instanceof Response;
 
+/** Fire-and-forget that still completes on Workers (waitUntil); in tests
+ *  (no executionCtx) it is awaited by callers that need determinism. */
+function background(c: any, work: Promise<unknown>) {
+  try { c.executionCtx.waitUntil(work.catch(() => {})); }
+  catch { /* no ctx (tests): caller may await the same promise */ }
+  return work.catch(() => {});
+}
+
+// Points redeem catalogue: 100 points = NPR 10 off, platform-funded (the
+// vendor is still paid as if the customer paid in full), capped at 20% of
+// the deal total, minimum 100 points. Refunded if the vendor declines.
+export const POINTS_RULES = { pointsPer10Npr: 100, paisaPer100Points: 1000, maxSharePct: 20, minPoints: 100 };
+function pointsDiscount(totalPaisa: number, requested: number, balance: number) {
+  const capByTotal = Math.floor(totalPaisa * POINTS_RULES.maxSharePct / 100 / POINTS_RULES.paisaPer100Points) * POINTS_RULES.paisaPer100Points;
+  const wanted = Math.floor(Math.max(0, requested) / POINTS_RULES.pointsPer10Npr) * POINTS_RULES.paisaPer100Points;
+  const discount = Math.min(wanted, capByTotal, Math.floor(balance / POINTS_RULES.pointsPer10Npr) * POINTS_RULES.paisaPer100Points);
+  return { discountPaisa: discount, pointsUsed: discount / POINTS_RULES.paisaPer100Points * POINTS_RULES.pointsPer10Npr };
+}
+
+// ---- webhook delivery with retry/backoff (migration 007) ----
+const WEBHOOK_EVENTS = ["claim_new", "claim_accepted", "claim_declined", "claim_redeemed", "payout_released"] as const;
+function webhookUrlSafe(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return false;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return false;
+    if (host.includes(":")) return false; // raw IPv6 literal
+    return true;
+  } catch { return false; }
+}
+async function hmacHex(key: string, message: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(message));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function attemptWebhookDelivery(db: D1Database, deliveryId: string): Promise<string> {
+  const d = await first<any>(db,
+    `SELECT wd.*, w.url, w.secret_hash, w.status AS hook_status
+     FROM webhook_deliveries wd JOIN webhooks w ON w.id = wd.webhook_id WHERE wd.id = ?`, deliveryId)
+    .catch(() => null);
+  if (!d || d.status === "delivered" || d.status === "dead") return d?.status ?? "missing";
+  const now = nowIso();
+  const attempts = (d.attempts ?? 0) + 1;
+  let statusCode: number | null = null, error: string | null = null, ok = false;
+  if (d.hook_status !== "active") error = "webhook_disabled";
+  else if (!webhookUrlSafe(d.url)) error = "unsafe_url";
+  else {
+    try {
+      // Signed with SHA-256(signing secret): only the hash is stored, and
+      // the vendor can derive the same key from the secret shown once.
+      const signature = await hmacHex(d.secret_hash, d.payload_json);
+      const res = await fetch(d.url, {
+        method: "POST", redirect: "manual",
+        headers: { "content-type": "application/json",
+          "x-savegara-event": d.event, "x-savegara-delivery": d.id,
+          "x-savegara-signature": `sha256=${signature}` },
+        body: d.payload_json, signal: AbortSignal.timeout(5000),
+      });
+      statusCode = res.status;
+      ok = res.status >= 200 && res.status < 300;
+      if (!ok) error = `http_${res.status}`;
+    } catch { error = "network_or_timeout"; }
+  }
+  if (ok) {
+    await run(db, `UPDATE webhook_deliveries SET status='delivered', attempts=?, last_status_code=?,
+      last_error=NULL, next_retry_at=NULL, delivered_at=?, updated_at=? WHERE id=?`,
+      attempts, statusCode, now, now, d.id).catch(() => {});
+    await run(db, "UPDATE webhooks SET status='active' WHERE id=? AND status='failing'", d.webhook_id).catch(() => {});
+    return "delivered";
+  }
+  const dead = attempts >= 6;
+  const backoffMin = [1, 5, 15, 60, 240][Math.min(attempts - 1, 4)];
+  await run(db, `UPDATE webhook_deliveries SET status=?, attempts=?, last_status_code=?, last_error=?,
+    next_retry_at=?, updated_at=? WHERE id=?`,
+    dead ? "dead" : "failed", attempts, statusCode, error,
+    dead ? null : new Date(Date.now() + backoffMin * 60_000).toISOString(), now, d.id).catch(() => {});
+  if (dead) await run(db, "UPDATE webhooks SET status='failing' WHERE id=?", d.webhook_id).catch(() => {});
+  return dead ? "dead" : "failed";
+}
+async function emitWebhook(c: any, vendorId: string, event: string, payload: Record<string, unknown>) {
+  const hooks = await all<any>(c.env.DB,
+    "SELECT id, events_json FROM webhooks WHERE vendor_id=? AND status='active'", vendorId).catch(() => []);
+  const jobs: Promise<unknown>[] = [];
+  for (const hook of hooks) {
+    const events = parseJson(hook.events_json) ?? [];
+    if (!events.includes(event)) continue;
+    const id = newId("whd"), now = nowIso();
+    const body = JSON.stringify({ event, deliveryId: id, createdAt: now, data: payload });
+    const inserted = await run(c.env.DB,
+      `INSERT INTO webhook_deliveries (id, webhook_id, vendor_id, event, payload_json, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`, id, hook.id, vendorId, event, body, now, now)
+      .then(() => true).catch(() => false); // migration 007 not run yet: never break the claim
+    if (inserted) jobs.push(background(c, attemptWebhookDelivery(c.env.DB, id)));
+  }
+  return jobs;
+}
+/** Cron entry (src/server/index.ts): retry due webhook deliveries. */
+export async function processWebhookRetries(env: Env): Promise<number> {
+  const due = await all<any>(env.DB,
+    `SELECT id FROM webhook_deliveries
+     WHERE status IN ('pending','failed') AND (next_retry_at IS NULL OR next_retry_at <= ?)
+     ORDER BY created_at ASC LIMIT 50`, nowIso()).catch(() => []);
+  for (const row of due) await attemptWebhookDelivery(env.DB, row.id);
+  return due.length;
+}
+
+// ---- claim email notifications via Resend (honest when unconfigured) ----
+async function emailClaimParties(c: any, claimId: string, kind: string,
+  vendorSubject: string, vendorText: string, customerSubject: string, customerText: string) {
+  if (!emailResetConfigured(c.env)) return { emailConfigured: false, sent: 0 };
+  const row = await first<any>(c.env.DB,
+    `SELECT u.email AS customer_email, u.name AS customer_name, v.email AS vendor_email
+     FROM claims cl JOIN users u ON u.id = cl.user_id JOIN vendors v ON v.id = cl.vendor_id
+     WHERE cl.id = ?`, claimId).catch(() => null);
+  if (!row) return { emailConfigured: true, sent: 0 };
+  const jobs: Promise<unknown>[] = [];
+  if (row.vendor_email) jobs.push(background(c, sendEmail(c.env, {
+    to: row.vendor_email, subject: vendorSubject, text: vendorText,
+    idempotencyKey: `claim/${claimId}/${kind}/vendor`, tag: `claim_${kind}` })));
+  if (row.customer_email) jobs.push(background(c, sendEmail(c.env, {
+    to: row.customer_email, subject: customerSubject, text: customerText,
+    idempotencyKey: `claim/${claimId}/${kind}/customer`, tag: `claim_${kind}` })));
+  return { emailConfigured: true, sent: jobs.length, jobs };
+}
+
 // ---------------------------------------------------------------- health/site
 app.get("/api/v1/health", (c) => c.json({ ok: true, service: "savegara-api", env: c.env.APP_ENV ?? "local" }));
+
+/** Public site status: Coming Soon gate + honest notification channels.
+ *  Push is NOT connected (no VAPID/FCM provider yet) — said plainly. */
+app.get("/api/v1/site-status", async (c) => c.json({
+  comingSoon: (await siteSetting(c.env.DB, "coming_soon")) === true,
+  notifications: {
+    inApp: true,
+    email: emailResetConfigured(c.env),
+    push: { available: false,
+      reason: "Push notifications are not connected yet (no push provider). In-app alerts" +
+        (emailResetConfigured(c.env) ? " and claim emails" : "") + " are how SaveGara reaches you for now." },
+  },
+  points: POINTS_RULES,
+}));
 
 // Vendor agreement (growth-first, no binding period). Full text in
 // docs/VENDOR_AGREEMENT.md; canonical sections hashed on acceptance.
@@ -330,6 +474,7 @@ const claimCreate = z.object({
   deliveryDistanceKm: z.number().positive().max(100).optional(),
   deliveryAddress: z.string().trim().min(5).max(300).optional(),
   deliverySpeed: z.enum(["standard", "express"]).default("standard"),
+  redeemPoints: z.number().int().min(0).max(100000).optional(),
 });
 
 app.post("/api/v1/claims", requireKind("customer"), async (c) => {
@@ -337,6 +482,8 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
   if (isResponse(input)) return input;
   const userId = c.get("session")!.userId!;
   const partySize: number = input.partySize ?? 1;
+  if ((await siteSetting(c.env.DB, "coming_soon")) === true)
+    return c.json({ error: "coming_soon", message: "SaveGara is coming soon — claims open at launch. Vendors can still list deals." }, 503);
   const user = await first<any>(c.env.DB, "SELECT * FROM users WHERE id = ? AND status='active'", userId);
   const deal = await first<any>(c.env.DB,
     `${DEAL_SELECT} WHERE d.id = ? AND d.deleted_at IS NULL`, input.dealId);
@@ -400,17 +547,35 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     : deal.payment_mode === "token" ? Math.min(deal.token_amount_paisa ?? 50_000, totalPaisa) : 0;
   const commission = deal.payment_mode === "pay_at_venue" ? 0 : Math.round((totalPaisa * commissionBps) / 10_000);
   const vendorPayable = Math.max(0, prepaidPaisa - commission);
+  // Points redeem: platform-funded discount. Vendor payable/commission stay
+  // on the full total; the customer simply owes less (prepaid due first).
+  const points = pointsDiscount(totalPaisa, input.redeemPoints ?? 0, user.points_balance ?? 0);
+  if ((input.redeemPoints ?? 0) > 0 && points.pointsUsed === 0)
+    return c.json({ error: "points_not_redeemable",
+      message: `Points redeem in blocks of ${POINTS_RULES.minPoints} (100 pts = NPR 10, max ${POINTS_RULES.maxSharePct}% of the deal). Your balance: ${user.points_balance ?? 0}.` }, 422);
+  const prepaidDuePaisa = Math.max(0, prepaidPaisa - points.discountPaisa);
+  const balanceDuePaisa = Math.max(0, totalPaisa - points.discountPaisa - prepaidDuePaisa) + (delivery?.feePaisa ?? 0);
   const status = deal.accept_required ? "pending_acceptance" : "issued";
   const id = newId("clm"), code = claimCode(), now = nowIso();
   await run(c.env.DB,
     `INSERT INTO claims (id, deal_id, vendor_id, user_id, branch_id, slot_id, party_size, status,
        claim_code, payment_mode, amount_paid_paisa, commission_paisa, vendor_payable_paisa,
-       balance_due_paisa, payout_status, accepted_at, expires_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'none', ?, ?, ?, ?)`,
+       balance_due_paisa, payout_status, accepted_at, expires_at, created_at, updated_at,
+       points_redeemed, points_discount_paisa)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'none', ?, ?, ?, ?, ?, ?)`,
     id, deal.id, deal.vendor_id, userId, input.branchId ?? slot?.branch_id ?? null,
     input.slotId ?? null, partySize, status, code, deal.payment_mode,
-    commission, vendorPayable, totalPaisa - prepaidPaisa + (delivery?.feePaisa ?? 0),
-    status === "issued" ? now : null, deal.expires_at ?? null, now, now);
+    commission, vendorPayable, balanceDuePaisa,
+    status === "issued" ? now : null, deal.expires_at ?? null, now, now,
+    points.pointsUsed, points.discountPaisa);
+  if (points.pointsUsed > 0) {
+    await run(c.env.DB, "UPDATE users SET points_balance = points_balance - ?, updated_at = ? WHERE id = ?",
+      points.pointsUsed, now, userId);
+    await run(c.env.DB,
+      `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
+       VALUES (?, ?, ?, 'claim_redeem', 'claim', ?, ?)`,
+      newId("pts"), userId, -points.pointsUsed, id, now).catch(() => {});
+  }
   if (delivery) await run(c.env.DB,
     `INSERT INTO claim_deliveries (id, claim_id, partner, address, distance_km, speed, fee_paisa, estimate_json, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?)`,
@@ -424,14 +589,25 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     `New claim: ${deal.title}`, `${user.name} claimed for ${partySize}. Code ${code}.`, "claim", id);
   await notify(c.env.DB, "customer", userId, status === "issued" ? "claim_accepted" : "claim_requested",
     status === "issued" ? "Offer accepted — you're entitled" : "Booking requested",
-    `${deal.title} · code ${code} · balance due NPR ${Math.round((totalPaisa - prepaidPaisa) / 100)}`, "claim", id);
+    `${deal.title} · code ${code} · balance due NPR ${Math.round(balanceDuePaisa / 100)}${points.pointsUsed ? ` · ${points.pointsUsed} pts redeemed (-NPR ${points.discountPaisa / 100})` : ""}`, "claim", id);
   await activity(c.env.DB, "customer", userId, "claim", "claim", id, `${user.name} claimed ${deal.title}`);
+  const email = await emailClaimParties(c, id, "new",
+    `New SaveGara claim: ${deal.title}`,
+    `Namaste,\n\n${user.name} claimed "${deal.title}" for ${partySize} on SaveGara.\nClaim code: ${code}\nStatus: ${status === "issued" ? "accepted - customer is entitled" : "waiting for your accept/decline in Vendor Portal > Today"}\nBalance due from customer: NPR ${Math.round(balanceDuePaisa / 100)}\n\nOpen your Vendor Portal: ${(c.env.APP_BASE_URL ?? "https://app.savegara.com")}/vendor\n\n- SaveGara`,
+    status === "issued" ? `Offer accepted: ${deal.title}` : `Booking requested: ${deal.title}`,
+    `Namaste ${user.name},\n\n${status === "issued" ? "Your offer is accepted - you are entitled to it." : "Your booking request was sent to the vendor."}\nDeal: ${deal.title} at ${deal.vendor_name}\nYour code: ${code}\nBalance due: NPR ${Math.round(balanceDuePaisa / 100)}${points.pointsUsed ? ` (${points.pointsUsed} points redeemed)` : ""}\n\nShow the code from your Wallet: ${(c.env.APP_BASE_URL ?? "https://app.savegara.com")}/\n\n- SaveGara`);
+  await emitWebhook(c, deal.vendor_id, "claim_new", {
+    claimId: id, claimCode: code, dealId: deal.id, dealTitle: deal.title,
+    customerName: user.name, partySize, status, paymentMode: deal.payment_mode,
+    totalPaisa, balanceDuePaisa, pointsRedeemed: points.pointsUsed });
   return c.json({
     claim: {
       id, claimCode: code, status, dealId: deal.id, dealTitle: deal.title,
       partySize: partySize, paymentMode: deal.payment_mode,
-      totalPaisa, prepaidDuePaisa: prepaidPaisa, commissionPaisa: commission,
-      vendorPayablePaisa: vendorPayable, balanceDuePaisa: totalPaisa - prepaidPaisa + (delivery?.feePaisa ?? 0),
+      totalPaisa, prepaidDuePaisa, commissionPaisa: commission,
+      pointsRedeemed: points.pointsUsed, pointsDiscountPaisa: points.discountPaisa,
+      emailNotification: email.emailConfigured ? "sent" : "email_not_configured",
+      vendorPayablePaisa: vendorPayable, balanceDuePaisa,
       delivery: delivery ? { partner: delivery.partner, feePaisa: delivery.feePaisa, status: "requested", note: delivery.note } : undefined,
       quantityLeft: deal.quantity_total == null ? null : deal.quantity_total - deal.quantity_claimed - partySize,
     },
@@ -458,6 +634,7 @@ function mapClaim(r: any) {
     paymentMode: r.payment_mode, amountPaidPaisa: r.amount_paid_paisa,
     commissionPaisa: r.commission_paisa, vendorPayablePaisa: r.vendor_payable_paisa,
     balanceDuePaisa: r.balance_due_paisa, payoutStatus: r.payout_status,
+    pointsRedeemed: r.points_redeemed ?? 0, pointsDiscountPaisa: r.points_discount_paisa ?? 0,
     slotId: r.slot_id, branchId: r.branch_id, expiresAt: r.expires_at,
     slot: r.slot_date ? { date: r.slot_date, startsAt: r.slot_starts_at, endsAt: r.slot_ends_at } : undefined,
     acceptedAt: r.accepted_at, declinedAt: r.declined_at,
@@ -672,6 +849,16 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
   await notify(c.env.DB, "customer", claim.user_id, "claim_redeemed", "Deal redeemed",
     `${claim.deal_title} · code ${claim.claim_code}`, "claim", claim.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "redeem", "claim", claim.id, `Redeemed ${claim.deal_title}`);
+  await emailClaimParties(c, claim.id, "redeemed",
+    `Claim redeemed: ${claim.deal_title}`,
+    `Claim ${claim.claim_code} for "${claim.deal_title}" was redeemed.${payout === "released" ? " Your payout is released and queued in Nexus Money." : ""}\n\n- SaveGara`,
+    `Deal redeemed: ${claim.deal_title}`,
+    `Your SaveGara deal "${claim.deal_title}" (code ${claim.claim_code}) was redeemed. Dhanyabad! You can review it from your Wallet.\n\n- SaveGara`);
+  await emitWebhook(c, claim.vendor_id, "claim_redeemed",
+    { claimId: claim.id, claimCode: claim.claim_code, dealTitle: claim.deal_title, payoutStatus: payout });
+  if (payout === "released")
+    await emitWebhook(c, claim.vendor_id, "payout_released",
+      { claimId: claim.id, claimCode: claim.claim_code, amountPaisa: claim.vendor_payable_paisa });
   return c.json({ ok: true, claim: { id: claim.id, claimCode: claim.claim_code, status: "redeemed", payoutStatus: payout } });
 });
 
@@ -769,6 +956,13 @@ app.post("/api/v1/vendor/orders/:id/accept", requireKind("vendor"), async (c) =>
   await notify(c.env.DB, "customer", claim.user_id, "claim_accepted", "Booking accepted — you're entitled ✓",
     `${claim.deal_title} · code ${claim.claim_code}`, "claim", claim.id);
   await activity(c.env.DB, "vendor", claim.vendor_id, "claim_accepted", "claim", claim.id, `Accepted ${claim.deal_title}`);
+  await emailClaimParties(c, claim.id, "accepted",
+    `Booking accepted: ${claim.deal_title}`,
+    `You accepted claim ${claim.claim_code} for "${claim.deal_title}". The customer is entitled - redeem their code at the counter.\n\n- SaveGara`,
+    `Booking accepted - you're entitled: ${claim.deal_title}`,
+    `Good news! The vendor accepted your booking for "${claim.deal_title}".\nYour code: ${claim.claim_code}\nShow it from your Wallet: ${(c.env.APP_BASE_URL ?? "https://app.savegara.com")}/\n\n- SaveGara`);
+  await emitWebhook(c, claim.vendor_id, "claim_accepted",
+    { claimId: claim.id, claimCode: claim.claim_code, dealTitle: claim.deal_title });
   return c.json({ ok: true, claim: { id: claim.id, status: "issued", acceptedAt: now } });
 });
 app.post("/api/v1/vendor/orders/:id/decline", requireKind("vendor"), async (c) => {
@@ -793,8 +987,25 @@ app.post("/api/v1/vendor/orders/:id/decline", requireKind("vendor"), async (c) =
     `Booking declined: ${input.reason}`, now);
   await notify(c.env.DB, "customer", claim.user_id, "claim_declined", "Booking declined",
     `${claim.deal_title}: ${input.reason}${payout === "refund_due" ? " · refund due through SaveGara" : ""}`, "claim", claim.id);
+  // Redeemed points come back when the vendor declines.
+  const pointsBack = claim.points_redeemed ?? 0;
+  if (pointsBack > 0) {
+    await run(c.env.DB, "UPDATE users SET points_balance = points_balance + ?, updated_at = ? WHERE id = ?",
+      pointsBack, now, claim.user_id);
+    await run(c.env.DB,
+      `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
+       VALUES (?, ?, ?, 'claim_decline_refund', 'claim', ?, ?)`,
+      newId("pts"), claim.user_id, pointsBack, claim.id, now).catch(() => {});
+  }
   await activity(c.env.DB, "vendor", claim.vendor_id, "claim_declined", "claim", claim.id, `Declined ${claim.deal_title}: ${input.reason}`);
-  return c.json({ ok: true, claim: { id: claim.id, status: "cancelled", payoutStatus: payout, declinedAt: now } });
+  await emailClaimParties(c, claim.id, "declined",
+    `Booking declined: ${claim.deal_title}`,
+    `You declined claim ${claim.claim_code} for "${claim.deal_title}": ${input.reason}\nQuantity/slot capacity was restored.${pointsBack ? ` ${pointsBack} customer points were refunded.` : ""}\n\n- SaveGara`,
+    `Booking declined: ${claim.deal_title}`,
+    `Sorry - the vendor could not accept your booking for "${claim.deal_title}".\nReason: ${input.reason}${pointsBack ? `\nYour ${pointsBack} redeemed points were refunded.` : ""}${payout === "refund_due" ? "\nMoney paid through SaveGara will be refunded under the Purchase Guarantee." : ""}\n\nMore deals: ${(c.env.APP_BASE_URL ?? "https://app.savegara.com")}/\n\n- SaveGara`);
+  await emitWebhook(c, claim.vendor_id, "claim_declined",
+    { claimId: claim.id, claimCode: claim.claim_code, dealTitle: claim.deal_title, reason: input.reason, pointsRefunded: pointsBack });
+  return c.json({ ok: true, claim: { id: claim.id, status: "cancelled", payoutStatus: payout, declinedAt: now, pointsRefunded: pointsBack } });
 });
 
 // Private claim messaging: customer <-> vendor only, phone numbers never exposed.
@@ -2039,6 +2250,9 @@ app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
       note: "One free scratch per day (Nepal time). Prizes are points / lucky-draw entries — vendor-funded prizes appear only with real sponsors." },
     draw: mapDraw(draw, entries),
     plus: { isMember: !!active, expiresAt: active?.expires_at ?? null },
+    pointsCatalogue: { ...POINTS_RULES,
+      redeemableNowPaisa: Math.floor((user?.points_balance ?? 0) / POINTS_RULES.pointsPer10Npr) * POINTS_RULES.paisaPer100Points,
+      how: "100 points = NPR 10 off any deal claim (max 20% of the deal, platform-funded so the vendor is paid in full). Tick 'Use points' when grabbing a deal. Points return automatically if the vendor declines." },
   });
 });
 
@@ -2990,14 +3204,16 @@ app.post("/api/v1/vendor/api-keys/:id/revoke", requireKind("vendor"), async (c) 
 app.post("/api/v1/vendor/webhooks", requireKind("vendor"), async (c) => {
   if (!requireVendorRole(c, ["owner", "manager"])) return c.json({ error: "forbidden" }, 403);
   const input = await body(c, z.object({ url: z.string().trim().url().refine((u) => u.startsWith("https://"), "https webhook URL"),
-    events: z.array(z.enum(["claim_new", "claim_redeemed", "payout_released"])).min(1) }));
+    events: z.array(z.enum(WEBHOOK_EVENTS)).min(1) }));
   if (isResponse(input)) return input;
+  if (!webhookUrlSafe(input.url))
+    return c.json({ error: "validation", message: "Webhook URL must be a public https address" }, 422);
   const { randomToken } = await import("./lib");
   const secret = randomToken(24), id = newId("whk");
   await run(c.env.DB, `INSERT INTO webhooks (id, vendor_id, url, events_json, secret_hash, status, created_at)
     VALUES (?, ?, ?, ?, ?, 'active', ?)`, id, c.get("session")!.vendorId, input.url,
     JSON.stringify(input.events), await sha256Hex(secret), nowIso());
-  return c.json({ ok: true, id, signingSecret: secret, note: "Shown once. Delivery worker not connected yet — events are recorded in-app." }, 201);
+  return c.json({ ok: true, id, signingSecret: secret, note: "Shown once. Deliveries are POSTed with header x-savegara-signature: sha256=HMAC_SHA256(SHA256(secret), body). Failed deliveries retry with backoff (1m, 5m, 15m, 1h, 4h), then stop; retry manually from Business > API keys & webhooks." }, 201);
 });
 // API-key authenticated read (vendor integration surface, rate-limited + logged)
 app.get("/api/v1/integration/offers", async (c) => {
@@ -3520,6 +3736,189 @@ app.get("/api/v1/nexus/export/payouts.csv", requireKind("nexus"), async (c) => {
     ["entry_id","created_at","vendor","claim_id","kind","amount_npr","method","reference","note"],
     rows.map((r) => [r.id, r.created_at, r.business_name, r.claim_id, r.entry_kind,
       r.amount_paisa / 100, r.method, r.reference, r.note]));
+});
+
+
+// ============================================================ final parity polish
+// PDF reports · webhook deliveries/retry · owner Dev/QA · push honesty.
+// Coming Soon gate + points redeem + claim emails live in the routes above.
+// Migration: 007-final-polish.sql.
+
+// ---- PDF reports (same auth/data as CSV, printable) ----
+const nprText = (paisa: number) => `NPR ${Math.round((paisa ?? 0) / 100).toLocaleString("en-IN")}`;
+const dateText = (iso: any) => iso ? String(iso).slice(0, 10) : "-";
+app.get("/api/v1/vendor/export/orders.pdf", requireKind("vendor"), async (c) => {
+  const vendor = await first<any>(c.env.DB, "SELECT business_name FROM vendors WHERE id=?", c.get("session")!.vendorId);
+  const rows = await all<any>(c.env.DB,
+    `SELECT cl.created_at, d.title, u.name AS customer, cl.claim_code, cl.status,
+            cl.balance_due_paisa, cl.vendor_payable_paisa, cl.payout_status
+     FROM claims cl JOIN deals d ON d.id=cl.deal_id JOIN users u ON u.id=cl.user_id
+     WHERE cl.vendor_id=? ORDER BY cl.created_at DESC LIMIT 1000`, c.get("session")!.vendorId);
+  return pdfResponse("savegara-vendor-orders.pdf", {
+    title: "SaveGara vendor orders", subtitle: vendor?.business_name ?? "Vendor",
+    headers: ["Date", "Deal", "Customer", "Code", "Status", "Balance due", "Your payable", "Payout"],
+    widths: [1, 2.2, 1.4, 1, 1.1, 1.1, 1.1, 1],
+    rows: rows.map((r) => [dateText(r.created_at), r.title, r.customer, r.claim_code, r.status,
+      nprText(r.balance_due_paisa), nprText(r.vendor_payable_paisa), r.payout_status]),
+    footerNote: "Pay-at-venue deals carry no SaveGara commission. Token/prepay payable is released on redemption. Full data: Orders CSV.",
+  });
+});
+app.get("/api/v1/vendor/export/money.pdf", requireKind("vendor"), async (c) => {
+  const vendor = await first<any>(c.env.DB, "SELECT business_name FROM vendors WHERE id=?", c.get("session")!.vendorId);
+  const rows = await all<any>(c.env.DB,
+    "SELECT * FROM payout_ledger WHERE vendor_id=? ORDER BY created_at DESC LIMIT 1000",
+    c.get("session")!.vendorId);
+  return pdfResponse("savegara-vendor-money.pdf", {
+    title: "SaveGara vendor money", subtitle: vendor?.business_name ?? "Vendor",
+    headers: ["Date", "Entry", "Amount", "Method", "Reference / note"],
+    widths: [1, 1.2, 1.1, 1.2, 3],
+    rows: rows.map((r) => [dateText(r.created_at), r.entry_kind, nprText(r.amount_paisa),
+      r.method ?? "-", r.reference ?? r.note ?? "-"]),
+    footerNote: "Released = redeem verified, payable queued. Paid out = Nexus sent it (method/reference shown).",
+  });
+});
+app.get("/api/v1/nexus/export/claims.pdf", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT cl.created_at, v.business_name, d.title, u.name AS customer, cl.claim_code,
+            cl.status, cl.amount_paid_paisa, cl.commission_paisa, cl.vendor_payable_paisa, cl.payout_status
+     FROM claims cl JOIN vendors v ON v.id=cl.vendor_id JOIN deals d ON d.id=cl.deal_id
+     JOIN users u ON u.id=cl.user_id ORDER BY cl.created_at DESC LIMIT 1000`);
+  return pdfResponse("savegara-nexus-claims.pdf", {
+    title: "SaveGara claims (Nexus)", subtitle: "All vendors",
+    headers: ["Date", "Vendor", "Deal", "Customer", "Code", "Status", "Paid", "Commission", "Payable", "Payout"],
+    widths: [0.9, 1.4, 1.8, 1.2, 0.9, 1, 0.9, 1, 0.9, 0.9],
+    rows: rows.map((r) => [dateText(r.created_at), r.business_name, r.title, r.customer, r.claim_code,
+      r.status, nprText(r.amount_paid_paisa), nprText(r.commission_paisa),
+      nprText(r.vendor_payable_paisa), r.payout_status]),
+    footerNote: "Manual payment verification only until merchant gateway approval. Full data: Claims CSV.",
+  });
+});
+app.get("/api/v1/nexus/export/payouts.pdf", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT pl.*, v.business_name FROM payout_ledger pl JOIN vendors v ON v.id=pl.vendor_id
+     ORDER BY pl.created_at DESC LIMIT 1000`);
+  return pdfResponse("savegara-nexus-payouts.pdf", {
+    title: "SaveGara payouts (Nexus)", subtitle: "Payout ledger",
+    headers: ["Date", "Vendor", "Entry", "Amount", "Method", "Reference / note"],
+    widths: [1, 1.8, 1.1, 1.1, 1.2, 2.6],
+    rows: rows.map((r) => [dateText(r.created_at), r.business_name, r.entry_kind,
+      nprText(r.amount_paisa), r.method ?? "-", r.reference ?? r.note ?? "-"]),
+  });
+});
+
+// ---- webhook deliveries: list + manual retry ----
+const mapDelivery = (r: any) => ({ id: r.id, webhookId: r.webhook_id, event: r.event,
+  status: r.status, attempts: r.attempts, lastStatusCode: r.last_status_code,
+  lastError: r.last_error, nextRetryAt: r.next_retry_at, deliveredAt: r.delivered_at,
+  createdAt: r.created_at });
+app.get("/api/v1/vendor/webhook-deliveries", requireKind("vendor"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    "SELECT * FROM webhook_deliveries WHERE vendor_id=? ORDER BY created_at DESC LIMIT 50",
+    c.get("session")!.vendorId).catch(() => null);
+  if (!rows) return c.json({ deliveries: [], note: "Run migration 007-final-polish.sql in D1 Studio to enable delivery tracking." });
+  return c.json({ deliveries: rows.map(mapDelivery) });
+});
+app.post("/api/v1/vendor/webhook-deliveries/:id/retry", requireKind("vendor"), async (c) => {
+  const row = await first<any>(c.env.DB,
+    "SELECT id, status FROM webhook_deliveries WHERE id=? AND vendor_id=?",
+    c.req.param("id"), c.get("session")!.vendorId).catch(() => null);
+  if (!row) return c.json({ error: "not_found", message: "Delivery not found" }, 404);
+  if (row.status === "delivered") return c.json({ error: "conflict", message: "Already delivered" }, 409);
+  await run(c.env.DB,
+    "UPDATE webhook_deliveries SET status='pending', attempts=0, next_retry_at=NULL, updated_at=? WHERE id=?",
+    nowIso(), row.id);
+  const status = await attemptWebhookDelivery(c.env.DB, row.id);
+  const after = await first<any>(c.env.DB, "SELECT * FROM webhook_deliveries WHERE id=?", row.id);
+  return c.json({ ok: status === "delivered", delivery: mapDelivery(after) });
+});
+
+// ---- push: honest placeholder, no fake subscriptions ----
+app.get("/api/v1/notifications/channels", async (c) => c.json({
+  inApp: { available: true },
+  email: { available: emailResetConfigured(c.env),
+    note: emailResetConfigured(c.env) ? "Claim emails via Resend (verified domain)."
+      : "Email not configured (RESEND_API_KEY / EMAIL_FROM missing)." },
+  sms: { available: false, note: "No SMS provider connected yet; OTP/token claims stay gated honestly." },
+  push: { available: false,
+    note: "Push notifications are not connected yet (needs a push provider + VAPID keys + device permission). Nothing is subscribed or sent; in-app + email alerts are the live channels." },
+}));
+app.post("/api/v1/notifications/push/subscribe", requireKind("customer"), async (c) =>
+  c.json({ error: "push_not_connected",
+    message: "Push is not connected yet, so no subscription was stored. In-app and email alerts are active." }, 501));
+
+// ---- owner Dev/QA (Nexus-only, safe: read-only checks + checklist) ----
+const QA_ITEMS = [
+  "Customer: claim pay-at-venue deal, Wallet code + QR shows",
+  "Vendor: accept/decline booking, message customer, redeem code",
+  "Vendor: slot capacity enforced, quantity decreases per claim",
+  "Points: redeem 100+ pts on a claim, decline refunds points",
+  "Email: claim emails arrive (vendor + customer inbox/spam)",
+  "Password reset by email end to end",
+  "Scratch card rubbing + lucky wheel feel on phone",
+  "PWA: install prompt, offline shell, update banner",
+  "Coming Soon ON shows gate to visitors, OFF restores claims",
+  "Contract: one-page + full sign in Vendor Business, Nexus sees signer",
+  "PDF + CSV exports download (vendor and Nexus)",
+  "Webhook test delivery + retry after failure",
+];
+app.get("/api/v1/nexus/dev", requireKind("nexus"), async (c) => {
+  const count = async (sql: string) =>
+    (await first<any>(c.env.DB, sql).catch(() => null))?.n ?? null;
+  const tables = await count("SELECT COUNT(*) n FROM sqlite_master WHERE type='table'");
+  const checks = [
+    { id: "db", label: "D1 database reachable", ok: tables != null, detail: tables != null ? `${tables} tables` : "query failed" },
+    { id: "email", label: "Resend email configured", ok: emailResetConfigured(c.env),
+      detail: emailResetConfigured(c.env) ? "RESEND_API_KEY + EMAIL_FROM set" : "secret/var missing in Cloudflare" },
+    { id: "payout_key", label: "Payout encryption key set", ok: (c.env.PAYOUT_ENCRYPTION_KEY ?? "").length >= 32,
+      detail: (c.env.PAYOUT_ENCRYPTION_KEY ?? "").length >= 32 ? "vendors can save payout details" : "PAYOUT_ENCRYPTION_KEY missing/short" },
+    { id: "media", label: "R2 media bucket bound", ok: !!c.env.MEDIA, detail: c.env.MEDIA ? "MEDIA binding present" : "no MEDIA binding" },
+    { id: "migration007", label: "Migration 007 (points/webhooks)", ok: (await count("SELECT COUNT(*) n FROM webhook_deliveries")) != null,
+      detail: "webhook_deliveries table" },
+    { id: "sms", label: "SMS OTP provider", ok: false, detail: "not connected (honest gap)" },
+    { id: "push", label: "Push provider", ok: false, detail: "not connected (honest gap)" },
+    { id: "payments", label: "Automatic payment checkout", ok: false, detail: "manual transaction-ID verification until merchant approval" },
+  ];
+  const launch = {
+    activeVendors: await count("SELECT COUNT(*) n FROM vendors WHERE status='active' AND deleted_at IS NULL"),
+    liveDeals: await count("SELECT COUNT(*) n FROM deals WHERE status='live' AND deleted_at IS NULL"),
+    claims: await count("SELECT COUNT(*) n FROM claims"),
+    redeemed: await count("SELECT COUNT(*) n FROM claims WHERE status='redeemed'"),
+    customers: await count("SELECT COUNT(*) n FROM users WHERE status='active'"),
+    gates: "Closed soft launch gate: 15 real vendors, 30+ real deals, payment IDs + 1 real token verified, business registration, WhatsApp support.",
+  };
+  const qaState = (await siteSetting(c.env.DB, "qa_checklist")) ?? {};
+  return c.json({
+    checks, launch,
+    comingSoon: (await siteSetting(c.env.DB, "coming_soon")) === true,
+    qa: QA_ITEMS.map((label, i) => ({ id: `qa_${i}`, label, done: !!qaState[`qa_${i}`] })),
+    playbooks: [
+      "Vendor onboarding: one-page contract -> portal signup -> Nexus approve -> first deal + price proof -> slot/QR poster.",
+      "Claim dispute: check Wallet code + messages -> vendor accept/decline record -> Purchase Guarantee refund/rebook/points in Nexus Support.",
+      "Payout day: Nexus Money released queue -> send via bank/wallet -> mark-paid with method+reference -> vendor notified.",
+      "Lockout: self-service email reset first; Nexus one-time token only after identity check; break-glass last.",
+    ],
+    note: "Dev/QA is owner-only and separate from business Nexus work. No demo data is seeded into production from here.",
+  });
+});
+app.patch("/api/v1/nexus/dev", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    comingSoon: z.boolean().optional(),
+    qa: z.record(z.string().regex(/^qa_\d+$/), z.boolean()).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const by = c.get("session")!.nexusUserId, now = nowIso();
+  const set = async (key: string, value: unknown) => run(c.env.DB,
+    `INSERT INTO site_settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+    key, JSON.stringify(value), by, now);
+  if (input.comingSoon != null) await set("coming_soon", input.comingSoon);
+  if (input.qa) {
+    const cur = (await siteSetting(c.env.DB, "qa_checklist")) ?? {};
+    await set("qa_checklist", { ...cur, ...input.qa });
+  }
+  await audit(c.env.DB, by!, "dev_qa_updated", "site_settings", "dev", null,
+    JSON.stringify(Object.keys(input)));
+  return c.json({ ok: true, comingSoon: (await siteSetting(c.env.DB, "coming_soon")) === true });
 });
 
 export default app;

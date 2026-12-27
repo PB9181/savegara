@@ -118,3 +118,41 @@ export async function sendPasswordResetEmail(
     return { ok: false, status: 0 };
   }
 }
+
+/** Generic transactional email (claim alerts etc.). Same honesty rules:
+ *  returns ok:false when Resend is not configured, never throws, never
+ *  logs recipient/body/key. Idempotency key prevents duplicate sends. */
+export async function sendEmail(
+  env: Env,
+  input: { to: string; subject: string; text: string; idempotencyKey: string; tag: string },
+): Promise<ResetEmailResult> {
+  if (!emailResetConfigured(env)) return { ok: false, status: 0 };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.to)) return { ok: false, status: 0 };
+  const html = input.text.split("\n").map((line) =>
+    line.trim() ? `<p>${escapeHtml(line)}</p>` : "").join("\n");
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.RESEND_API_KEY!.trim()}`,
+        "content-type": "application/json",
+        "idempotency-key": input.idempotencyKey,
+      },
+      body: JSON.stringify({
+        from: env.EMAIL_FROM!.trim(), to: [input.to],
+        subject: input.subject.slice(0, 180), text: input.text, html,
+        tags: [{ name: "kind", value: input.tag }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      console.error(`Resend email failed (${input.tag}): HTTP ${res.status}`);
+      return { ok: false, status: res.status };
+    }
+    const data = (await res.json().catch(() => ({}))) as { id?: string };
+    return { ok: true, providerId: data.id, status: res.status };
+  } catch {
+    console.error(`Resend email failed (${input.tag}): network/timeout`);
+    return { ok: false, status: 0 };
+  }
+}
