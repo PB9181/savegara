@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, toPaisa, when } from "../shared/portal-api";
 
 /** Batch D vendor extras: analytics, delivery settings, branches/staff/API,
- *  reviews + bill cashback, vendor-visible audit. */
+ *  reviews + bill cashback. Nexus audit stays in Nexus. */
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
@@ -29,6 +29,7 @@ export function Analytics() {
       <div className="pt-kpi"><b>{data.repeatCustomers}</b><span>Repeat customers</span></div>
       <div className="pt-kpi"><b>{data.forecastNext7DaysRedeemed}</b><span>Forecast next 7d redeemed</span></div>
     </div>
+    <SalesCharts data={data} />
     <h3>Peak vs off-peak (Kathmandu)</h3>
     <p>🌆 Peak 17:00–21:00: {data.peak.redeemed} redeemed · {npr(data.peak.salesPaisa)}<br />
        🌤️ Off-peak: {data.offPeak.redeemed} redeemed · {npr(data.offPeak.salesPaisa)}</p>
@@ -38,12 +39,42 @@ export function Analytics() {
         style={{ opacity: 0.15 + 0.85 * (h.redeemed / maxHour) }}>{h.hour}</div>))}</div>
     <h3>Weekday</h3>
     <p className="pt-muted">{data.weekday.map((d: any) => `${days[d.day]} ${d.redeemed}`).join(" · ")}</p>
+    {(data.bestSellers?.length ?? 0) > 0 && <><h3>Best sellers</h3><div className="pt-bars">
+      {data.bestSellers.slice(0,5).map((o:any)=><div className="pt-bar-row" key={o.title}>
+        <span>{o.title}</span><div className="pt-bar-track"><i style={{width:`${Math.max(3,o.sharePct)}%`}}/></div>
+        <strong>{npr(o.salesPaisa)} · {o.sharePct}%</strong></div>)}</div></>}
     {data.byOffer.length > 0 && <table className="pt-table"><thead><tr><th>Offer</th><th>Claims</th><th>Redeemed</th><th>Sales</th></tr></thead>
       <tbody>{data.byOffer.map((o: any) => <tr key={o.title}><td>{o.title}</td><td>{o.claims}</td><td>{o.redeemed}</td><td>{npr(o.salesPaisa)}</td></tr>)}</tbody></table>}
     <h3>Recommendations</h3>
     <ul>{data.recommendations.map((r: string) => <li key={r}>{r}</li>)}</ul>
     <p className="pt-muted">{data.note}</p>
   </section>;
+}
+
+function SalesCharts({ data }: { data: any }) {
+  const [range, setRange] = useState<"daily"|"weekly"|"monthly">("daily");
+  const rows = data[range] ?? [];
+  const max = Math.max(1, ...rows.map((r:any)=>r.salesPaisa));
+  const points = rows.map((r:any,i:number)=>`${rows.length<2?50:i/(rows.length-1)*100},${92-(r.salesPaisa/max)*78}`).join(" ");
+  const trend = data.trends?.[range];
+  return <div className="pt-sales-charts">
+    <div className="pt-section-head"><h3>Sales trend</h3>
+      <div className="pt-flex" role="group" aria-label="Sales range">
+        {(["daily","weekly","monthly"] as const).map(r=><button key={r}
+          className={`pt-btn-ghost ${range===r?"active":""}`} onClick={()=>setRange(r)}>
+          {r==="daily"?"14 days":r==="weekly"?"8 weeks":"6 months"}</button>)}
+      </div></div>
+    <p className="pt-muted">Latest {npr(trend?.currentPaisa ?? 0)} vs previous {npr(trend?.previousPaisa ?? 0)}
+      {trend?.changePct != null ? ` · ${trend.changePct>=0?"▲":"▼"} ${Math.abs(trend.changePct)}%` : " · no previous sales yet"}</p>
+    <svg className="pt-line-chart" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${range} sales trend`}>
+      <polyline points={points} fill="none" stroke="var(--sg-brand)" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>
+    </svg>
+    <div className="pt-column-chart" aria-label={`${range} sales bars`}>
+      {rows.map((r:any)=><div key={`${r.from}-${r.to}`} title={`${r.label}: ${npr(r.salesPaisa)}, ${r.redeemed} redeemed`}>
+        <i style={{height:`${Math.max(3,r.salesPaisa/max*100)}%`}}/><span>{r.label}</span></div>)}
+    </div>
+    {!rows.some((r:any)=>r.salesPaisa>0) && <p className="pt-empty">Charts fill from real redemptions — no estimated sales.</p>}
+  </div>;
 }
 
 export function DeliverySettings() {
@@ -89,7 +120,6 @@ export function BusinessExtras() {
   const keys = useLoad<any>("/vendor/api-keys");
   const reviews = useLoad<any>("/vendor/reviews");
   const cashback = useLoad<any>("/vendor/cashback");
-  const audit = useLoad<any>("/vendor/audit");
   const [branch, setBranch] = useState({ name: "", area: "", address: "", municipality: "", ward: "", tole: "", landmark: "", directionsNote: "", lat: "", lng: "" });
   const [member, setMember] = useState({ name: "", email: "", password: "", role: "staff" });
   const [keyName, setKeyName] = useState("");
@@ -229,11 +259,6 @@ export function BusinessExtras() {
           <button className="pt-btn-ghost" onClick={() => act(async () => {
             await post(`/vendor/cashback/${b.id}/review`, { approve: false }); cashback.reload(); }, "Cashback rejected")}>Reject</button></>}</p>
       )) : <p className="pt-empty">No bill submissions.</p>}
-    </section>
-    <section className="pt-card"><h2>Nexus actions on your account (audit)</h2>
-      {audit.data?.audit.length ? audit.data.audit.map((a: any) => (
-        <p key={a.id} className="pt-muted">{a.action} · {a.reason ?? ""} · {when(a.createdAt)}</p>
-      )) : <p className="pt-empty">No Nexus interventions. Takeovers and status changes appear here.</p>}
     </section>
   </>;
 }

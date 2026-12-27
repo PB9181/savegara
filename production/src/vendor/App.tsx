@@ -45,7 +45,14 @@ export default function App() {
       {tab === "offers" && <Offers />}
       {tab === "sales" && <Analytics />}
       {tab === "money" && <Money />}
-      {tab === "business" && <><Business me={me} reload={loadMe} /><BusinessDetails me={me} reload={loadMe} /><PortalChangePassword /><DeliverySettings /><BusinessExtras /></>}
+      {tab === "business" && <div className="pt-business">
+        <p className="pt-muted pt-business-intro">Essentials first. Open a section only when you need it.</p>
+        <Business me={me} reload={loadMe} />
+        <details className="pt-collapse"><summary>Hours, payout, documents & exports</summary><BusinessDetails me={me} reload={loadMe} /></details>
+        <details className="pt-collapse"><summary>Password</summary><PortalChangePassword /></details>
+        <details className="pt-collapse"><summary>Delivery</summary><DeliverySettings /></details>
+        <details className="pt-collapse"><summary>Branches, staff, API, reviews & cashback</summary><BusinessExtras /></details>
+      </div>}
     </main>
   );
 }
@@ -166,11 +173,13 @@ function Today() {
           </article>
         ))}</div>}
     </section>
-    <section className="pt-card"><h2>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</h2>
-      {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n) => (
+    <details className="pt-card pt-notifications" open={!!notes.data?.unread}>
+      <summary><span>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</span>
+        <span className="pt-muted">Bookings also appear above</span></summary>
+      {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.slice(0,20).map((n) => (
         <article className="pt-item" key={n.id}><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
       </div> : <p className="pt-empty">No notifications yet.</p>}
-    </section>
+    </details>
   </>;
 }
 
@@ -203,6 +212,15 @@ function Offers() {
       quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
       terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: o.photoUrl ?? o.imageUrl ?? "", photoUrls: ((o as any).photoUrls ?? []).join("\n"), videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired, extraCategories: ((o as any).categories ?? []).filter((x: string) => x !== o.category).join(", "), dealType: (o as any).dealType ?? "discount" });
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  async function duplicate(o: Offer) {
+    setError(""); setMsg("");
+    try {
+      const r = await post<any>(`/vendor/offers/${o.id}/duplicate`, { copySlots: true });
+      await offers.reload();
+      edit(r.offer);
+      setMsg(`Copy created as paused draft (${r.slotsCopied} future slot(s) copied). Edit details, then Save & go live.`);
+    } catch (err: any) { setError(err.message); }
   }
   async function save(publish: boolean) {
     setError(""); setMsg("");
@@ -237,7 +255,7 @@ function Offers() {
     finally { setBusy(false); }
   }
   return <>
-    <section className="pt-card"><h2>{editing ? "Edit offer" : "Create offer"}</h2>
+    <section className="pt-card pt-offer-editor"><h2>{editing ? "Edit offer" : "Create offer"}</h2>
       <p className="pt-muted">Essentials first. Terms/inclusions and redemption method are required to go live — a paused offer always says why.</p>
       {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
       <form className="pt-form" onSubmit={(e) => e.preventDefault()}>
@@ -264,6 +282,7 @@ function Offers() {
             <option value="full_prepay">Full prepay via SaveGara</option></select></label>
           {f.paymentMode === "token" && <label>Token amount (NPR)<input type="number" min="1" value={f.token} onChange={set("token")} /></label>}
         </div>
+        <details className="pt-collapse pt-form-collapse"><summary>Photos, video, delivery & Plus options</summary><div className="pt-form">
         <label>Offer photos — gallery up to 8 (JPEG, PNG or WebP, max 5 MB each)
           <input type="file" multiple accept="image/jpeg,image/png,image/webp"
             onChange={(e) => pickPhoto(e.target.files)} /></label>
@@ -293,6 +312,7 @@ function Offers() {
           <label>Peak price (NPR, optional)<input type="number" min="1" value={f.peakPrice} onChange={set("peakPrice")} /></label>
           <label>Off-peak price (NPR, optional)<input type="number" min="1" value={f.offPeakPrice} onChange={set("offPeakPrice")} /></label>
         </div>
+        </div></details>
         <label>Description<textarea rows={3} value={f.description} onChange={set("description")} /></label>
         <label>Terms / inclusions (required)<textarea required rows={3} value={f.terms} onChange={set("terms")} placeholder="60-minute massage, towel and tea included. One per customer." /></label>
         <label>Redemption method (required)<textarea required rows={2} value={f.redemption} onChange={set("redemption")} placeholder="Show Wallet code at reception; we verify and redeem it." /></label>
@@ -304,7 +324,7 @@ function Offers() {
         </div>
       </form>
     </section>
-    <section className="pt-card"><h2>My offers</h2>
+    <section className="pt-card pt-offers"><div className="pt-section-head"><h2>My offers</h2><span className="pt-muted">{offers.data?.offers.length ?? 0} offer(s)</span></div>
       {offers.error && <p className="pt-error">{offers.error}</p>}
       {offers.data?.offers.length ? <div className="pt-list">{offers.data.offers.map((o) => (
         <article className="pt-item" key={o.id}>
@@ -314,10 +334,15 @@ function Offers() {
           {(o as any).videoUrl && <p className="pt-muted">🎬 Video: {(o as any).videoUrl}</p>}
           <p className="pt-muted"><s>{npr(o.normalPricePaisa)}</s> <strong>{npr(o.dealPricePaisa)}</strong> · {o.quantityLeft}/{o.quantityTotal} left · {o.paymentMode.replaceAll("_", " ")}</p>
           {o.status !== "live" && <p className="pt-alert">Not live yet — {o.pausedReason ?? "paused"}. <button className="pt-btn-ghost" onClick={() => edit(o)}>Fix</button></p>}
-          <button className="pt-btn-ghost" onClick={() => edit(o)}>Edit</button>
-          <PriceProof offer={o} reload={offers.reload} />
-          <SlotManager offer={o} />
-          <Poster offer={o} />
+          <div className="pt-offer-actions">
+            <button className="pt-btn-ghost" onClick={() => edit(o)}>Edit</button>
+            <button className="pt-btn-ghost" onClick={() => duplicate(o)}>⧉ Duplicate</button>
+          </div>
+          <div className="pt-offer-tools">
+            <PriceProof offer={o} reload={offers.reload} />
+            <SlotManager offer={o} />
+            <Poster offer={o} />
+          </div>
         </article>))}</div>
         : <p className="pt-empty">No offers yet — create your first above.</p>}
     </section>
@@ -436,6 +461,6 @@ function Business({ me, reload }: { me: VendorMe; reload: () => void }) {
         ticked={ticked} setTicked={setTicked} signer={signer} setSigner={setSigner} />
       {!me.vendor.contractSigned && <button className="pt-btn">Sign contract digitally</button>}
     </form>
-    <p className="pt-muted">Hours, documents and payout details are in the next card. Branches, staff/API and delivery settings are below.</p>
+
   </section>;
 }
