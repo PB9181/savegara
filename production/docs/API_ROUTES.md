@@ -182,3 +182,6 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🔑 `GET /integrations/v1/offers` · `PATCH /integrations/v1/offers/:id`
 - 🔑 `GET /integrations/v1/orders` · `POST /integrations/v1/orders/:id/redeem`
 - Webhooks out: `claim.created`, `claim.redeemed`, `payout.released`
+
+- `GET /api/v1/vendor-contract` — current vendor agreement version/sections (public, draft)
+- `POST /api/v1/vendor/contract/accept` — vendor re-accepts current agreement version `{signerName, contractAccepted:true}`
