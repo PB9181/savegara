@@ -335,7 +335,9 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 
 ## Vendor improvements (27 Dec 2026)
 - `POST /vendor/offers/:id/duplicate {title?,copySlots?}` — own offer only; paused copy, claimed/price-proof reset, categories + future slots copied.
-- `GET /nexus/offers`; `POST /nexus/offers/:id/duplicate {targetVendorId?,title?,copySlots?}` — Nexus copy to same/another vendor, paused draft, vendor notified, Nexus audit.
+- `GET /nexus/offers`; `POST /nexus/offers/:id/duplicate {targetVendorId?,title?,copySlots?}` — Nexus copy to same/another vendor, paused draft, vendor notified, Nexus audit. Nexus UI: collapsed by default, search + status + from-vendor filters, 10 at a time, Close button.
+- Publish gate: vendor drafts always allowed; an offer goes live only when Nexus-approved AND current agreement signed (`publishGate`/`publishBlocked` in `/vendor/me` + create/patch responses; blocked publish saves as paused draft with reason). "Pending Nexus approval" notifications auto-clear once decided, so they never contradict the current pending counter (migration 014 cleans existing stale ones).
+- Price proof = signed statement the normal/strikethrough price is genuinely charged (source menu/price list/till/vendor's own website-social/invoice); documents: registration+PAN/VAT most, licence only if trade needs it, citizenship only unregistered individuals, bank proof only payout-name mismatch; none required for drafts.
 - `GET /vendor/analytics` also returns `daily[14]`, `weekly[8]`, `monthly[6]`, `bestSellers[]` with share, and `trends`.
 - Vendor Business UI no longer shows Nexus audit; audit remains in Nexus.
 
