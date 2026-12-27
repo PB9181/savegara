@@ -21,13 +21,16 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 export const post = <T,>(path: string, body: unknown) => api<T>(path, { method: "POST", body: JSON.stringify(body) });
+export const del = <T,>(path: string, body: unknown) => api<T>(path, { method: "DELETE", body: JSON.stringify(body) });
 export const patch = <T,>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 
 /** Direct photo upload (multipart). No JSON content-type: the browser sets
  *  the multipart boundary itself. */
-export async function uploadOfferPhoto(offerId: string, file: File): Promise<{ photoUrl: string }> {
+export async function uploadOfferPhoto(offerId: string, file: File,
+  position?: "front"): Promise<{ photoUrl: string; photoUrls: string[] }> {
   const form = new FormData();
   form.append("photo", file);
+  if (position) form.append("position", position);
   let res: Response;
   try {
     res = await fetch(`${API_BASE}/vendor/offers/${offerId}/photo`, {
@@ -38,7 +41,7 @@ export async function uploadOfferPhoto(offerId: string, file: File): Promise<{ p
   }
   const data = (await res.json().catch(() => ({}))) as any;
   if (!res.ok) throw new ApiError(res.status, data.message ?? data.error ?? `API ${res.status}`);
-  return data as { photoUrl: string };
+  return data as { photoUrl: string; photoUrls: string[] };
 }
 
 export interface VendorMe { vendor: { id: string; businessName: string; status: string; email: string; mobile: string; category?: string; description?: string; contractSigned: boolean; contractVersion?: string; contractAcceptance?: { signerName: string; acceptedAt: string; version: string; contentHash: string } | null; panOrRegistration?: string; openingHours?: any; holidays?: string[]; payout?: { method?: string; accountName?: string; masked?: string; configured: boolean } }; role: string }
