@@ -48,7 +48,7 @@ import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsA
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
 
-type Tab = "home" | "deals" | "nearby" | "categories" | "rewards" | "wallet" | "profile";
+type Tab = "home" | "deals" | "categories" | "rewards" | "wallet" | "profile";
 
 const QUICK_FILTERS = [
   { id: "trending", label: "Trending" },
@@ -169,16 +169,28 @@ export default function App() {
   const goNexus = () => { window.location.href = "/nexus"; };
   const [tab, setTab] = useState<Tab>(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    return (["home","deals","nearby","categories","rewards","wallet","profile"] as Tab[])
+    // Nearby is a homepage section now, not a page: old ?tab=nearby links
+    // land on Home and scroll to it (effect below).
+    return (["home","deals","categories","rewards","wallet","profile"] as Tab[])
       .includes(t as Tab) ? t as Tab : "home";
   });
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "nearby")
+      window.setTimeout(() =>
+        document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth" }), 400);
+  }, []);
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("search") ?? "");
   const [category, setCategory] = useState(() => {
     const slug = new URLSearchParams(window.location.search).get("category") ?? "all";
     const parts = slug.split(",").filter((x) => CATEGORIES.some((c) => c.slug === x));
     return parts.length ? parts.join(",") : "all";
   });
-  const [sort, setSort] = useState<(typeof QUICK_FILTERS)[number]["id"]>("trending");
+  const [sort, setSort] = useState<(typeof QUICK_FILTERS)[number]["id"]>(() => {
+    const q = new URLSearchParams(window.location.search).get("sort");
+    return QUICK_FILTERS.some((f) => f.id === q)
+      ? q as (typeof QUICK_FILTERS)[number]["id"] : "trending";
+  });
+  const [minRating, setMinRating] = useState("");
   const [deliveryOnly, setDeliveryOnly] = useState(false);
   const [plusOnly, setPlusOnly] = useState(false);
   const [area, setArea] = useState("");
@@ -230,10 +242,15 @@ export default function App() {
     const onPop = () => {
       const q = new URLSearchParams(window.location.search);
       const t = q.get("tab");
-      setTab((["home","deals","nearby","categories","rewards","wallet","profile"] as Tab[])
+      setTab((["home","deals","categories","rewards","wallet","profile"] as Tab[])
         .includes(t as Tab) ? t as Tab : "home");
+      if (t === "nearby") window.setTimeout(() =>
+        document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth" }), 300);
       setCategory(q.get("category") ?? "all");
       setSearch(q.get("search") ?? "");
+      const sq = q.get("sort");
+      setSort(QUICK_FILTERS.some((f) => f.id === sq)
+        ? sq as (typeof QUICK_FILTERS)[number]["id"] : "trending");
       const dealId = q.get("deal");
       if (dealId) fetchDealDetail(dealId).then(setSelected).catch(() => setSelected(null));
       else setSelected(null);
@@ -249,11 +266,12 @@ export default function App() {
       maxPricePaisa: maxPrice ? Math.round(parseFloat(maxPrice) * 100) : undefined,
       minDiscountPct: minDiscount ? parseFloat(minDiscount) : undefined,
       paymentMode: paymentMode || undefined, bookableOnly,
+      minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) setResult(r);
     });
     return () => { live = false; };
-  }, [search, category, sort, deliveryOnly, plusOnly, area, maxPrice, minDiscount, paymentMode, bookableOnly, endingHours, refreshKey]);
+  }, [search, category, sort, deliveryOnly, plusOnly, area, maxPrice, minDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey]);
 
   useEffect(() => {
     fetchMe()
@@ -332,7 +350,14 @@ export default function App() {
     setSelected(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+  const clearAllFilters = () => {
+    setSearch(""); setCategory("all"); setSort("trending");
+    setDeliveryOnly(false); setPlusOnly(false); setArea(""); setMaxPrice("");
+    setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
+    setEndingHours(""); setMinRating("");
+  };
   const filtersActive = Boolean(search) || category !== "all" || deliveryOnly || plusOnly ||
+    sort !== "trending" || Boolean(minRating) ||
     Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
     bookableOnly || Boolean(endingHours);
   const featured = tab === "home" && !filtersActive && deals.length >= 4
@@ -361,13 +386,14 @@ export default function App() {
             <span>Save<em>Gara</em><small>Save gara · Nepal</small></span>
           </button>
           <nav className="sg-main-nav" aria-label="Main">
-            {([["home", "Home"], ["nearby", "Nearby"], ["categories", "Categories"], ["deals", "Deals"], ["rewards", "Rewards & Plus"], ["wallet", "My Deals"]] as [Tab, string][]).map(([id, label]) => (
+            {([["home", "Home"], ["categories", "Categories"], ["deals", "Deals"], ["rewards", "Rewards & Plus"], ["wallet", "My Deals"]] as [Tab, string][]).map(([id, label]) => (
               <button key={id} className={tab === id ? "active" : ""} onClick={() => (id === "home" ? goHome() : setTab(id))}
                 aria-current={tab === id ? "page" : undefined}>{label}</button>
             ))}
           </nav>
           <nav className="sg-header-links">
             <button className="sg-vendor-cta" onClick={goVendor}>Sell on SaveGara</button>
+            <a className="sg-admin-link" href="/nexus">🔐 Admin</a>
             <button className="sg-signin-cta" onClick={() => setTab("profile")}>{user ? user.name.split(" ")[0] : "Sign in"}</button>
           </nav>
         </div>
@@ -376,6 +402,7 @@ export default function App() {
           <button className={tab === "deals" ? "active" : ""} onClick={() => setTab("deals")}>🎟️ Deals</button>
           <button className={tab === "rewards" ? "active" : ""} onClick={() => setTab("rewards")}>⭐ Rewards &amp; Plus</button>
           <button onClick={goVendor}>🏪 Sell on SaveGara</button>
+          <a className="sg-mobile-admin" href="/nexus">🔐 Admin</a>
       </nav>
 
       {comingSoonGate ? (
@@ -494,6 +521,12 @@ export default function App() {
               Plus
             </button>
           </ScrollRail>
+          {sort === "rating" && (
+            <p className="sg-muted" role="status">★ Top rated = average stars from
+              <strong> verified customers only</strong> — you can rate a deal only
+              after claiming and redeeming it, once per claim. Deals with no
+              verified reviews yet go last.</p>
+          )}
 
           <div className="sg-section-head">
             <div>
@@ -525,6 +558,10 @@ export default function App() {
               </button>
             ))}
           </ScrollRail>
+
+          {tab === "home" && !filtersActive && (
+            <Reveal><Nearby embedded onOpen={(d) => void openDeal(d)} /></Reveal>
+          )}
 
           {tab === "home" && (
             <Reveal><section aria-label="Curated collections">
@@ -562,7 +599,7 @@ export default function App() {
           </>)}
           <button type="button" className="sg-filter-toggle" aria-expanded={filtersOpen} aria-controls="sg-filters"
             onClick={() => setFiltersOpen((v) => !v)}>
-            <span>⚙ {filtersOpen ? "Hide filters" : "Show filters"}{(area || maxPrice || minDiscount || paymentMode || bookableOnly || endingHours) ? " · active" : ""}</span>
+            <span>⚙ {filtersOpen ? "Hide filters" : "Show filters"}{(area || maxPrice || minDiscount || paymentMode || bookableOnly || endingHours || minRating) ? " · active" : ""}</span>
             <span className="sg-filter-chevron" aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
           </button>
           <div id="sg-filters" className={filtersOpen ? "sg-filter-grid is-open" : "sg-filter-grid"} aria-label="More filters">
@@ -576,8 +613,11 @@ export default function App() {
               <option value="">Any time</option><option value="24">Next 24 hours</option>
               <option value="72">Next 3 days</option><option value="168">Next 7 days</option></select></label>
             <label className="sg-check"><input type="checkbox" checked={bookableOnly} onChange={(e) => setBookableOnly(e.target.checked)} /> Bookable slots</label>
-            {(area || maxPrice || minDiscount || paymentMode || bookableOnly || endingHours) &&
-              <button className="sg-btn-ghost" onClick={() => { setArea(""); setMaxPrice(""); setMinDiscount(""); setPaymentMode(""); setBookableOnly(false); setEndingHours(""); }}>Clear filters</button>}
+            <label>Verified rating<select value={minRating} onChange={(e) => setMinRating(e.target.value)}>
+              <option value="">Any rating</option><option value="3">★ 3 &amp; up</option>
+              <option value="4">★ 4 &amp; up</option><option value="4.5">★ 4.5 &amp; up</option></select></label>
+            {filtersActive &&
+              <button className="sg-btn-ghost" onClick={clearAllFilters}>Clear all filters</button>}
           </div>
 
           {featured && (
@@ -595,7 +635,7 @@ export default function App() {
                 </div>
                 <div className="sg-featured-body">
                   <p className="sg-deal-vendor">{featured.vendorName}{featured.area ? ` · 📍 ${featured.area}` : ""}
-                    {featured.rating ? <> · <span className="sg-rating">★ {featured.rating}</span> ({featured.reviewCount ?? 0})</> : ""}</p>
+                    {featured.rating ? <> · <span className="sg-rating">★ {featured.rating}</span> ({featured.reviewCount ?? 0} verified)</> : ""}</p>
                   <h3>{featured.title}</h3>
                   {featured.description && <p className="sg-featured-desc">{featured.description}</p>}
                   <p className="sg-price-row"><s>{formatNpr(featured.normalPricePaisa)}</s>{" "}
@@ -637,7 +677,7 @@ export default function App() {
                     ? category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")
                     : search ? `“${search}”` : "matching"} deals yet.</strong></p>
                   <p>{result.totalLive} other live deal{(result.totalLive ?? 0) === 1 ? " is" : "s are"} on SaveGara right now.</p>
-                  <button className="sg-btn-primary" onClick={() => { setCategory("all"); setSearch(""); setArea(""); }}>
+                  <button className="sg-btn-primary" onClick={clearAllFilters}>
                     Show all live deals</button>
                 </>) : (<>
                   <p><strong>0 deals live yet.</strong></p>
@@ -765,7 +805,6 @@ export default function App() {
         </>
       )}
 
-      {tab === "nearby" && <Nearby onOpen={(d) => void openDeal(d)} />}
       {tab === "categories" && (
         <CategoriesPage onPick={(slug) => { setCategory(slug); setTab("deals"); }} />
       )}
@@ -874,6 +913,7 @@ export default function App() {
           {user && <><AddressBook /><ReferralCard /><MyExtras user={user} /></>}
           <div className="sg-row" style={{ marginTop: 16 }}>
             <button className="sg-btn-ghost" onClick={goVendor}>Vendor Portal</button>
+            <a className="sg-btn-ghost sg-admin-link" href="/nexus">🔐 Admin (Nexus)</a>
           </div>
         </section>
       )}
@@ -910,7 +950,10 @@ export default function App() {
               <nav>
                 <button onClick={goVendor}>Sell on SaveGara</button>
                 <button onClick={goVendor}>Vendor Portal</button>
-                <button onClick={() => setTab("nearby")}>Nearby deals</button>
+                <button onClick={() => { setTab("home"); window.setTimeout(() =>
+                  document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth" }), 300);
+                }}>Deals near you</button>
+                <a className="sg-footer-admin" href="/nexus">🔐 Admin (Nexus)</a>
                 <button onClick={() => setTab("categories")}>Categories</button>
               </nav>
             </div>
@@ -950,7 +993,7 @@ export default function App() {
         {(
           [
             ["home", "🏠", "Home"],
-            ["nearby", "📍", "Nearby"],
+            ["deals", "🎟️", "Deals"],
             ["categories", "🧭", "Categories"],
             ["wallet", "👛", "My Deals"],
             ["profile", "👤", "Profile"],
@@ -998,7 +1041,7 @@ function DealCard({
         <h3>{deal.title}</h3>
         <p className="sg-deal-vendor">
           {deal.vendorName}{deal.address?.formatted ? ` · 📍 ${deal.address.formatted}` : deal.area ? ` · 📍 ${deal.area}` : ""}
-          {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0})</> : ""}
+          {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} verified)</> : ""}
         </p>
         <p className="sg-price-row">
           <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
@@ -1491,7 +1534,8 @@ function DealDetail({
             <p className="sg-muted">{deal.vendorName} · {deal.address?.formatted || `${deal.area}, ${deal.city}`}
               {deal.address?.landmark ? ` · near ${deal.address.landmark}` : ""}
               {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></>}
-              {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} reviews)</> : ""}</p>
+              {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} verified review{(deal.reviewCount ?? 0) === 1 ? "" : "s"})</>
+                : <> · No verified reviews yet — rating opens after a customer redeems</>}</p>
             {deal.description && (<details className="sg-about" open><summary>About this deal</summary><p>{deal.description}</p></details>)}
             {(inclusions.included.length > 0 || inclusions.excluded.length > 0) && (
               <div className="sg-inclusions">

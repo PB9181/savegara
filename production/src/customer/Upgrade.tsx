@@ -15,7 +15,7 @@ import {
 /** Nearby deals: GPS (permission-first, coordinates never stored by the
  *  server), preset areas for searching elsewhere, radius in miles or km,
  *  schematic pin map + list with distances + directions links. */
-export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
+export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void; embedded?: boolean }) {
   const [presets, setPresets] = useState<{ id: string; label: string }[]>([]);
   const [preset, setPreset] = useState("thamel");
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -36,6 +36,9 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
   const [msg, setMsg] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  // Unpinned deals are hidden by default: radius results are strict.
+  const [showUnlocated, setShowUnlocated] = useState(false);
+  const [unlocatedCount, setUnlocatedCount] = useState(0);
 
   useEffect(() => {
     fetchLocationPresets().then((r) => setPresets(r.presets)).catch(() => {});
@@ -47,16 +50,18 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
     const t = window.setTimeout(() => { void search(coords, preset); }, 350);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radiusState, preset, coords]);
+  }, [radiusState, preset, coords, showUnlocated]);
 
   const search = async (useCoords: { lat: number; lng: number } | null, presetId: string) => {
     setBusy(true); setMsg("");
     const { value: r, unit: rUnit } = effectiveRadius(radiusState);
     try {
       const result = await fetchNearby(useCoords
-        ? { ...useCoords, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
-        : { preset: presetId, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
-      setDeals(result.deals); setUnlocated(result.unlocatedLiveDeals); setUnlocatedDeals(result.unlocatedDeals ?? []);
+        ? { ...useCoords, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
+        : { preset: presetId, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
+      setDeals(result.deals); setUnlocated(result.unlocatedLiveDeals);
+      setUnlocatedCount(result.unlocatedLiveDeals);
+      setUnlocatedDeals(showUnlocated ? (result.unlocatedDeals ?? []) : []);
       const where = useCoords ? "your GPS location" : (result.centre?.label ?? presetId);
       setStatus(result.deals.length
         ? `✓ ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"} within ${r} ${rUnit === "mi" ? "miles" : "km"} of ${where}`
@@ -95,11 +100,12 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
   }, [deals]);
 
   return (
-    <section className="sg-panel">
-      <h1>📍 Nearby deals</h1>
+    <section className={embedded ? "sg-panel sg-nearby-home" : "sg-panel"} id="sg-nearby" aria-label="Nearby deals">
+      {embedded ? <h2 className="sg-section-title">📍 Deals near you</h2> : <h1>📍 Nearby deals</h1>}
       <p className="sg-muted">
-        Your GPS is used only to calculate distances for this search — SaveGara
-        does not store your location. Or search another area.
+        Strict radius: only deals with a map pin <strong>inside</strong> your
+        chosen distance are shown. Your GPS is used only for this search —
+        SaveGara does not store your location. Or search another area.
       </p>
       <div className="sg-row sg-nearby-controls">
         <button className="sg-btn-primary" disabled={busy} aria-busy={busy} onClick={useGps}>
@@ -167,9 +173,18 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
           </div>
         </>
       )}
-      {unlocatedDeals.length > 0 && (
+      {unlocatedCount > 0 && (
+        <p className="sg-row">
+          <button type="button" className="sg-btn-ghost" aria-expanded={showUnlocated}
+            onClick={() => setShowUnlocated((v) => !v)}>
+            {showUnlocated ? "Hide" : "Show"} {unlocatedCount} live deal{unlocatedCount === 1 ? "" : "s"} without a map pin
+            (not radius-checked — may be far away)
+          </button>
+        </p>
+      )}
+      {showUnlocated && unlocatedDeals.length > 0 && (
         <>
-          <h2>Also live — no map pin yet (not radius-checked)</h2>
+          <h2>Outside radius check — no map pin yet</h2>
           <p className="sg-muted">These vendors have not dropped a GPS pin yet, so no distance
             is shown (never guessed). Area, landmark and directions still work.</p>
           <div className="sg-deal-grid">
