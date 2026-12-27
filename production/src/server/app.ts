@@ -130,7 +130,7 @@ function mapDeal(r: any) {
       ? new Date(Date.parse(r.created_at) + r.plus_early_access_minutes * 60_000).toISOString() : undefined,
     peakPricePaisa: r.peak_price_paisa ?? undefined, offPeakPricePaisa: r.off_peak_price_paisa ?? undefined,
     deliveryAvailable: r.delivery_mode !== "visit", deliveryMode: r.delivery_mode,
-    delivery: parseJson(r.delivery_json), bookable: !!r.bookable,
+    delivery: parseJson(r.delivery_json), bookable: !!r.bookable, acceptRequired: !!r.accept_required,
     status: r.status, createdAt: r.created_at,
   };
 }
@@ -147,12 +147,22 @@ app.get("/api/v1/deals", async (c) => {
     { where.push("d.normal_price_paisa > 0 AND (1.0 - CAST(d.deal_price_paisa AS REAL)/d.normal_price_paisa)*100 >= ?"); params.push(+q.min_discount); }
   if (q.delivery === "1") where.push("d.delivery_mode IN ('delivery','both')");
   if (q.plus === "1") where.push("(d.plus_member_only = 1 OR d.member_price_paisa IS NOT NULL)");
-  if (q.area) { where.push("b.area = ?"); params.push(q.area); }
+  if (q.area) { where.push("b.area LIKE ?"); params.push(`%${q.area}%`); }
+  if (q.min_price_paisa && Number.isFinite(+q.min_price_paisa)) { where.push("d.deal_price_paisa >= ?"); params.push(+q.min_price_paisa); }
+  if (q.payment_mode && ["pay_at_venue","token","full_prepay"].includes(q.payment_mode)) { where.push("d.payment_mode = ?"); params.push(q.payment_mode); }
+  if (q.bookable === "1") where.push("d.bookable = 1");
+  if (q.ending_within_hours && Number.isFinite(+q.ending_within_hours)) {
+    where.push("d.expires_at IS NOT NULL AND d.expires_at <= ?");
+    params.push(new Date(Date.now() + Math.min(24*30, Math.max(1,+q.ending_within_hours))*3600_000).toISOString());
+  }
+  if (q.min_rating && Number.isFinite(+q.min_rating)) { where.push("COALESCE((SELECT AVG(rating) FROM reviews r WHERE r.deal_id=d.id AND r.status='published'),0) >= ?"); params.push(+q.min_rating); }
   const order = {
     discount: "CAST(d.deal_price_paisa AS REAL)/NULLIF(d.normal_price_paisa,0) ASC",
     ending: "d.expires_at ASC",
     newest: "d.created_at DESC",
     price_low: "d.deal_price_paisa ASC",
+    price_high: "d.deal_price_paisa DESC",
+    rating: "rating DESC, review_count DESC",
     trending: "d.quantity_claimed DESC, d.created_at DESC",
   }[q.sort ?? "trending"] ?? "d.quantity_claimed DESC, d.created_at DESC";
   const limit = Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50));
@@ -420,9 +430,11 @@ app.get("/api/v1/claims", requireKind("customer"), async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT cl.*, d.title AS deal_title, v.business_name AS vendor_name,
             dl.partner AS delivery_partner, dl.fee_paisa AS delivery_fee_paisa,
-            dl.status AS delivery_status, dl.address AS delivery_address
+            dl.status AS delivery_status, dl.address AS delivery_address,
+            ds.slot_date, ds.starts_at AS slot_starts_at, ds.ends_at AS slot_ends_at
      FROM claims cl JOIN deals d ON d.id = cl.deal_id JOIN vendors v ON v.id = cl.vendor_id
      LEFT JOIN claim_deliveries dl ON dl.claim_id = cl.id
+     LEFT JOIN deal_slots ds ON ds.id = cl.slot_id
      WHERE cl.user_id = ? ORDER BY cl.created_at DESC`, c.get("session")!.userId);
   return c.json({ claims: rows.map(mapClaim) });
 });
@@ -435,6 +447,8 @@ function mapClaim(r: any) {
     commissionPaisa: r.commission_paisa, vendorPayablePaisa: r.vendor_payable_paisa,
     balanceDuePaisa: r.balance_due_paisa, payoutStatus: r.payout_status,
     slotId: r.slot_id, branchId: r.branch_id, expiresAt: r.expires_at,
+    slot: r.slot_date ? { date: r.slot_date, startsAt: r.slot_starts_at, endsAt: r.slot_ends_at } : undefined,
+    acceptedAt: r.accepted_at, declinedAt: r.declined_at,
     delivery: r.delivery_partner ? { partner: r.delivery_partner, feePaisa: r.delivery_fee_paisa, status: r.delivery_status, address: r.delivery_address } : undefined,
     redeemedAt: r.redeemed_at, createdAt: r.created_at,
   };
@@ -551,6 +565,8 @@ const offerCreate = z.object({
   plusEarlyAccessMinutes: z.number().int().min(0).max(10080).optional(),
   peakPricePaisa: z.number().int().positive().optional(),
   offPeakPricePaisa: z.number().int().positive().optional(),
+  bookable: z.boolean().optional(),
+  acceptRequired: z.boolean().optional(),
 });
 
 app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
@@ -571,15 +587,16 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
        normal_price_paisa, deal_price_paisa, quantity_total, payment_mode, token_amount_paisa,
        terms_inclusions, redemption_method, expires_at, photo_keys_json, delivery_mode, delivery_json,
        member_price_paisa, plus_member_only, plus_early_access_minutes, peak_price_paisa, off_peak_price_paisa,
-       created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       bookable, accept_required, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, s.vendorId, category?.id ?? null, input.title, input.description ?? null, status, pausedReason,
     input.normalPricePaisa, input.dealPricePaisa, input.quantityTotal, input.paymentMode,
     input.tokenAmountPaisa ?? null, input.termsInclusions, input.redemptionMethod,
     input.expiresAt ?? null, storedPhoto(input.photoUrl), input.deliveryMode ?? "visit",
     JSON.stringify({ areas: input.deliveryAreas ?? null, prepMinutes: input.deliveryPrepMinutes ?? null, freeThresholdPaisa: input.freeDeliveryThresholdPaisa ?? null }),
     input.memberPricePaisa ?? null, input.plusMemberOnly ? 1 : 0, input.plusEarlyAccessMinutes ?? 0,
-    input.peakPricePaisa ?? null, input.offPeakPricePaisa ?? null, now, now);
+    input.peakPricePaisa ?? null, input.offPeakPricePaisa ?? null,
+    input.bookable ? 1 : 0, input.acceptRequired ? 1 : 0, now, now);
   await activity(c.env.DB, "vendor", s.vendorId!, status === "live" ? "deal_published" : "deal_created",
     "deal", id, input.title);
   return c.json({ offer: { id, title: input.title, status, pausedReason, photoUrl: input.photoUrl || undefined } }, 201);
@@ -595,9 +612,11 @@ app.get("/api/v1/vendor/orders", requireKind("vendor"), async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT cl.*, d.title AS deal_title, u.name AS customer_name,
             dl.partner AS delivery_partner, dl.fee_paisa AS delivery_fee_paisa,
-            dl.status AS delivery_status, dl.address AS delivery_address
+            dl.status AS delivery_status, dl.address AS delivery_address,
+            ds.slot_date, ds.starts_at AS slot_starts_at, ds.ends_at AS slot_ends_at
      FROM claims cl JOIN deals d ON d.id = cl.deal_id JOIN users u ON u.id = cl.user_id
      LEFT JOIN claim_deliveries dl ON dl.claim_id = cl.id
+     LEFT JOIN deal_slots ds ON ds.id = cl.slot_id
      WHERE cl.vendor_id = ? ORDER BY cl.created_at DESC`, c.get("session")!.vendorId);
   return c.json({ orders: rows.map((r) => ({ ...mapClaim(r), customerName: r.customer_name })) });
 });
@@ -609,7 +628,7 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
   const s = c.get("session")!;
   const claim = await first<any>(c.env.DB,
     `SELECT cl.*, d.title AS deal_title FROM claims cl JOIN deals d ON d.id = cl.deal_id
-     WHERE cl.claim_code = ?`, input.claimCode.toUpperCase());
+     WHERE cl.claim_code = ?`, input.claimCode.toUpperCase().replace(/^SAVEGARA:/, "").trim());
   if (!claim) return c.json({ error: "not_found", message: "Claim code not found" }, 404);
   if (claim.vendor_id !== s.vendorId)
     return c.json({ error: "forbidden", message: "This code belongs to another vendor" }, 403);
@@ -630,6 +649,169 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
     `${claim.deal_title} · code ${claim.claim_code}`, "claim", claim.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "redeem", "claim", claim.id, `Redeemed ${claim.deal_title}`);
   return c.json({ ok: true, claim: { id: claim.id, claimCode: claim.claim_code, status: "redeemed", payoutStatus: payout } });
+});
+
+
+// ------------------------------------------------- slots, booking decisions, messages
+const slotCreate = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  startsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  endsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  capacity: z.number().int().min(1).max(10000),
+  branchId: z.string().optional(),
+  isPeak: z.boolean().optional(),
+});
+function mapSlot(r: any) {
+  return { id: r.id, dealId: r.deal_id, branchId: r.branch_id, date: r.slot_date,
+    startsAt: r.starts_at, endsAt: r.ends_at, capacity: r.capacity, booked: r.booked,
+    capacityLeft: Math.max(0, r.capacity - r.booked), isPeak: !!r.is_peak };
+}
+async function vendorDeal(c: any, id: string) {
+  return first<any>(c.env.DB, "SELECT * FROM deals WHERE id=? AND vendor_id=? AND deleted_at IS NULL",
+    id, c.get("session")!.vendorId);
+}
+app.get("/api/v1/vendor/offers/:id/slots", requireKind("vendor"), async (c) => {
+  const deal = await vendorDeal(c, c.req.param("id")!);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  const rows = await all<any>(c.env.DB, "SELECT * FROM deal_slots WHERE deal_id=? ORDER BY slot_date, starts_at", deal.id);
+  return c.json({ slots: rows.map(mapSlot), bookable: !!deal.bookable, acceptRequired: !!deal.accept_required });
+});
+app.post("/api/v1/vendor/offers/:id/slots", requireKind("vendor"), async (c) => {
+  const input = await body(c, slotCreate);
+  if (isResponse(input)) return input;
+  const deal = await vendorDeal(c, c.req.param("id")!);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  if (input.endsAt && input.endsAt <= input.startsAt)
+    return c.json({ error: "validation", message: "Slot end must be after start" }, 422);
+  if (input.branchId) {
+    const branch = await first(c.env.DB, "SELECT id FROM vendor_branches WHERE id=? AND vendor_id=?",
+      input.branchId, c.get("session")!.vendorId);
+    if (!branch) return c.json({ error: "validation", message: "Branch not found for this vendor" }, 422);
+  }
+  const duplicate = await first(c.env.DB,
+    "SELECT id FROM deal_slots WHERE deal_id=? AND slot_date=? AND starts_at=? AND COALESCE(branch_id,'')=COALESCE(?,'')",
+    deal.id, input.date, input.startsAt, input.branchId ?? null);
+  if (duplicate) return c.json({ error: "conflict", message: "That date/time slot already exists for this offer" }, 409);
+  const id = newId("slot"), now = nowIso();
+  try {
+    await run(c.env.DB,
+      `INSERT INTO deal_slots (id, deal_id, branch_id, slot_date, starts_at, ends_at, capacity, booked, is_peak, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      id, deal.id, input.branchId ?? null, input.date, input.startsAt, input.endsAt ?? null,
+      input.capacity, input.isPeak ? 1 : 0, now, now);
+  } catch {
+    return c.json({ error: "conflict", message: "That date/time slot already exists for this offer" }, 409);
+  }
+  await run(c.env.DB, "UPDATE deals SET bookable=1, updated_at=? WHERE id=?", now, deal.id);
+  const row = await first<any>(c.env.DB, "SELECT * FROM deal_slots WHERE id=?", id);
+  return c.json({ slot: mapSlot(row) }, 201);
+});
+app.patch("/api/v1/vendor/offers/:id/slots/:slotId", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({ capacity: z.number().int().min(1).max(10000) }));
+  if (isResponse(input)) return input;
+  const deal = await vendorDeal(c, c.req.param("id")!);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  const slot = await first<any>(c.env.DB, "SELECT * FROM deal_slots WHERE id=? AND deal_id=?", c.req.param("slotId"), deal.id);
+  if (!slot) return c.json({ error: "not_found", message: "Slot not found" }, 404);
+  if (input.capacity < slot.booked)
+    return c.json({ error: "validation", message: `Capacity cannot be below ${slot.booked} already booked` }, 422);
+  await run(c.env.DB, "UPDATE deal_slots SET capacity=?, updated_at=? WHERE id=?", input.capacity, nowIso(), slot.id);
+  return c.json({ slot: mapSlot({ ...slot, capacity: input.capacity }) });
+});
+app.delete("/api/v1/vendor/offers/:id/slots/:slotId", requireKind("vendor"), async (c) => {
+  const deal = await vendorDeal(c, c.req.param("id")!);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  const slot = await first<any>(c.env.DB, "SELECT * FROM deal_slots WHERE id=? AND deal_id=?", c.req.param("slotId"), deal.id);
+  if (!slot) return c.json({ error: "not_found", message: "Slot not found" }, 404);
+  if (slot.booked > 0) return c.json({ error: "conflict", message: "Slot has bookings — reduce capacity or message customers instead of deleting" }, 409);
+  await run(c.env.DB, "DELETE FROM deal_slots WHERE id=?", slot.id);
+  const left = await first<any>(c.env.DB, "SELECT COUNT(*) n FROM deal_slots WHERE deal_id=?", deal.id);
+  if (!left?.n) await run(c.env.DB, "UPDATE deals SET bookable=0, updated_at=? WHERE id=?", nowIso(), deal.id);
+  return c.json({ ok: true });
+});
+
+async function vendorClaim(c: any, id: string) {
+  return first<any>(c.env.DB,
+    `SELECT cl.*, d.title AS deal_title FROM claims cl JOIN deals d ON d.id=cl.deal_id
+     WHERE cl.id=? AND cl.vendor_id=?`, id, c.get("session")!.vendorId);
+}
+app.post("/api/v1/vendor/orders/:id/accept", requireKind("vendor"), async (c) => {
+  const claim = await vendorClaim(c, c.req.param("id")!);
+  if (!claim) return c.json({ error: "not_found", message: "Booking not found" }, 404);
+  if (claim.status !== "pending_acceptance")
+    return c.json({ error: "conflict", message: `Booking is ${claim.status}, cannot accept` }, 409);
+  const now = nowIso();
+  await run(c.env.DB, "UPDATE claims SET status='issued', accepted_at=?, updated_at=? WHERE id=?", now, now, claim.id);
+  await notify(c.env.DB, "customer", claim.user_id, "claim_accepted", "Booking accepted — you're entitled ✓",
+    `${claim.deal_title} · code ${claim.claim_code}`, "claim", claim.id);
+  await activity(c.env.DB, "vendor", claim.vendor_id, "claim_accepted", "claim", claim.id, `Accepted ${claim.deal_title}`);
+  return c.json({ ok: true, claim: { id: claim.id, status: "issued", acceptedAt: now } });
+});
+app.post("/api/v1/vendor/orders/:id/decline", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({ reason: z.string().trim().min(3).max(500) }));
+  if (isResponse(input)) return input;
+  const claim = await vendorClaim(c, c.req.param("id")!);
+  if (!claim) return c.json({ error: "not_found", message: "Booking not found" }, 404);
+  if (claim.status !== "pending_acceptance")
+    return c.json({ error: "conflict", message: `Booking is ${claim.status}, cannot decline` }, 409);
+  const now = nowIso();
+  const payout = claim.amount_paid_paisa > 0 ? "refund_due" : "none";
+  await run(c.env.DB,
+    "UPDATE claims SET status='cancelled', declined_at=?, cancelled_at=?, payout_status=?, updated_at=? WHERE id=?",
+    now, now, payout, now, claim.id);
+  await run(c.env.DB, "UPDATE deals SET quantity_claimed=MAX(0,quantity_claimed-?), updated_at=? WHERE id=?",
+    claim.party_size, now, claim.deal_id);
+  if (claim.slot_id) await run(c.env.DB,
+    "UPDATE deal_slots SET booked=MAX(0,booked-?), updated_at=? WHERE id=?", claim.party_size, now, claim.slot_id);
+  await run(c.env.DB,
+    `INSERT INTO claim_messages (id, claim_id, sender_kind, sender_id, body, created_at) VALUES (?, ?, 'vendor', ?, ?, ?)`,
+    newId("msg"), claim.id, c.get("session")!.vendorStaffId ?? claim.vendor_id,
+    `Booking declined: ${input.reason}`, now);
+  await notify(c.env.DB, "customer", claim.user_id, "claim_declined", "Booking declined",
+    `${claim.deal_title}: ${input.reason}${payout === "refund_due" ? " · refund due through SaveGara" : ""}`, "claim", claim.id);
+  await activity(c.env.DB, "vendor", claim.vendor_id, "claim_declined", "claim", claim.id, `Declined ${claim.deal_title}: ${input.reason}`);
+  return c.json({ ok: true, claim: { id: claim.id, status: "cancelled", payoutStatus: payout, declinedAt: now } });
+});
+
+// Private claim messaging: customer <-> vendor only, phone numbers never exposed.
+async function claimForSession(c: any, id: string) {
+  const s = c.get("session");
+  if (!s) return null;
+  const claim = await first<any>(c.env.DB,
+    `SELECT cl.*, d.title AS deal_title, v.business_name AS vendor_name, u.name AS customer_name
+     FROM claims cl JOIN deals d ON d.id=cl.deal_id JOIN vendors v ON v.id=cl.vendor_id
+     JOIN users u ON u.id=cl.user_id WHERE cl.id=?`, id);
+  if (!claim) return null;
+  if (s.kind === "customer" && claim.user_id !== s.userId) return null;
+  if (s.kind === "vendor" && claim.vendor_id !== s.vendorId) return null;
+  if (s.kind !== "customer" && s.kind !== "vendor") return null;
+  return claim;
+}
+app.get("/api/v1/claims/:id/messages", async (c) => {
+  const claim = await claimForSession(c, c.req.param("id")!);
+  if (!claim) return c.json({ error: "not_found", message: "Claim not found" }, 404);
+  const rows = await all<any>(c.env.DB,
+    "SELECT * FROM claim_messages WHERE claim_id=? ORDER BY created_at ASC LIMIT 200", claim.id);
+  return c.json({ messages: rows.map((r) => ({ id: r.id, senderKind: r.sender_kind,
+    senderName: r.sender_kind === "vendor" ? claim.vendor_name : claim.customer_name,
+    body: r.body, createdAt: r.created_at })) });
+});
+app.post("/api/v1/claims/:id/messages", async (c) => {
+  const input = await body(c, z.object({ body: z.string().trim().min(1).max(1000) }));
+  if (isResponse(input)) return input;
+  const claim = await claimForSession(c, c.req.param("id")!);
+  if (!claim) return c.json({ error: "not_found", message: "Claim not found" }, 404);
+  const s = c.get("session")!, now = nowIso(), id = newId("msg");
+  await run(c.env.DB,
+    `INSERT INTO claim_messages (id, claim_id, sender_kind, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    id, claim.id, s.kind, s.kind === "customer" ? s.userId : (s.vendorStaffId ?? s.vendorId), input.body, now);
+  if (s.kind === "customer")
+    await notify(c.env.DB, "vendor", claim.vendor_id, "claim_message", `Message: ${claim.deal_title}`,
+      input.body.slice(0, 160), "claim", claim.id);
+  else
+    await notify(c.env.DB, "customer", claim.user_id, "claim_message", `Message from ${claim.vendor_name}`,
+      input.body.slice(0, 160), "claim", claim.id);
+  return c.json({ message: { id, senderKind: s.kind, body: input.body, createdAt: now } }, 201);
 });
 
 // Vendor offer edit / business / money / sales (portal v1)
@@ -654,7 +836,7 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     normal_price_paisa=?, deal_price_paisa=?, quantity_total=?, payment_mode=?, token_amount_paisa=?,
     terms_inclusions=?, redemption_method=?, expires_at=?, photo_keys_json=?, delivery_mode=?, delivery_json=?,
     member_price_paisa=?, plus_member_only=?, plus_early_access_minutes=?, peak_price_paisa=?, off_peak_price_paisa=?,
-    updated_at=? WHERE id=?`,
+    bookable=?, accept_required=?, updated_at=? WHERE id=?`,
     input.title ?? deal.title, input.description ?? deal.description, category?.id ?? null, status, pausedReason,
     normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
     input.tokenAmountPaisa ?? deal.token_amount_paisa, input.termsInclusions ?? deal.terms_inclusions,
@@ -668,6 +850,8 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     input.plusMemberOnly === undefined ? deal.plus_member_only : input.plusMemberOnly ? 1 : 0,
     input.plusEarlyAccessMinutes ?? deal.plus_early_access_minutes,
     input.peakPricePaisa ?? deal.peak_price_paisa, input.offPeakPricePaisa ?? deal.off_peak_price_paisa,
+    input.bookable === undefined ? deal.bookable : input.bookable ? 1 : 0,
+    input.acceptRequired === undefined ? deal.accept_required : input.acceptRequired ? 1 : 0,
     nowIso(), deal.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "deal_updated", "deal", deal.id, input.title ?? deal.title);
   return c.json({ offer: { id: deal.id, status, pausedReason } });
@@ -830,10 +1014,51 @@ app.get("/api/v1/nexus/money", requireKind("nexus"), async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT payout_status, COUNT(*) n, COALESCE(SUM(vendor_payable_paisa),0) payable,
             COALESCE(SUM(commission_paisa),0) commission FROM claims GROUP BY payout_status`);
+  const queue = await all<any>(c.env.DB,
+    `SELECT cl.id, cl.claim_code, cl.vendor_payable_paisa, cl.commission_paisa, cl.redeemed_at,
+            v.business_name, v.email AS vendor_email, d.title AS deal_title
+     FROM claims cl JOIN vendors v ON v.id=cl.vendor_id JOIN deals d ON d.id=cl.deal_id
+     WHERE cl.payout_status='released' ORDER BY cl.redeemed_at ASC LIMIT 100`);
+  const ledger = await all<any>(c.env.DB,
+    `SELECT pl.*, v.business_name FROM payout_ledger pl JOIN vendors v ON v.id=pl.vendor_id
+     ORDER BY pl.created_at DESC LIMIT 50`);
   return c.json({
     byPayoutStatus: rows.map((r) => ({ status: r.payout_status, count: r.n, vendorPayablePaisa: r.payable, commissionPaisa: r.commission })),
-    note: "Payout queue is read-only in v1: mark-paid-out, refunds and automatic eSewa/Khalti checkout land after merchant approval. No money moves from this screen.",
+    payoutQueue: queue.map((r) => ({ claimId: r.id, claimCode: r.claim_code, vendorName: r.business_name,
+      vendorEmail: r.vendor_email, dealTitle: r.deal_title, vendorPayablePaisa: r.vendor_payable_paisa,
+      commissionPaisa: r.commission_paisa, redeemedAt: r.redeemed_at })),
+    ledger: ledger.map((l) => ({ id: l.id, vendorName: l.business_name, kind: l.entry_kind,
+      amountPaisa: l.amount_paisa, method: l.method, reference: l.reference, note: l.note, createdAt: l.created_at })),
+    note: "Mark paid only after you actually sent bank/wallet money. This records method/reference and notifies vendor; it does not move money itself. Automatic checkout/refunds still need merchant approval.",
   });
+});
+
+app.post("/api/v1/nexus/payouts/:claimId/mark-paid", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    method: z.enum(["bank", "esewa", "khalti", "fonepay", "cash"]),
+    reference: z.string().trim().min(3).max(120),
+    note: z.string().trim().max(500).optional(),
+    confirmSent: z.literal(true, { message: "Confirm money was actually sent" }),
+  }));
+  if (isResponse(input)) return input;
+  const claim = await first<any>(c.env.DB,
+    `SELECT cl.*, d.title AS deal_title FROM claims cl JOIN deals d ON d.id=cl.deal_id WHERE cl.id=?`,
+    c.req.param("claimId"));
+  if (!claim) return c.json({ error: "not_found", message: "Claim not found" }, 404);
+  if (claim.payout_status !== "released")
+    return c.json({ error: "conflict", message: `Payout is ${claim.payout_status}, only released payouts can be marked paid` }, 409);
+  const now = nowIso(), s = c.get("session")!;
+  await run(c.env.DB, "UPDATE claims SET payout_status='paid_out', updated_at=? WHERE id=? AND payout_status='released'", now, claim.id);
+  await run(c.env.DB,
+    `INSERT INTO payout_ledger (id, vendor_id, claim_id, entry_kind, amount_paisa, method, reference, note, created_by, created_at)
+     VALUES (?, ?, ?, 'paid_out', ?, ?, ?, ?, ?, ?)`,
+    newId("pay"), claim.vendor_id, claim.id, claim.vendor_payable_paisa, input.method,
+    input.reference, input.note ?? `Paid out for ${claim.deal_title}`, s.nexusUserId ?? "nexus", now);
+  await notify(c.env.DB, "vendor", claim.vendor_id, "payout_paid", "Payout paid ✓",
+    `${claim.deal_title} · NPR ${Math.round(claim.vendor_payable_paisa/100)} via ${input.method} · ref ${input.reference}`, "claim", claim.id);
+  await activity(c.env.DB, "nexus", s.nexusUserId ?? "nexus", "payout_marked_paid", "claim", claim.id,
+    `Marked payout paid via ${input.method} ref ${input.reference}`);
+  return c.json({ ok: true, claimId: claim.id, payoutStatus: "paid_out", method: input.method, reference: input.reference });
 });
 
 // ---------------------------------------------------------------- notifications
