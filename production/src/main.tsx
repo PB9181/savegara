@@ -26,7 +26,7 @@ createRoot(document.getElementById("root")!).render(
 );
 
 // PWA service worker: offline shell + installability (production only, so
-// local dev never serves stale code). Update prompt lives in PwaTools.
+// local dev never serves stale code). Updates apply silently (PwaTools).
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
