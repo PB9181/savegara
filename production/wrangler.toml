@@ -17,7 +17,7 @@ directory = "dist"
 not_found_handling = "single-page-application"
 # Only API calls hit the Worker; everything else is served from static
 # assets (with the SPA fallback above), so static serving never breaks.
-run_worker_first = ["/api/*", "/media/*"]
+run_worker_first = ["/api/*", "/media/*", "/sitemap.xml", "/robots.txt"]
 
 [vars]
 APP_ENV = "production"

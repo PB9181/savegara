@@ -18,6 +18,11 @@ database_id = "REPLACE_WITH_D1_DATABASE_ID"
 binding = "MEDIA"
 bucket_name = "savegara-media"
 
+[assets]
+directory = "dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/media/*", "/sitemap.xml", "/robots.txt"]
+
 [vars]
 APP_ENV = "production"
 # Public origin for emailed password-reset links (app subdomain until cutover)
@@ -31,3 +36,6 @@ EMAIL_FROM = "SaveGara <no-reply@savegara.com>"
 #   vendor.savegara.com -> Pages (Vendor Portal)   [planned]
 #   nexus.savegara.com  -> Pages (Nexus Admin)     [planned]
 #   api.savegara.com    -> this Worker             [planned]
+
+# PAYOUT_ENCRYPTION_KEY (32+ chars) is a Cloudflare secret encrypting vendor
+# payout details at rest — set with wrangler secret put, never in this file.

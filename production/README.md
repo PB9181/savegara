@@ -163,3 +163,15 @@ bookings, private customer↔vendor claim messaging, Wallet QR + vendor QR
 poster (printable PNG, `/?deal=<id>` deep link), live countdowns, richer
 customer filters, Nexus payout mark-paid with method/reference. No D1
 migration needed (slots/messages/declined columns already in schema).
+
+Parity batch 2 (27 Dec 2026, **migration `006-parity-batch2.sql` required**):
+template offer copywriter (English + Roman Nepali, honestly not an AI model),
+multi-photo gallery (max 8, upload appends) + video URL (YouTube/Vimeo/mp4)
+with customer gallery/player/share, price-proof attestation + Nexus verify
+(price change resets), vendor documents (private R2 upload, Nexus
+verify/reject), opening hours/holidays/PAN, payout details AES-GCM encrypted
+with `PAYOUT_ENCRYPTION_KEY` Cloudflare secret (32+ chars; without it payout
+details are refused, never stored plain; masked everywhere, Nexus decrypt
+audited), vendor + Nexus CSV exports, PWA service worker/offline/install/
+update prompt with 192/512 icons, SEO meta/OG/JSON-LD + dynamic
+`/sitemap.xml` + `/robots.txt`. Tests 21/21.
