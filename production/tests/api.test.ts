@@ -1726,4 +1726,78 @@ describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles
     cats = await req("/api/v1/categories", { db });
     expect(cats.json.categories.some((c: any) => c.slug === "massage")).toBe(false);
   });
+
+  it("009 Nepal free-pin: saved addresses, branch pin/Plus Code, Nearby fallback, category backfill", async () => {
+    const db = makeD1();
+    const login = async (path: string, body: any) =>
+      (await req(path, { db, method: "POST", body })).json.token;
+    const vToken = await login("/api/v1/vendor/auth/login",
+      { email: "demo-vendor@savegara.local", password: "demo-vendor-password" });
+    const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
+      name: "Pin Customer", mobile: "+9779800000010", password: "password123", consent: true } });
+    const cToken = cust.json.token;
+
+    // Saved address: pin + ward/tole/landmark -> Plus Code + formatted + directions
+    const addr = await req("/api/v1/addresses", { db, method: "POST", token: cToken, body: {
+      label: "Home", area: "Thamel", municipality: "Kathmandu Metropolitan", ward: "26",
+      tole: "Jyatha Tole", landmark: "Garden of Dreams gate", lat: 27.7154, lng: 85.3123,
+      isDefault: true } });
+    expect(addr.status).toBe(201);
+    expect(addr.json.address.plusCode).toBe("7MV7P886+5W");
+    expect(addr.json.address.formatted).toContain("Ward 26");
+    expect(addr.json.address.formatted).toContain("near Garden of Dreams gate");
+    expect(addr.json.address.directionsUrl).toContain("google.com/maps/dir");
+    const empty = await req("/api/v1/addresses", { db, method: "POST", token: cToken, body: { label: "X" } });
+    expect(empty.status).toBe(422);
+    expect((await req("/api/v1/addresses", { db })).status).toBe(401);
+    const list = await req("/api/v1/addresses", { db, token: cToken });
+    expect(list.json.addresses).toHaveLength(1);
+    expect(list.json.addresses[0].isDefault).toBe(true);
+
+    // Vendor branch pin + ward/landmark -> deal carries formatted address
+    const branches = await req("/api/v1/vendor/branches", { db, token: vToken });
+    const patch = await req(`/api/v1/vendor/branches/${branches.json.branches[0].id}`,
+      { db, method: "PATCH", token: vToken, body: { ward: "26", tole: "Jyatha",
+        landmark: "Garden of Dreams", municipality: "Kathmandu Metropolitan" } });
+    expect(patch.json.ok).toBe(true);
+    const deals = await req("/api/v1/deals?category=dental,health,spa", { db });
+    expect(deals.json.totalLive).toBeGreaterThanOrEqual(1);
+    expect(deals.json.deals[0].address.formatted).toContain("Ward 26");
+    expect(deals.json.deals[0].address.plusCode).toBe("7MV7P886+5W");
+    const cats = await req("/api/v1/categories", { db });
+    for (const slug of ["dental","spa","lifestyle","electronics","travel"])
+      expect(cats.json.categories.some((c: any) => c.slug === slug), slug).toBe(true);
+    expect(cats.json.categories.find((c: any) => c.slug === "spa").dealCount).toBeGreaterThanOrEqual(1);
+
+    // Nearby fallback: remove pin -> deal still listed, no fake distance
+    (db as any).raw.prepare("UPDATE vendor_branches SET lat=NULL, lng=NULL, plus_code=NULL").run();
+    const near = await req("/api/v1/deals/nearby?preset=thamel&radius_km=5", { db });
+    expect(near.json.deals).toHaveLength(0);
+    expect(near.json.unlocatedDeals.length).toBeGreaterThanOrEqual(1);
+    expect(near.json.unlocatedDeals[0].distanceKm).toBeUndefined();
+    expect(near.json.unlocatedDeals[0].areaMatch).toBe(true);
+    expect(near.json.unlocatedDeals[0].address.formatted).toContain("Thamel");
+    const presets = await req("/api/v1/locations/presets", { db });
+    expect(presets.json.googleMaps.apiConfigured).toBe(false);
+    expect(presets.json.presets[0].plusCode).toMatch(/\+/);
+
+    // Migration 009 backfill: uncategorised massage deal -> spa
+    (db as any).raw.prepare("UPDATE deals SET category_id=NULL WHERE id='demo_deal'").run();
+    (db as any).raw.prepare("DELETE FROM deal_categories WHERE deal_id='demo_deal'").run();
+    const mig = readFileSync(join(process.cwd(), "database/migrations/009-nepal-pin-address-landing.sql"), "utf8");
+    // schema.sql already has 009 columns/table; run only category backfill part
+    (db as any).raw.exec(mig.slice(mig.indexOf("-- Every default category")));
+    const row = (db as any).raw.prepare("SELECT category_id FROM deals WHERE id='demo_deal'").get();
+    expect(row.category_id).toBe("cat_spa");
+    const spaDeals = await req("/api/v1/deals?category=spa", { db });
+    expect(spaDeals.json.deals.some((d: any) => d.id === "demo_deal")).toBe(true);
+
+    // Delete saved address; other customer cannot
+    const other = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
+      name: "Other Cust", mobile: "+9779800000011", password: "password123", consent: true } });
+    expect((await req(`/api/v1/addresses/${addr.json.address.id}`,
+      { db, method: "DELETE", token: other.json.token })).status).toBe(404);
+    expect((await req(`/api/v1/addresses/${addr.json.address.id}`,
+      { db, method: "DELETE", token: cToken })).json.ok).toBe(true);
+  });
 });
