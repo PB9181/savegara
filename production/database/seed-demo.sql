@@ -54,3 +54,12 @@ INSERT OR IGNORE INTO deal_slots (id, deal_id, branch_id, slot_date, starts_at, 
    '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z'),
   ('demo_slot_2', 'demo_deal', 'demo_branch', '2099-01-01', '13:00', '14:00', 4, 0, 0,
    '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
+
+-- Demo vendor has signed the current agreement (publish gate: approved + signed).
+INSERT OR IGNORE INTO contracts (id, kind, version, title, body, created_at) VALUES
+  ('contract_vendor_agreement_2.1-draft', 'vendor_agreement', '2.1-draft',
+   '[DEMO] Vendor agreement', 'Demo seed only.', '2026-12-26T00:00:00Z');
+INSERT OR IGNORE INTO contract_acceptances
+  (id, vendor_id, contract_id, signer_name, content_hash, accepted_at) VALUES
+  ('demo_acceptance', 'demo_vendor', 'contract_vendor_agreement_2.1-draft',
+   'Demo Owner', 'demo', '2026-12-26T00:00:00Z');
