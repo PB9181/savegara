@@ -43,8 +43,10 @@ import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
+import { Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
+import { cancelClaim, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory } from "../shared/api";
 
-type Tab = "home" | "deals" | "rewards" | "wallet" | "profile";
+type Tab = "home" | "deals" | "nearby" | "categories" | "rewards" | "wallet" | "profile";
 
 const QUICK_FILTERS = [
   { id: "trending", label: "Trending" },
@@ -53,6 +55,8 @@ const QUICK_FILTERS = [
   { id: "newest", label: "Newest" },
   { id: "price_low", label: "Price low → high" },
   { id: "rating", label: "Top rated" },
+  { id: "savings", label: "Biggest saving NPR" },
+  { id: "popularity", label: "Most popular" },
 ] as const;
 
 export function Countdown({ expiresAt }: { expiresAt?: string }) {
@@ -144,6 +148,17 @@ export default function App() {
   }, [user, tab, loadClaims, refreshKey]);
 
   const deals = useMemo(() => result?.deals ?? [], [result]);
+  const [apiCats, setApiCats] = useState<ApiCategory[]>([]);
+  const [biggest, setBiggest] = useState<Deal[]>([]);
+  const [flash, setFlash] = useState<Deal[]>([]);
+  const [recommended, setRecommended] = useState<{ deals: Deal[]; personalised: boolean }>({ deals: [], personalised: false });
+  useEffect(() => { fetchCategories().then((r) => setApiCats(r.categories)).catch(() => {}); }, [refreshKey]);
+  useEffect(() => {
+    if (tab !== "home") return;
+    fetchDealsApi({ sort: "discount" }).then((r) => setBiggest(r.deals.slice(0, 6))).catch(() => {});
+    fetchDealsApi({ flashOnly: true, sort: "ending" }).then((r) => setFlash(r.deals.slice(0, 6))).catch(() => {});
+    fetchRecommendations().then(setRecommended).catch(() => {});
+  }, [tab, refreshKey, user]);
 
   const openDeal = async (deal: Deal) => {
     setSelected(deal);
@@ -159,6 +174,12 @@ export default function App() {
     const id = new URLSearchParams(window.location.search).get("deal");
     if (id) fetchDealDetail(id).then(setSelected).catch(() => {});
   }, []);
+  const toggleSave = (deal: Deal) => {
+    const was = saved.has(deal.id);
+    setSaved((prev) => { const next = new Set(prev); was ? next.delete(deal.id) : next.add(deal.id); return next; });
+    if (user) void (was ? apiDelete(`/saved/${deal.id}`) : apiPost(`/saved/${deal.id}`, {})).catch(() => {});
+    else setTab("profile");
+  };
   const onClaimed = () => {
     setRefreshKey((k) => k + 1);
     void loadClaims();
@@ -179,7 +200,7 @@ export default function App() {
             <span>Save<em>Gara</em><small>Save gara · Nepal</small></span>
           </button>
           <nav className="sg-main-nav" aria-label="Main">
-            {([["home", "Home"], ["deals", "Deals"], ["rewards", "Rewards & Plus"], ["wallet", "Wallet"]] as [Tab, string][]).map(([id, label]) => (
+            {([["home", "Home"], ["nearby", "Nearby"], ["categories", "Categories"], ["deals", "Deals"], ["rewards", "Rewards & Plus"], ["wallet", "My Deals"]] as [Tab, string][]).map(([id, label]) => (
               <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}
                 aria-current={tab === id ? "page" : undefined}>{label}</button>
             ))}
@@ -294,7 +315,10 @@ export default function App() {
           </div>
 
           <div className="sg-cat-tiles" aria-label="Categories">
-            {CATEGORIES.map((c) => (
+            {(apiCats.length
+              ? [{ slug: "all", label: "All", icon: "🎟️" },
+                 ...apiCats.filter((c) => !c.parentId).map((c) => ({ slug: c.slug, label: c.name, icon: c.icon ?? "🎟️" }))]
+              : CATEGORIES).map((c) => (
               <button
                 key={c.slug}
                 ref={category === c.slug ? (el) => el?.scrollIntoView({ inline: "center", block: "nearest" }) : undefined}
@@ -383,11 +407,7 @@ export default function App() {
                     key={deal.id}
                     deal={deal}
                     saved={saved.has(deal.id)}
-                    onToggleSave={() => {
-                      const was = saved.has(deal.id);
-                      setSaved((prev) => { const next = new Set(prev); was ? next.delete(deal.id) : next.add(deal.id); return next; });
-                      if (user) void (was ? apiDelete(`/saved/${deal.id}`) : apiPost(`/saved/${deal.id}`, {})).catch(() => {});
-                    }}
+                    onToggleSave={() => toggleSave(deal)}
                     onOpen={() => void openDeal(deal)}
                   />
                 ))}
@@ -395,6 +415,44 @@ export default function App() {
             )}
           </section>
 
+          {tab === "home" && biggest.length > 0 && (
+            <section aria-label="Biggest discounts">
+              <div className="sg-section-head"><div>
+                <h2 className="sg-section-title">🔥 Biggest discounts</h2>
+                <p className="sg-section-sub">Highest % off right now, calculated from real prices.</p>
+              </div></div>
+              <div className="sg-deal-grid">{biggest.map((deal) => (
+                <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
+                  onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
+              </div>
+            </section>
+          )}
+          {tab === "home" && flash.length > 0 && (
+            <section aria-label="Flash deals">
+              <div className="sg-section-head"><div>
+                <h2 className="sg-section-title">⚡ Flash deals</h2>
+                <p className="sg-section-sub">Short window, countdown running — when it's gone, it's gone.</p>
+              </div></div>
+              <div className="sg-deal-grid">{flash.map((deal) => (
+                <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
+                  onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
+              </div>
+            </section>
+          )}
+          {tab === "home" && recommended.deals.length > 0 && (
+            <section aria-label="Recommended for you">
+              <div className="sg-section-head"><div>
+                <h2 className="sg-section-title">✨ {recommended.personalised ? "Recommended for you" : "You may like"}</h2>
+                <p className="sg-section-sub">{recommended.personalised
+                  ? "From categories you saved or claimed." : "Biggest discounts and popular deals."}</p>
+              </div></div>
+              <div className="sg-deal-grid">{recommended.deals.slice(0, 6).map((deal) => (
+                <div key={deal.id}>{deal.reason && <p className="sg-muted">{deal.reason}</p>}
+                  <DealCard deal={deal} saved={saved.has(deal.id)}
+                    onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} /></div>))}
+              </div>
+            </section>
+          )}
           <section className="sg-panel">
             <h2>How it works</h2>
             <ol className="sg-steps">
@@ -422,13 +480,17 @@ export default function App() {
         </>
       )}
 
+      {tab === "nearby" && <Nearby onOpen={(d) => void openDeal(d)} />}
+      {tab === "categories" && (
+        <CategoriesPage onPick={(slug) => { setCategory(slug); setTab("deals"); }} />
+      )}
       {tab === "rewards" && (
         <Rewards user={user} onNeedAuth={() => setTab("profile")} />
       )}
 
       {tab === "wallet" && (
         <section className="sg-panel">
-          <h1>Wallet</h1>
+          <h1>My Deals</h1>
           {!authChecked ? (
             <p className="sg-muted">Loading…</p>
           ) : !user ? (
@@ -463,6 +525,15 @@ export default function App() {
                         : `Balance due ${formatNpr(cl.balanceDuePaisa)}`}
                     </p>
                     {cl.delivery && <p className="sg-muted">🛵 Delivery {cl.delivery.status} · {cl.delivery.partner.replaceAll("_", " ")} · fee {formatNpr(cl.delivery.feePaisa)}</p>}
+                    {(cl.status === "issued" || cl.status === "pending_acceptance") && (
+                      <button className="sg-btn-ghost" onClick={async () => {
+                        if (!window.confirm("Cancel this order? Quantity/slot and any points return; prepaid money queues for refund.")) return;
+                        try {
+                          const r = await cancelClaim(cl.id);
+                          window.alert(r.refund.note); setRefreshKey((k) => k + 1); void loadClaims();
+                        } catch (e) { window.alert(e instanceof Error ? e.message : "Cancel failed"); }
+                      }}>Cancel order / request refund</button>
+                    )}
                     <ClaimMessages claimId={cl.id} />
                     <ReviewClaim claim={cl} />
                   </article>
@@ -515,7 +586,7 @@ export default function App() {
               <AuthForm onDone={(u) => setUser(u)} />
             </>
           )}
-          {user && <MyExtras user={user} />}
+          {user && <><ReferralCard /><MyExtras user={user} /></>}
           <div className="sg-row" style={{ marginTop: 16 }}>
             <button className="sg-btn-ghost" onClick={goVendor}>Vendor Portal</button>
             <button className="sg-btn-ghost" onClick={goNexus}>Nexus Admin</button>
@@ -593,9 +664,9 @@ export default function App() {
         {(
           [
             ["home", "🏠", "Home"],
-            ["deals", "🎟️", "Deals"],
-            ["rewards", "🎁", "Rewards"],
-            ["wallet", "👛", "Wallet"],
+            ["nearby", "📍", "Nearby"],
+            ["categories", "🧭", "Categories"],
+            ["wallet", "👛", "My Deals"],
             ["profile", "👤", "Profile"],
           ] as [Tab, string, string][]
         ).map(([id, icon, label]) => (
@@ -628,7 +699,7 @@ function DealCard({
         ) : (
           <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>
         )}
-        {pct > 0 && <span className="sg-off-badge">{pct}% OFF</span>}
+        {pct > 0 && <span className="sg-off-badge">{deal.isFlash ? "⚡ FLASH · " : ""}{pct}% OFF</span>}
         <button
           className="sg-save-btn"
           onClick={onToggleSave}
@@ -687,7 +758,8 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
     setBusy(true);
     try {
       const u = mode === "signup"
-        ? await customerSignup({ name, mobile, email: email || undefined, password })
+        ? await customerSignup({ name, mobile, email: email || undefined, password,
+            referralCode: new URLSearchParams(window.location.search).get("ref") ?? undefined })
         : await customerLogin(mobile, password);
       onDone(u);
     } catch (e) {
