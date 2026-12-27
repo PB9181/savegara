@@ -277,7 +277,15 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   (no provider/VAPID yet; nothing stored, nothing faked).
 - Nearby (GPS, migration 008): `GET /deals/nearby?lat&lng|preset&radius_miles|radius_km`
   (1/3/5/10/25 mi or custom; haversine distance, pins, unlocated count;
-  coordinates used for the query only, never stored). `GET /locations/presets`
+  coordinates used for the query only, never stored). **Strict radius:**
+  only pinned deals inside the radius return in `deals`; unpinned deals are
+  never mixed in — `unlocatedDeals` is populated only with explicit
+  `include_unlocated=1` (separate, not radius-checked). Nearby is a
+  highlighted homepage section, not a nav page. Admin: visible 🔐 Admin
+  link in customer header/mobile row/footer/profile + Vendor Portal,
+  `/nexus` (alias `/admin`). Ratings: verified only — review after
+  redeeming, once per claim; `sort=rating` puts reviewed deals first,
+  `min_rating` filters, reviews payload carries `howRatingsWork`. `GET /locations/presets`
   (Kathmandu Valley + Pokhara areas; no geocoding provider yet).
   Vendor branch coordinates: `POST/PATCH /vendor/branches[/:id] {lat,lng}`.
 - Dynamic categories (008): `GET /categories` returns flat + tree (active
