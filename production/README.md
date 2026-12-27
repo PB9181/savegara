@@ -5,7 +5,7 @@ Kathmandu Valley first. https://savegara.com
 
 **Nepal free-pin addressing + landing fixes (27 Dec 2026, migration 009): GPS pin + ward/tole/landmark + Plus Code, customer saved addresses, Nearby unlocated fallback, category consistency/backfill, deep links, Nexus hidden from public header/footer. No postcode, no paid Maps API (free Google directions links; GOOGLE_MAPS_API_KEY optional later).**
 
-**Design (27 Dec 2026): clean premium identity — purple #51345F, gold #CDB47E, ivory #F7F4F0, charcoal #29252D, white cards; quiet text navigation with fine gold underline (no bold filled pills), category icons on solid purple tiles, gold discount badge with charcoal text; carousel arrows, View All links, reduced-motion-safe reveal. 70% premium + 20% lifestyle + 10% playful.**
+**Design (27 Dec 2026): clean premium identity — indigo #443B78, lavender #B8AED8, lavender-white #F5F3FA, charcoal #29283A, white cards; quiet text navigation with fine lavender underline (no bold filled pills), category icons on solid indigo tiles, lavender discount badge with charcoal text; carousel arrows, View All links, reduced-motion-safe reveal. 70% premium + 20% lifestyle + 10% playful.**
 
 This directory is the start of the production rebuild: the same
 functionality, design and UI as the Muse-space prototype, rewritten as
@@ -118,10 +118,10 @@ Automation handles repetitive work. Nexus Admin handles exceptions.**
 
 ## Design
 
-Premium identity: purple #51345F branding/navigation/primary buttons,
-ivory #F7F4F0 background alternating with white cards, green for
-savings/positive, gold #CDB47E sparingly for dividers/accents, gold #CDB47E for
-promo accents (darker gold under white text). Flat colour, subtle shadows, occasional purple
+Premium identity: indigo #443B78 branding/navigation/primary buttons,
+lavender-white #F5F3FA background alternating with white cards, indigo for
+savings/positive, lavender #B8AED8 sparingly for dividers/accents, lavender #B8AED8 for
+promo accents (darker lavender under white text). Flat colour, subtle shadows, occasional indigo
 banners/footer — deals are money, and money needs trust. Tokens live in
 `src/shared/design-tokens.ts` and `src/shared/tokens.css`; every
 surface uses them, including in phone dark mode (forced light).
