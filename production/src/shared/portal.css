@@ -228,3 +228,24 @@ button { font: inherit; cursor: pointer; }
 .pt-activity-filters input,.pt-activity-filters select{min-height:40px;border:1px solid var(--sg-border);border-radius:10px;padding:8px 10px;background:#fff;color:inherit;font:inherit}
 .pt-group-card{text-align:left;cursor:pointer;font:inherit}
 @media(max-width:760px){.pt-activity-filters{grid-template-columns:1fr 1fr}}
+
+/* Vendor laptop pin picker: search area, click shop, paste link/Plus Code */
+.pt-branch{border-top:1px solid var(--sg-border);padding:12px 0}
+.pt-pin-picker{display:grid;gap:10px;margin:12px 0;max-width:860px}
+.pt-pin-search,.pt-pin-paste{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.pt-pin-search label,.pt-pin-paste label{display:grid;gap:5px;font-weight:650;font-size:14px;flex:1 1 280px}
+.pt-pin-search input,.pt-pin-paste input{font:inherit;padding:11px 13px;border:1.5px solid var(--sg-border);border-radius:var(--sg-radius-md);background:#fff;color:var(--sg-text);width:100%}
+.pt-pin-results{display:flex;gap:8px;flex-wrap:wrap}
+.pt-pin-result{border:1px solid var(--sg-border);background:var(--sg-primary-soft);color:var(--sg-brand);border-radius:99px;padding:8px 13px;font-weight:650;text-align:left}
+.pt-pin-result:hover{border-color:var(--sg-brand)}
+.pt-pin-map{position:relative;height:360px;border:1.5px solid var(--sg-border);border-radius:var(--sg-radius-lg);overflow:hidden;background:var(--sg-bg-soft)}
+.pt-pin-map iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+.pt-pin-overlay{position:absolute;inset:0;cursor:crosshair;touch-action:none;outline-offset:-3px}
+.pt-pin-overlay:focus-visible{outline:3px solid var(--sg-brand)}
+.pt-pin-marker{position:absolute;transform:translate(-50%,-100%);font-size:34px;line-height:1;filter:drop-shadow(0 2px 3px rgba(41,40,58,.35));pointer-events:none}
+.pt-pin-zoom{position:absolute;right:12px;top:12px;display:grid;gap:6px;z-index:2}
+.pt-pin-zoom button{width:44px;height:44px;border:1.5px solid var(--sg-border);border-radius:12px;background:#fff;color:var(--sg-brand);font-size:24px;font-weight:700;box-shadow:var(--sg-shadow-card)}
+.pt-pin-help{margin:0;font-size:13px}
+.pt-pin-selected{margin:0;background:var(--sg-primary-soft);border:1px solid var(--sg-border);border-radius:var(--sg-radius-md);padding:11px 13px}
+.pt-pin-picker .pt-ok{margin:0}
+@media(max-width:640px){.pt-pin-map{height:320px}.pt-pin-search button,.pt-pin-paste button{flex:1 1 auto}}
