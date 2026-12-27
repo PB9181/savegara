@@ -326,8 +326,13 @@ export interface RewardsMe {
   pointsCatalogue?: { pointsPer10Npr: number; paisaPer100Points: number; maxSharePct: number;
     minPoints: number; redeemableNowPaisa: number; how: string };
 }
+/** Short Nearby helper line; owner can edit it in Nexus → Dev/QA → Site text. */
+export const NEARBY_HELP_DEFAULT =
+  "Only deals inside your chosen distance are shown. Your location is never stored.";
+
 export interface SiteStatus {
   comingSoon: boolean;
+  nearbyHelpText?: string;
   notifications: { inApp: boolean; email: boolean;
     push: { available: boolean; reason: string } };
   points: { pointsPer10Npr: number; maxSharePct: number; minPoints: number };
