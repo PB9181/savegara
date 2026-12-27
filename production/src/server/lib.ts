@@ -179,4 +179,10 @@ export const DEFAULT_CATEGORIES = [
   ["cat_salon", "Salon", "salon", 10, 0],
   ["cat_fitness", "Fitness", "fitness", 11, 0],
   ["cat_transport", "Bus & Airlines", "transport", 12, 0],
+  ["cat_lifestyle", "Lifestyle", "lifestyle", 13, 0],
+  ["cat_fashion", "Fashion", "fashion", 14, 0],
+  ["cat_beauty", "Beauty", "beauty", 15, 0],
+  ["cat_electronics", "Electronics", "electronics", 16, 0],
+  ["cat_entertainment", "Entertainment", "entertainment", 17, 0],
+  ["cat_travel", "Travel", "travel", 18, 0],
 ] as const;

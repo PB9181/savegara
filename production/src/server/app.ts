@@ -211,19 +211,39 @@ async function contractAcceptance(db: any, vendorId: string) {
   return r ? { signerName: r.signer_name, contentHash: r.content_hash, acceptedAt: r.accepted_at, version: r.version } : null;
 }
 
+const mapCategory = (r: any) => ({ id: r.id, name: r.name, slug: r.slug,
+  sortOrder: r.sort_order, isHero: !!r.is_hero, parentId: r.parent_id ?? null,
+  icon: r.icon ?? undefined, imageUrl: r.image_url ?? undefined,
+  description: r.description ?? undefined, isActive: r.is_active == null ? true : !!r.is_active,
+  dealCount: r.deal_count ?? undefined });
 app.get("/api/v1/categories", async (c) => {
-  const rows = await all<any>(c.env.DB, "SELECT id, name, slug, sort_order, is_hero FROM categories ORDER BY sort_order, name");
-  const categories = rows.length
-    ? rows.map((r) => ({ id: r.id, name: r.name, slug: r.slug, sortOrder: r.sort_order, isHero: !!r.is_hero }))
-    : DEFAULT_CATEGORIES.map(([id, name, slug, sortOrder, isHero]) => ({ id, name, slug, sortOrder, isHero: !!isHero }));
-  return c.json({ categories, source: rows.length ? "db" : "defaults" });
+  const rows = await all<any>(c.env.DB,
+    `SELECT cat.*, (SELECT COUNT(DISTINCT d.id) FROM deals d
+       LEFT JOIN deal_categories dc ON dc.deal_id=d.id
+       WHERE d.status='live' AND d.deleted_at IS NULL
+         AND (dc.category_id=cat.id OR d.category_id=cat.id)) AS deal_count
+     FROM categories cat WHERE COALESCE(cat.is_active,1)=1
+     ORDER BY cat.sort_order, cat.name`).catch(() =>
+    all<any>(c.env.DB, "SELECT * FROM categories ORDER BY sort_order, name"));
+  const flat = rows.length ? rows.map(mapCategory)
+    : DEFAULT_CATEGORIES.map(([id, name, slug, sortOrder, isHero]) =>
+        ({ id, name, slug, sortOrder, isHero: !!isHero, parentId: null, isActive: true }));
+  const byId = new Map(flat.map((x: any) => [x.id, { ...x, children: [] as any[] }]));
+  const tree: any[] = [];
+  for (const node of byId.values()) {
+    const parent = node.parentId ? byId.get(node.parentId) : null;
+    if (parent && parent.id !== node.id) parent.children.push(node); else tree.push(node);
+  }
+  return c.json({ categories: flat, tree, source: rows.length ? "db" : "defaults" });
 });
 
 // ---------------------------------------------------------------- deals
 const DEAL_SELECT = `
   SELECT d.*, v.business_name AS vendor_name, v.status AS vendor_status, v.opening_hours_json, v.holidays_json,
          cat.slug AS category_slug, cat.name AS category_name,
-         b.area AS branch_area, b.city AS branch_city,
+         b.area AS branch_area, b.city AS branch_city, b.lat AS branch_lat, b.lng AS branch_lng, b.address AS branch_address,
+         (SELECT GROUP_CONCAT(cat2.slug) FROM deal_categories dc JOIN categories cat2 ON cat2.id=dc.category_id WHERE dc.deal_id=d.id) AS category_slugs,
+         (SELECT COUNT(*) FROM saved_deals sd WHERE sd.deal_id=d.id) AS saved_count,
          COALESCE((SELECT AVG(rating) FROM reviews r WHERE r.deal_id = d.id AND r.status='published'), 0) AS rating,
          (SELECT COUNT(*) FROM reviews r WHERE r.deal_id = d.id AND r.status='published') AS review_count
   FROM deals d
@@ -262,6 +282,15 @@ function mapDeal(r: any) {
     id: r.id, title: r.title, description: r.description ?? undefined,
     vendorId: r.vendor_id, vendorName: r.vendor_name,
     category: r.category_slug ?? "all", categoryName: r.category_name ?? undefined,
+    categories: r.category_slugs ? String(r.category_slugs).split(",")
+      : (r.category_slug ? [r.category_slug] : []),
+    dealType: r.deal_type ?? "discount", isFlash: r.deal_type === "flash_sale",
+    discountPct: r.normal_price_paisa > 0
+      ? Math.round((1 - r.deal_price_paisa / r.normal_price_paisa) * 100) : 0,
+    savingsPaisa: Math.max(0, (r.normal_price_paisa ?? 0) - (r.deal_price_paisa ?? 0)),
+    popularity: (r.quantity_claimed ?? 0) + (r.saved_count ?? 0),
+    latitude: r.branch_lat ?? undefined, longitude: r.branch_lng ?? undefined,
+    branchAddress: r.branch_address ?? undefined,
     area: r.branch_area ?? "", city: r.branch_city ?? "Kathmandu Valley",
     normalPricePaisa: r.normal_price_paisa, dealPricePaisa: r.deal_price_paisa,
     memberPricePaisa: r.member_price_paisa ?? undefined,
@@ -297,7 +326,16 @@ app.get("/api/v1/deals", async (c) => {
     "(d.expires_at IS NULL OR d.expires_at > ?)"];
   const params: unknown[] = [nowIso()];
   if (q.search) { where.push("(d.title LIKE ? OR d.description LIKE ? OR v.business_name LIKE ?)"); const s = `%${q.search}%`; params.push(s, s, s); }
-  if (q.category && q.category !== "all") { where.push("cat.slug = ?"); params.push(q.category); }
+  if (q.category && q.category !== "all") {
+    // Multi-category + subcategory roll-up: parent includes its children.
+    where.push(`(cat.slug = ? OR EXISTS (SELECT 1 FROM deal_categories dc
+      JOIN categories cc ON cc.id=dc.category_id
+      LEFT JOIN categories pc ON pc.id=cc.parent_id
+      WHERE dc.deal_id=d.id AND (cc.slug=? OR pc.slug=?)))`);
+    params.push(q.category, q.category, q.category);
+  }
+  if (q.flash === "1") where.push("d.deal_type='flash_sale'");
+  if (q.deal_type) { where.push("d.deal_type=?"); params.push(q.deal_type); }
   if (q.max_price_paisa && Number.isFinite(+q.max_price_paisa)) { where.push("d.deal_price_paisa <= ?"); params.push(+q.max_price_paisa); }
   if (q.min_discount && Number.isFinite(+q.min_discount))
     { where.push("d.normal_price_paisa > 0 AND (1.0 - CAST(d.deal_price_paisa AS REAL)/d.normal_price_paisa)*100 >= ?"); params.push(+q.min_discount); }
@@ -320,10 +358,101 @@ app.get("/api/v1/deals", async (c) => {
     price_high: "d.deal_price_paisa DESC",
     rating: "rating DESC, review_count DESC",
     trending: "d.quantity_claimed DESC, d.created_at DESC",
+    savings: "(d.normal_price_paisa - d.deal_price_paisa) DESC",
+    popularity: "(d.quantity_claimed + saved_count) DESC, d.created_at DESC",
   }[q.sort ?? "trending"] ?? "d.quantity_claimed DESC, d.created_at DESC";
   const limit = Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50));
   const rows = await all<any>(c.env.DB, `${DEAL_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`, ...params, limit);
   return c.json({ deals: rows.map(mapDeal) });
+});
+
+
+// ---- nearby deals (GPS): coordinates are used for this query only and
+// never stored or logged. No geocoding provider: preset areas + text search.
+export const LOCATION_PRESETS = [
+  { id: "thamel", label: "Thamel, Kathmandu", lat: 27.7154, lng: 85.3123 },
+  { id: "new-road", label: "New Road, Kathmandu", lat: 27.7041, lng: 85.3120 },
+  { id: "baneshwor", label: "Baneshwor, Kathmandu", lat: 27.6892, lng: 85.3350 },
+  { id: "boudha", label: "Boudha, Kathmandu", lat: 27.7215, lng: 85.3620 },
+  { id: "patan", label: "Patan, Lalitpur", lat: 27.6588, lng: 85.3247 },
+  { id: "bhaktapur", label: "Bhaktapur", lat: 27.6710, lng: 85.4298 },
+  { id: "kirtipur", label: "Kirtipur", lat: 27.6792, lng: 85.2773 },
+  { id: "pokhara", label: "Pokhara", lat: 28.2096, lng: 83.9856 },
+] as const;
+export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const R = 6371, rad = (d: number) => d * Math.PI / 180;
+  const dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+app.get("/api/v1/locations/presets", (c) => c.json({
+  presets: LOCATION_PRESETS,
+  note: "Preset areas only — no geocoding provider connected yet. GPS or an area name search also works.",
+  privacy: "Your GPS coordinates are sent only to calculate distances for this search; SaveGara does not store them.",
+}));
+app.get("/api/v1/deals/nearby", async (c) => {
+  const q = c.req.query();
+  const preset = LOCATION_PRESETS.find((x) => x.id === q.preset);
+  const lat = preset?.lat ?? parseFloat(q.lat ?? ""), lng = preset?.lng ?? parseFloat(q.lng ?? "");
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)
+    return c.json({ error: "validation", message: "Provide lat & lng, or a preset location" }, 422);
+  const radiusKm = q.radius_miles ? parseFloat(q.radius_miles) * 1.609344
+    : parseFloat(q.radius_km ?? "10");
+  if (!Number.isFinite(radiusKm) || radiusKm <= 0 || radiusKm > 500)
+    return c.json({ error: "validation", message: "Radius must be between 0 and 500 km" }, 422);
+  const rows = await all<any>(c.env.DB,
+    `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+       AND (d.expires_at IS NULL OR d.expires_at > ?) AND b.lat IS NOT NULL AND b.lng IS NOT NULL
+     LIMIT 500`, nowIso());
+  const deals = rows.map((r) => {
+      const distanceKm = haversineKm(lat, lng, r.branch_lat, r.branch_lng);
+      return { ...mapDeal(r), distanceKm: Math.round(distanceKm * 100) / 100,
+        distanceMiles: Math.round(distanceKm / 1.609344 * 100) / 100 };
+    })
+    .filter((d) => d.distanceKm <= radiusKm)
+    .sort((a, b) => a.distanceKm - b.distanceKm)
+    .slice(0, Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50)));
+  const unlocated = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM deals d JOIN vendors v ON v.id=d.vendor_id
+     LEFT JOIN vendor_branches b ON b.vendor_id=d.vendor_id AND b.is_primary=1
+     WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+       AND (b.lat IS NULL OR b.lng IS NULL)`);
+  return c.json({ deals, radiusKm, centre: { lat, lng, label: preset?.label },
+    pins: deals.map((d) => ({ dealId: d.id, title: d.title, lat: d.latitude, lng: d.longitude,
+      distanceKm: d.distanceKm })),
+    unlocatedLiveDeals: unlocated?.n ?? 0,
+    privacy: "Coordinates used for this search only; not stored." });
+});
+// Personalised recommendations: saved/claimed categories first, then
+// discount + popularity. Guests get biggest-discount picks, labelled.
+app.get("/api/v1/recommendations", async (c) => {
+  const session = c.get("session");
+  let preferred: string[] = [];
+  if (session?.kind === "customer" && session.userId) {
+    const rows = await all<any>(c.env.DB,
+      `SELECT cat.slug, COUNT(*) n FROM (
+         SELECT deal_id FROM saved_deals WHERE user_id=?
+         UNION ALL SELECT deal_id FROM claims WHERE user_id=?) x
+       JOIN deals d ON d.id=x.deal_id
+       LEFT JOIN deal_categories dc ON dc.deal_id=d.id
+       LEFT JOIN categories cat ON cat.id=COALESCE(dc.category_id, d.category_id)
+       WHERE cat.slug IS NOT NULL GROUP BY cat.slug ORDER BY n DESC LIMIT 5`,
+      session.userId, session.userId).catch(() => []);
+    preferred = rows.map((r) => r.slug);
+  }
+  const rows = await all<any>(c.env.DB,
+    `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+       AND (d.expires_at IS NULL OR d.expires_at > ?) LIMIT 200`, nowIso());
+  const scored = rows.map((r) => {
+    const deal = mapDeal(r);
+    const match = deal.categories.find((x: string) => preferred.includes(x));
+    return { ...deal, reason: match ? `Because you saved/claimed ${match} deals`
+        : deal.discountPct >= 40 ? "Biggest discount right now" : "Popular near you",
+      _score: (match ? 1000 : 0) + deal.discountPct * 4 + deal.popularity };
+  }).sort((a, b) => b._score - a._score).slice(0, 12)
+    .map(({ _score, ...d }) => d);
+  return c.json({ deals: scored, personalised: preferred.length > 0, preferredCategories: preferred });
 });
 
 app.get("/api/v1/deals/:id", async (c) => {
@@ -354,6 +483,7 @@ const customerSignup = z.object({
   email: emailSchema.optional(),
   password: passwordSchema,
   consent: z.literal(true, { message: "Terms/privacy consent required" }),
+  referralCode: z.string().trim().max(20).optional(),
 });
 
 app.post("/api/v1/auth/customer/signup", async (c) => {
@@ -369,6 +499,17 @@ app.post("/api/v1/auth/customer/signup", async (c) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, input.name, input.mobile, input.email ?? null, await hashPassword(input.password),
     `SG${randomDigits(6)}`, now, now, now);
+  if (input.referralCode) {
+    const referrer = await first<any>(c.env.DB,
+      "SELECT id FROM users WHERE referral_code=? AND status='active'", input.referralCode.toUpperCase());
+    if (referrer && referrer.id !== id) {
+      await run(c.env.DB, "UPDATE users SET referred_by=? WHERE id=?", referrer.id, id);
+      await run(c.env.DB, `INSERT OR IGNORE INTO referrals
+        (id, referrer_user_id, referred_user_id, code, status, points_each, created_at)
+        VALUES (?, ?, ?, ?, 'pending', 100, ?)`,
+        newId("ref"), referrer.id, id, input.referralCode.toUpperCase(), now).catch(() => {});
+    }
+  }
   const token = await createSession(c, { userId: id });
   await activity(c.env.DB, "customer", id, "customer_joined", "user", id, `${input.name} joined`);
   return c.json({ user: { id, name: input.name, mobile: input.mobile, email: input.email ?? null, mobileVerified: false }, token }, 201);
@@ -738,6 +879,8 @@ app.post("/api/v1/vendor/contract/accept", requireKind("vendor"), async (c) => {
 const offerCreate = z.object({
   title: z.string().trim().min(3).max(160),
   categorySlug: z.string().trim().max(60).optional(),
+  categorySlugs: z.array(z.string().trim().max(60)).max(6).optional(),
+  dealType: z.enum(["last_minute","coupon","discount","flash_sale","bundle"]).optional(),
   description: z.string().trim().max(2000).optional(),
   normalPricePaisa: z.number().int().positive(),
   dealPricePaisa: z.number().int().positive(),
@@ -770,6 +913,21 @@ const offerCreate = z.object({
     "Video must be an https YouTube/Vimeo link or direct .mp4/.webm URL").optional(),
 });
 
+
+async function syncDealCategories(db: any, dealId: string, slugs: string[]) {
+  const clean = [...new Set(slugs.map((x) => x.trim()).filter(Boolean))].slice(0, 6);
+  if (!clean.length) return null;
+  const rows = await all<any>(db,
+    `SELECT id, slug FROM categories WHERE slug IN (${clean.map(() => "?").join(",")})
+       AND COALESCE(is_active,1)=1`, ...clean).catch(() => []);
+  const ordered = clean.map((slug) => rows.find((r) => r.slug === slug)).filter(Boolean);
+  if (!ordered.length) return null;
+  await run(db, "DELETE FROM deal_categories WHERE deal_id=?", dealId).catch(() => {});
+  for (const [i, cat] of ordered.entries())
+    await run(db, `INSERT OR IGNORE INTO deal_categories (deal_id, category_id, is_primary, created_at)
+      VALUES (?, ?, ?, ?)`, dealId, cat.id, i === 0 ? 1 : 0, nowIso()).catch(() => {});
+  return ordered[0].id as string;
+}
 app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
   const input = await body(c, offerCreate);
   if (isResponse(input)) return input;
@@ -798,6 +956,10 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
     input.memberPricePaisa ?? null, input.plusMemberOnly ? 1 : 0, input.plusEarlyAccessMinutes ?? 0,
     input.peakPricePaisa ?? null, input.offPeakPricePaisa ?? null,
     input.bookable ? 1 : 0, input.acceptRequired ? 1 : 0, input.videoUrl || null, now, now);
+  const primaryCat = await syncDealCategories(c.env.DB, id,
+    input.categorySlugs?.length ? input.categorySlugs : input.categorySlug ? [input.categorySlug] : []);
+  if (primaryCat) await run(c.env.DB, "UPDATE deals SET category_id=? WHERE id=?", primaryCat, id);
+  if (input.dealType) await run(c.env.DB, "UPDATE deals SET deal_type=? WHERE id=?", input.dealType, id);
   await activity(c.env.DB, "vendor", s.vendorId!, status === "live" ? "deal_published" : "deal_created",
     "deal", id, input.title);
   return c.json({ offer: { id, title: input.title, status, pausedReason, photoUrl: input.photoUrl || undefined } }, 201);
@@ -846,6 +1008,19 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
       `INSERT INTO payout_ledger (id, vendor_id, claim_id, entry_kind, amount_paisa, note, created_by, created_at)
        VALUES (?, ?, ?, 'released', ?, 'Released on redemption', ?, ?)`,
       newId("pay"), s.vendorId, claim.id, claim.vendor_payable_paisa, s.vendorStaffId, now);
+  // Referral reward: both sides +100 points on first redemption (once).
+  const referral = await first<any>(c.env.DB,
+    "SELECT * FROM referrals WHERE referred_user_id=? AND status='pending'", claim.user_id).catch(() => null);
+  if (referral) {
+    await run(c.env.DB, "UPDATE referrals SET status='rewarded', rewarded_at=? WHERE id=?", now, referral.id);
+    for (const uid of [referral.referrer_user_id, referral.referred_user_id]) {
+      await run(c.env.DB, "UPDATE users SET points_balance=points_balance+? WHERE id=?", referral.points_each, uid);
+      await run(c.env.DB, `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
+        VALUES (?, ?, ?, 'referral', 'referral', ?, ?)`, newId("pts"), uid, referral.points_each, referral.id, now);
+      await notify(c.env.DB, "customer", uid, "referral_reward", "Referral reward 🎉",
+        `+${referral.points_each} points — your referral redeemed their first deal.`, "referral", referral.id);
+    }
+  }
   await notify(c.env.DB, "customer", claim.user_id, "claim_redeemed", "Deal redeemed",
     `${claim.deal_title} · code ${claim.claim_code}`, "claim", claim.id);
   await activity(c.env.DB, "vendor", s.vendorId!, "redeem", "claim", claim.id, `Redeemed ${claim.deal_title}`);
@@ -1089,6 +1264,12 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     input.acceptRequired === undefined ? deal.accept_required : input.acceptRequired ? 1 : 0,
     input.videoUrl === undefined ? deal.video_key : (input.videoUrl || null),
     nowIso(), deal.id);
+  if (input.categorySlugs?.length || input.categorySlug) {
+    const primaryCat = await syncDealCategories(c.env.DB, deal.id,
+      input.categorySlugs?.length ? input.categorySlugs : [input.categorySlug!]);
+    if (primaryCat) await run(c.env.DB, "UPDATE deals SET category_id=? WHERE id=?", primaryCat, deal.id);
+  }
+  if (input.dealType) await run(c.env.DB, "UPDATE deals SET deal_type=? WHERE id=?", input.dealType, deal.id);
   // A changed normal/deal price invalidates the old price-proof attestation.
   if (normal !== deal.normal_price_paisa || dealPrice !== deal.deal_price_paisa)
     await run(c.env.DB, `UPDATE deals SET price_proof_attested_at=NULL, price_proof_verified_at=NULL,
@@ -2947,7 +3128,23 @@ app.get("/api/v1/nexus/analytics", requireKind("nexus"), async (c) => {
             (SELECT COUNT(*) FROM plus_subscriptions WHERE status='active') plus_active,
             (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress')) open_tickets,
             (SELECT COUNT(*) FROM guarantee_cases WHERE status='open') open_guarantees`);
-  return c.json({ daily: daily.reverse(), byCategory, topVendors: topVendors.map((v) => ({
+  const revenue = await first<any>(c.env.DB,
+    `SELECT COALESCE(SUM(amount_paid_paisa),0) gross_paid,
+            COALESCE(SUM(commission_paisa),0) commission,
+            COALESCE(SUM(vendor_payable_paisa),0) vendor_payable,
+            COALESCE(SUM(CASE WHEN payout_status='refund_due' THEN amount_paid_paisa ELSE 0 END),0) refunds_due
+     FROM claims`);
+  const popularDeals = await all<any>(c.env.DB,
+    `SELECT d.id, d.title, v.business_name, d.quantity_claimed,
+            (SELECT COUNT(*) FROM saved_deals sd WHERE sd.deal_id=d.id) saved,
+            (SELECT COUNT(*) FROM claims cl WHERE cl.deal_id=d.id AND cl.status='redeemed') redeemed
+     FROM deals d JOIN vendors v ON v.id=d.vendor_id WHERE d.deleted_at IS NULL
+     ORDER BY d.quantity_claimed DESC, saved DESC LIMIT 10`);
+  return c.json({ revenue: { grossPaidPaisa: revenue.gross_paid, commissionPaisa: revenue.commission,
+      vendorPayablePaisa: revenue.vendor_payable, refundsDuePaisa: revenue.refunds_due },
+    popularDeals: popularDeals.map((d) => ({ id: d.id, title: d.title, vendorName: d.business_name,
+      claimed: d.quantity_claimed, saved: d.saved, redeemed: d.redeemed })),
+    daily: daily.reverse(), byCategory, topVendors: topVendors.map((v) => ({
       businessName: v.business_name, claims: v.claims, redeemed: v.redeemed ?? 0, commissionPaisa: v.commission })),
     funnel, northStar: "redemptions/week", note: "Real rows only — empty means no activity yet." });
 });
@@ -3126,18 +3323,35 @@ app.get("/api/v1/vendor/analytics", requireKind("vendor"), async (c) => {
 });
 app.get("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
   const rows = await all<any>(c.env.DB, "SELECT * FROM vendor_branches WHERE vendor_id=? ORDER BY is_primary DESC, created_at", c.get("session")!.vendorId);
-  return c.json({ branches: rows.map((b) => ({ id: b.id, name: b.name, area: b.area, city: b.city, address: b.address, phone: b.phone, isPrimary: !!b.is_primary })) });
+  return c.json({ branches: rows.map((b) => ({ id: b.id, name: b.name, area: b.area, city: b.city, address: b.address, phone: b.phone, lat: b.lat ?? undefined, lng: b.lng ?? undefined, isPrimary: !!b.is_primary })) });
 });
 app.post("/api/v1/vendor/branches", requireKind("vendor"), async (c) => {
   const input = await body(c, z.object({ name: z.string().trim().min(2).max(120), area: z.string().trim().max(80).optional(),
     city: z.string().trim().max(80).default("Kathmandu Valley"), address: z.string().trim().max(300).optional(),
-    phone: z.string().trim().max(30).optional() }));
+    phone: z.string().trim().max(30).optional(),
+    lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }));
   if (isResponse(input)) return input;
   const id = newId("brn"), now = nowIso();
-  await run(c.env.DB, `INSERT INTO vendor_branches (id, vendor_id, name, area, city, address, phone, is_primary, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, id, c.get("session")!.vendorId, input.name, input.area ?? null,
-    input.city, input.address ?? null, input.phone ?? null, now, now);
+  await run(c.env.DB, `INSERT INTO vendor_branches (id, vendor_id, name, area, city, address, phone, lat, lng, is_primary, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, id, c.get("session")!.vendorId, input.name, input.area ?? null,
+    input.city, input.address ?? null, input.phone ?? null, input.lat ?? null, input.lng ?? null, now, now);
   return c.json({ ok: true, branchId: id }, 201);
+});
+app.patch("/api/v1/vendor/branches/:id", requireKind("vendor"), async (c) => {
+  const input = await body(c, z.object({ name: z.string().trim().min(2).max(120).optional(),
+    area: z.string().trim().max(80).optional(), city: z.string().trim().max(80).optional(),
+    address: z.string().trim().max(300).optional(), phone: z.string().trim().max(30).optional(),
+    lat: z.number().min(-90).max(90).nullable().optional(),
+    lng: z.number().min(-180).max(180).nullable().optional() }));
+  if (isResponse(input)) return input;
+  const b = await first<any>(c.env.DB, "SELECT * FROM vendor_branches WHERE id=? AND vendor_id=?",
+    c.req.param("id"), c.get("session")!.vendorId);
+  if (!b) return c.json({ error: "not_found" }, 404);
+  await run(c.env.DB, `UPDATE vendor_branches SET name=?, area=?, city=?, address=?, phone=?, lat=?, lng=?, updated_at=? WHERE id=?`,
+    input.name ?? b.name, input.area ?? b.area, input.city ?? b.city, input.address ?? b.address,
+    input.phone ?? b.phone, input.lat === undefined ? b.lat : input.lat,
+    input.lng === undefined ? b.lng : input.lng, nowIso(), b.id);
+  return c.json({ ok: true });
 });
 app.delete("/api/v1/vendor/branches/:id", requireKind("vendor"), async (c) => {
   const b = await first<any>(c.env.DB, "SELECT * FROM vendor_branches WHERE id=? AND vendor_id=?", c.req.param("id"), c.get("session")!.vendorId);
@@ -3163,7 +3377,7 @@ app.post("/api/v1/vendor/staff", requireKind("vendor"), async (c) => {
   const id = newId("stf"), now = nowIso();
   await run(c.env.DB, `INSERT INTO vendor_staff (id, vendor_id, name, email, password_hash, role, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, c.get("session")!.vendorId, input.name, input.email,
-    await hashPassword(input.password), input.role, now, now);
+    await hashPassword(input.password), input.role ?? "support_admin", now, now);
   return c.json({ ok: true, staffId: id }, 201);
 });
 app.patch("/api/v1/vendor/staff/:id", requireKind("vendor"), async (c) => {
@@ -3919,6 +4133,220 @@ app.patch("/api/v1/nexus/dev", requireKind("nexus"), async (c) => {
   await audit(c.env.DB, by!, "dev_qa_updated", "site_settings", "dev", null,
     JSON.stringify(Object.keys(input)));
   return c.json({ ok: true, comingSoon: (await siteSetting(c.env.DB, "coming_soon")) === true });
+});
+
+
+// ---- upgrade: order cancel/refund, referral stats, Nexus categories/roles
+app.post("/api/v1/claims/:id/cancel", requireKind("customer"), async (c) => {
+  const input = await body(c, z.object({ reason: z.string().trim().max(300).optional() }));
+  if (isResponse(input)) return input;
+  const claim = await first<any>(c.env.DB,
+    `SELECT cl.*, d.title AS deal_title FROM claims cl JOIN deals d ON d.id=cl.deal_id
+     WHERE cl.id=? AND cl.user_id=?`, c.req.param("id"), c.get("session")!.userId);
+  if (!claim) return c.json({ error: "not_found", message: "Order not found" }, 404);
+  if (!["pending_acceptance", "issued"].includes(claim.status))
+    return c.json({ error: "conflict", message: `Order is ${claim.status}, cannot cancel` }, 409);
+  const now = nowIso();
+  const refundDue = (claim.amount_paid_paisa ?? 0) > 0;
+  await run(c.env.DB, `UPDATE claims SET status='cancelled', cancelled_at=?,
+    payout_status=?, updated_at=? WHERE id=?`,
+    now, refundDue ? "refund_due" : claim.payout_status, now, claim.id);
+  await run(c.env.DB, "UPDATE deals SET quantity_claimed=MAX(0, quantity_claimed-?) WHERE id=?",
+    claim.party_size, claim.deal_id);
+  if (claim.slot_id)
+    await run(c.env.DB, "UPDATE deal_slots SET booked=MAX(0, booked-?) WHERE id=?",
+      claim.party_size, claim.slot_id);
+  if ((claim.points_redeemed ?? 0) > 0) {
+    await run(c.env.DB, "UPDATE users SET points_balance=points_balance+? WHERE id=?",
+      claim.points_redeemed, claim.user_id);
+    await run(c.env.DB, `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
+      VALUES (?, ?, ?, 'claim_cancelled_refund', 'claim', ?, ?)`,
+      newId("pts"), claim.user_id, claim.points_redeemed, claim.id, now);
+  }
+  await notify(c.env.DB, "vendor", claim.vendor_id, "claim_cancelled", "Customer cancelled",
+    `${claim.deal_title} · code ${claim.claim_code}${input.reason ? ` · ${input.reason}` : ""}`, "claim", claim.id);
+  return c.json({ ok: true, status: "cancelled",
+    refund: refundDue ? { status: "refund_due", amountPaisa: claim.amount_paid_paisa,
+      note: "Refund queued for Nexus to send back by the original route (manual until payment gateway approval)." }
+      : { status: "none", note: "Nothing was paid through SaveGara, so no refund is due." },
+    pointsReturned: claim.points_redeemed ?? 0 });
+});
+app.get("/api/v1/referral/me", requireKind("customer"), async (c) => {
+  const user = await first<any>(c.env.DB, "SELECT referral_code, points_balance FROM users WHERE id=?",
+    c.get("session")!.userId);
+  const rows = await all<any>(c.env.DB,
+    "SELECT status, COUNT(*) n, COALESCE(SUM(points_each),0) pts FROM referrals WHERE referrer_user_id=? GROUP BY status",
+    c.get("session")!.userId).catch(() => []);
+  const pending = rows.find((r) => r.status === "pending")?.n ?? 0;
+  const rewarded = rows.find((r) => r.status === "rewarded");
+  return c.json({ referralCode: user?.referral_code, pointsBalance: user?.points_balance ?? 0,
+    invited: pending + (rewarded?.n ?? 0), pending, rewarded: rewarded?.n ?? 0,
+    pointsEarned: rewarded?.pts ?? 0, pointsEach: 100,
+    how: "Share your code. When your friend redeems their first deal, you both get 100 points (100 points = NPR 10 off)." });
+});
+function nexusRole(c: any) { return c.get("session")?.nexusRole ?? ""; }
+const canManageCategories = (c: any) =>
+  ["nexus_super_admin", "platform_admin", "vendor_manager"].includes(nexusRole(c));
+app.get("/api/v1/nexus/categories", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT cat.*, (SELECT COUNT(DISTINCT d.id) FROM deals d
+       LEFT JOIN deal_categories dc ON dc.deal_id=d.id
+       WHERE d.deleted_at IS NULL AND (dc.category_id=cat.id OR d.category_id=cat.id)) AS deal_count
+     FROM categories cat ORDER BY cat.sort_order, cat.name`);
+  return c.json({ categories: rows.map(mapCategory), canManage: canManageCategories(c) });
+});
+const categoryInput = z.object({
+  name: z.string().trim().min(2).max(80),
+  slug: z.string().trim().max(60).optional(),
+  parentId: z.string().nullable().optional(),
+  icon: z.string().trim().max(8).optional(),
+  imageUrl: z.string().trim().max(2048).refine((u) => u === "" || u.startsWith("https://"),
+    "Image URL must start with https://").optional(),
+  description: z.string().trim().max(500).optional(),
+  sortOrder: z.number().int().min(0).max(999).optional(),
+  isHero: z.boolean().optional(), isActive: z.boolean().optional(),
+});
+app.post("/api/v1/nexus/categories", requireKind("nexus"), async (c) => {
+  if (!canManageCategories(c)) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
+  const input = await body(c, categoryInput);
+  if (isResponse(input)) return input;
+  const slug = slugify(input.slug || input.name);
+  if (!slug) return c.json({ error: "validation", message: "Name needs letters/numbers" }, 422);
+  if (await first(c.env.DB, "SELECT id FROM categories WHERE slug=? OR name=?", slug, input.name))
+    return c.json({ error: "conflict", message: "Category name/slug already exists" }, 409);
+  if (input.parentId && !(await first(c.env.DB, "SELECT id FROM categories WHERE id=?", input.parentId)))
+    return c.json({ error: "validation", message: "Parent category not found" }, 422);
+  const id = newId("cat"), now = nowIso();
+  await run(c.env.DB, `INSERT INTO categories
+    (id, name, slug, sort_order, is_hero, parent_id, icon, image_url, description, is_active, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, input.name, slug, input.sortOrder ?? 99,
+    input.isHero ? 1 : 0, input.parentId ?? null, input.icon ?? null, input.imageUrl || null,
+    input.description ?? null, input.isActive === false ? 0 : 1, now);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "category_create", "category", id, null, slug);
+  return c.json({ category: mapCategory(await first(c.env.DB, "SELECT * FROM categories WHERE id=?", id)) }, 201);
+});
+app.patch("/api/v1/nexus/categories/:id", requireKind("nexus"), async (c) => {
+  if (!canManageCategories(c)) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
+  const input = await body(c, categoryInput.partial());
+  if (isResponse(input)) return input;
+  const cat = await first<any>(c.env.DB, "SELECT * FROM categories WHERE id=?", c.req.param("id"));
+  if (!cat) return c.json({ error: "not_found" }, 404);
+  if (input.parentId === cat.id)
+    return c.json({ error: "validation", message: "A category cannot be its own parent" }, 422);
+  if (input.parentId) {
+    // Prevent cycles: walk up from the proposed parent.
+    let cursor: any = await first(c.env.DB, "SELECT id, parent_id FROM categories WHERE id=?", input.parentId);
+    if (!cursor) return c.json({ error: "validation", message: "Parent category not found" }, 422);
+    for (let i = 0; cursor && i < 20; i++) {
+      if (cursor.id === cat.id)
+        return c.json({ error: "validation", message: "That parent would create a category cycle" }, 422);
+      cursor = cursor.parent_id
+        ? await first(c.env.DB, "SELECT id, parent_id FROM categories WHERE id=?", cursor.parent_id) : null;
+    }
+  }
+  const slug = input.slug || input.name ? slugify(input.slug || input.name!) : cat.slug;
+  const clash = await first<any>(c.env.DB,
+    "SELECT id FROM categories WHERE (slug=? OR name=?) AND id<>?", slug, input.name ?? cat.name, cat.id);
+  if (clash) return c.json({ error: "conflict", message: "Category name/slug already exists" }, 409);
+  await run(c.env.DB, `UPDATE categories SET name=?, slug=?, sort_order=?, is_hero=?, parent_id=?,
+    icon=?, image_url=?, description=?, is_active=?, updated_at=? WHERE id=?`,
+    input.name ?? cat.name, slug, input.sortOrder ?? cat.sort_order,
+    input.isHero === undefined ? cat.is_hero : input.isHero ? 1 : 0,
+    input.parentId === undefined ? cat.parent_id : input.parentId,
+    input.icon ?? cat.icon, input.imageUrl === undefined ? cat.image_url : (input.imageUrl || null),
+    input.description ?? cat.description,
+    input.isActive === undefined ? (cat.is_active ?? 1) : input.isActive ? 1 : 0, nowIso(), cat.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "category_update", "category", cat.id, null, slug);
+  return c.json({ category: mapCategory(await first(c.env.DB, "SELECT * FROM categories WHERE id=?", cat.id)) });
+});
+app.delete("/api/v1/nexus/categories/:id", requireKind("nexus"), async (c) => {
+  if (!canManageCategories(c)) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
+  const cat = await first<any>(c.env.DB, "SELECT * FROM categories WHERE id=?", c.req.param("id"));
+  if (!cat) return c.json({ error: "not_found" }, 404);
+  const used = await first<any>(c.env.DB,
+    `SELECT (SELECT COUNT(*) FROM deals WHERE category_id=?) +
+            (SELECT COUNT(*) FROM deal_categories WHERE category_id=?) +
+            (SELECT COUNT(*) FROM categories WHERE parent_id=?) AS n`, cat.id, cat.id, cat.id);
+  if ((used?.n ?? 0) > 0)
+    return c.json({ error: "conflict",
+      message: "Category is in use (deals/subcategories) — deactivate it instead of deleting." }, 409);
+  await run(c.env.DB, "DELETE FROM categories WHERE id=?", cat.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "category_delete", "category", cat.id, null, cat.slug);
+  return c.json({ ok: true });
+});
+// Nexus team roles: only super admin creates/changes admins.
+const NEXUS_ROLES = ["nexus_super_admin", "platform_admin", "vendor_manager", "finance_admin", "support_admin"] as const;
+app.post("/api/v1/nexus/users", requireKind("nexus"), async (c) => {
+  if (nexusRole(c) !== "nexus_super_admin")
+    return c.json({ error: "forbidden", message: "Super Admin only" }, 403);
+  const input = await body(c, z.object({ name: z.string().trim().min(2).max(80),
+    email: emailSchema, password: z.string().min(12).max(200),
+    role: z.enum(NEXUS_ROLES).default("support_admin") }));
+  if (isResponse(input)) return input;
+  if (await first(c.env.DB, "SELECT id FROM nexus_users WHERE email=?", input.email))
+    return c.json({ error: "conflict", message: "Email already has a Nexus account" }, 409);
+  const id = newId("nex"), now = nowIso();
+  await run(c.env.DB, `INSERT INTO nexus_users (id, name, email, password_hash, role, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`, id, input.name, input.email,
+    await hashPassword(input.password), input.role ?? "support_admin", now, now);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_user_create", "nexus_user", id, null, input.role ?? "support_admin");
+  return c.json({ user: { id, name: input.name, email: input.email, role: input.role ?? "support_admin", status: "active" } }, 201);
+});
+app.patch("/api/v1/nexus/users/:id", requireKind("nexus"), async (c) => {
+  if (nexusRole(c) !== "nexus_super_admin")
+    return c.json({ error: "forbidden", message: "Super Admin only" }, 403);
+  const input = await body(c, z.object({ role: z.enum(NEXUS_ROLES).optional(),
+    status: z.enum(["active", "disabled"]).optional() }));
+  if (isResponse(input)) return input;
+  const target = await first<any>(c.env.DB, "SELECT * FROM nexus_users WHERE id=?", c.req.param("id"));
+  if (!target) return c.json({ error: "not_found" }, 404);
+  const losingSuper = target.role === "nexus_super_admin" &&
+    ((input.role && input.role !== "nexus_super_admin") || input.status === "disabled");
+  if (losingSuper) {
+    const supers = await first<any>(c.env.DB,
+      "SELECT COUNT(*) n FROM nexus_users WHERE role='nexus_super_admin' AND status='active'");
+    if ((supers?.n ?? 0) <= 1)
+      return c.json({ error: "conflict", message: "Cannot remove the last active Super Admin" }, 409);
+  }
+  await run(c.env.DB, "UPDATE nexus_users SET role=?, status=?, updated_at=? WHERE id=?",
+    input.role ?? target.role, input.status ?? target.status, nowIso(), target.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_user_update", "nexus_user", target.id, null,
+    JSON.stringify(input));
+  return c.json({ ok: true });
+});
+// Refund queue: records the manual send (gateway refunds need merchant approval).
+app.get("/api/v1/nexus/refunds", requireKind("nexus"), async (c) => {
+  const rows = await all<any>(c.env.DB,
+    `SELECT cl.id, cl.claim_code, cl.amount_paid_paisa, cl.status, cl.payout_status,
+            cl.created_at, d.title AS deal_title, v.business_name, u.name AS customer_name
+     FROM claims cl JOIN deals d ON d.id=cl.deal_id JOIN vendors v ON v.id=cl.vendor_id
+     JOIN users u ON u.id=cl.user_id WHERE cl.payout_status='refund_due'
+     ORDER BY cl.created_at`);
+  return c.json({ refunds: rows.map((r) => ({ id: r.id, claimCode: r.claim_code,
+    amountPaisa: r.amount_paid_paisa, dealTitle: r.deal_title, vendorName: r.business_name,
+    customerName: r.customer_name, createdAt: r.created_at })),
+    note: "Send the refund by the original route, then mark refunded with method + reference." });
+});
+app.post("/api/v1/nexus/refunds/:claimId/mark-refunded", requireKind("nexus"), async (c) => {
+  if (!["nexus_super_admin", "platform_admin", "finance_admin"].includes(nexusRole(c)))
+    return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  const input = await body(c, z.object({ method: z.string().trim().min(2).max(40),
+    reference: z.string().trim().min(2).max(120), confirmSent: z.literal(true) }));
+  if (isResponse(input)) return input;
+  const claim = await first<any>(c.env.DB, "SELECT * FROM claims WHERE id=?", c.req.param("claimId"));
+  if (!claim || claim.payout_status !== "refund_due")
+    return c.json({ error: "conflict", message: "No refund due on this claim" }, 409);
+  const now = nowIso();
+  await run(c.env.DB, "UPDATE claims SET payout_status='refunded', updated_at=? WHERE id=?", now, claim.id);
+  await run(c.env.DB, `INSERT INTO payout_ledger (id, vendor_id, claim_id, entry_kind, amount_paisa, method, reference, note, created_by, created_at)
+    VALUES (?, ?, ?, 'refunded', ?, ?, ?, 'Customer refund sent manually', ?, ?)`,
+    newId("pay"), claim.vendor_id, claim.id, claim.amount_paid_paisa, input.method,
+    input.reference, c.get("session")!.nexusUserId, now).catch(() => {});
+  await notify(c.env.DB, "customer", claim.user_id, "refund_sent", "Refund sent",
+    `Your refund was sent via ${input.method} (ref ${input.reference}).`, "claim", claim.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "refund_marked", "claim", claim.id, claim.vendor_id,
+    `${input.method} ${input.reference}`);
+  return c.json({ ok: true, payoutStatus: "refunded" });
 });
 
 export default app;
