@@ -205,3 +205,37 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   `POST /nexus/payouts/:claimId/mark-paid {method,reference,confirmSent:true}`
   records actual bank/wallet send, ledger + vendor notification + audit.
   It does not move money itself.
+
+## Parity batch 2 (27 Dec 2026, migration 006)
+- `POST /vendor/copywriter {title,category?,area?,normalPricePaisa?,dealPricePaisa?,inclusions?,tone?,language:en|roman_np}`
+  — template/rule-based copy variants (English + Roman Nepali). Honest:
+  `engine:"template", aiModel:false`; only rewrites vendor-typed facts.
+- Offers accept `photoUrls[]` (max 8 https or `/media/…`, deduped) and
+  `videoUrl` (YouTube/Vimeo or direct https .mp4/.webm). Deal payload adds
+  `photoUrls`, `videoUrl`, `priceProof`, `openingHours`, `holidays`.
+  `POST /vendor/offers/:id/photo` now appends to the gallery (max 8);
+  `DELETE /vendor/offers/:id/photo {photoUrl}` removes one (+R2 object).
+- `POST /vendor/offers/:id/price-proof {attested:true,signerName,source,evidenceUrl?,note?}`
+  — vendor attests normal price is genuine. Changing normal/deal price
+  resets attestation. `GET /nexus/price-proof` queue;
+  `POST /nexus/deals/:id/price-proof/verify {decision:verified|rejected,note?}`.
+- `PATCH /vendor/profile-details {panOrRegistration?,openingHours?,holidays?,payoutMethod?,payoutAccountName?,payoutDetails?}`
+  — hours per weekday (open/close or closed), holidays list. Payout details
+  are AES-GCM encrypted with the `PAYOUT_ENCRYPTION_KEY` Cloudflare secret
+  (32+ chars); without it the API refuses (503) and stores nothing. Portal
+  and lists show masked `****1234` only. `GET /nexus/vendors/:id/payout-details`
+  decrypts for Nexus only, audited (`payout_details_viewed`).
+- Vendor documents (private R2 `documents/…`, PDF/JPEG/PNG/WebP ≤10 MB,
+  magic-byte sniffed): `GET|POST /vendor/documents` (multipart `kind` +
+  `document`), `DELETE /vendor/documents/:id` (not when verified),
+  `GET /documents/:id/download` (owning vendor or Nexus only),
+  `GET /nexus/documents`, `POST /nexus/documents/:id/review {decision,note?}`.
+- CSV export (auth, formula-guarded, no payout secrets):
+  `GET /vendor/export/orders.csv|offers.csv|money.csv`,
+  `GET /nexus/export/vendors.csv|claims.csv|payouts.csv`.
+- SEO/PWA: `GET /sitemap.xml` (home, category landings `?category=`,
+  live deals `?deal=`), `GET /robots.txt`; OG/Twitter/JSON-LD meta in
+  index.html; deal detail sets title/description + share button.
+  PWA: manifest with 192/512 PNG icons + shortcuts, `/sw.js` service worker
+  (offline shell, last-seen public deals; auth/money never cached),
+  `/offline.html`, install prompt + offline/update banners (PwaTools).

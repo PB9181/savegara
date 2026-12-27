@@ -14,22 +14,29 @@ means code + tests exist but Silver has not confirmed it live.
 
 ## Missing in production (prototype has it)
 
-- **AI offer copywriter** and **video upload** (production: one photo per
-  offer, direct R2 upload works).
+- ~~AI offer copywriter / video / multi-photo~~ — **closed in parity batch 2,
+  27 Dec 2026** as a template/rule-based copywriter (English + Roman Nepali,
+  honestly labelled not an AI model), 8-photo gallery and video URL
+  (YouTube/Vimeo/mp4). Direct video file upload still not built.
 - ~~Vendor slot creation UI, accept/decline + messaging, QR Wallet/poster~~
   — **closed in parity batch 1, 27 Dec 2026** (untested by Silver live yet).
-- **Vendor documents, opening hours, payout bank/wallet details** in portal
-  (branches/staff/API/delivery settings exist; payout collected by Nexus).
+- ~~Vendor documents, opening hours, payout details~~ — **closed in batch 2**
+  (private R2 documents + Nexus review; hours/holidays on deal page; payout
+  AES-GCM encrypted, needs `PAYOUT_ENCRYPTION_KEY` secret added in Cloudflare
+  before vendors can save details).
 - **Owner Dev page**: Demo/Test mode, QA checklists, Coming Soon toggle,
   Launch Command, playbooks (intentionally not in business Nexus, but no
   production equivalent yet).
-- **PWA depth**: manifest only — no service worker, offline shell, install
-  prompt or update notice verified.
-- **SEO**: no SSR, sitemap, category/area landing pages or share cards;
-  SPA deep links only.
-- **Reports export**: no vendor monthly PDF/CSV, no Nexus CSV export.
-- **Price-proof flow** as a distinct vendor attestation screen (truthful-
-  pricing duty is in contract + deal reports exist).
+- ~~PWA depth~~ — **closed in batch 2** (service worker offline shell +
+  last-seen deals, install prompt/iOS steps, update banner, 192/512 icons;
+  not yet verified on Silver's phone).
+- **SEO partly closed in batch 2**: meta/OG/Twitter/JSON-LD, dynamic
+  sitemap.xml + robots.txt, category/deal deep links, share button.
+  Still no SSR/prerender, so crawlers that don't run JS see generic meta.
+- ~~Reports export~~ — **CSV closed in batch 2** (vendor orders/offers/money,
+  Nexus vendors/claims/payouts). PDF reports still missing.
+- ~~Price-proof flow~~ — **closed in batch 2** (vendor attestation screen +
+  Nexus verify queue + customer badge; price change resets).
 - ~~Countdown timers + richer filter UI~~ — **closed in parity batch 1**
   (live countdowns; area/price/discount/payment/bookable/ending/rating).
 
