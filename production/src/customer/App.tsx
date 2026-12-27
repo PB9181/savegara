@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   CATEGORIES,
@@ -43,8 +43,8 @@ import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
-import { Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
-import { cancelClaim, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory } from "../shared/api";
+import { AddressBook, Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
+import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 
 type Tab = "home" | "deals" | "nearby" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -77,11 +77,16 @@ export function Countdown({ expiresAt }: { expiresAt?: string }) {
 export default function App() {
   const goVendor = () => { window.location.href = "/vendor"; };
   const goNexus = () => { window.location.href = "/nexus"; };
-  const [tab, setTab] = useState<Tab>("home");
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return (["home","deals","nearby","categories","rewards","wallet","profile"] as Tab[])
+      .includes(t as Tab) ? t as Tab : "home";
+  });
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("search") ?? "");
   const [category, setCategory] = useState(() => {
     const slug = new URLSearchParams(window.location.search).get("category") ?? "all";
-    return CATEGORIES.some((c) => c.slug === slug) ? slug : "all";
+    const parts = slug.split(",").filter((x) => CATEGORIES.some((c) => c.slug === x));
+    return parts.length ? parts.join(",") : "all";
   });
   const [sort, setSort] = useState<(typeof QUICK_FILTERS)[number]["id"]>("trending");
   const [deliveryOnly, setDeliveryOnly] = useState(false);
@@ -112,6 +117,39 @@ export default function App() {
   }, [site?.comingSoon]);
   // Tab change starts at the top (Rewards/Wallet kept home scroll before).
   useEffect(() => { window.scrollTo({ top: 0 }); }, [tab]);
+  // Deep links: tab/category/search/sort/deal live in the URL; Back works.
+  const urlSyncSkip = useRef(true);
+  const selectedId = selected?.id ?? null;
+  useEffect(() => {
+    const q = new URLSearchParams();
+    if (tab !== "home") q.set("tab", tab);
+    if (category !== "all") q.set("category", category);
+    if (search) q.set("search", search);
+    if (sort !== "trending") q.set("sort", sort);
+    if (selectedId) q.set("deal", selectedId);
+    const url = q.toString() ? `/?${q.toString()}` : "/";
+    if (urlSyncSkip.current) { urlSyncSkip.current = false; return; }
+    if (url === window.location.pathname + window.location.search) return;
+    // Push on view changes (Back returns), replace while typing search.
+    if (search && document.activeElement?.getAttribute("aria-label") === "Search deals")
+      window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
+  }, [tab, category, search, sort, selectedId]);
+  useEffect(() => {
+    const onPop = () => {
+      const q = new URLSearchParams(window.location.search);
+      const t = q.get("tab");
+      setTab((["home","deals","nearby","categories","rewards","wallet","profile"] as Tab[])
+        .includes(t as Tab) ? t as Tab : "home");
+      setCategory(q.get("category") ?? "all");
+      setSearch(q.get("search") ?? "");
+      const dealId = q.get("deal");
+      if (dealId) fetchDealDetail(dealId).then(setSelected).catch(() => setSelected(null));
+      else setSelected(null);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const comingSoonGate = site?.comingSoon && !ownerPreview;
 
   useEffect(() => {
@@ -207,7 +245,6 @@ export default function App() {
           </nav>
           <nav className="sg-header-links">
             <button className="sg-vendor-cta" onClick={goVendor}>Sell on SaveGara</button>
-            <button className="sg-nexus-link" onClick={goNexus}>Nexus Admin</button>
             <button className="sg-signin-cta" onClick={() => setTab("profile")}>{user ? user.name.split(" ")[0] : "Sign in"}</button>
           </nav>
         </div>
@@ -273,7 +310,7 @@ export default function App() {
               <div className="sg-hero-visual" aria-hidden>
                 <div className="sg-hero-card">
                   <small>Today on SaveGara</small>
-                  <strong>{deals.length > 0 ? `${deals.length} live deal${deals.length === 1 ? "" : "s"}` : "New deals landing"}</strong>
+                  <strong>{result === null ? "Loading live deals…" : (result.totalLive ?? deals.length) > 0 ? `${result.totalLive ?? deals.length} live deal${(result.totalLive ?? deals.length) === 1 ? "" : "s"}` : "New deals landing"}</strong>
                   <p>Real vendor offers with quantity &amp; slots dropping in real time.</p>
                 </div>
                 <div className="sg-hero-card">
@@ -293,20 +330,20 @@ export default function App() {
           <div className="sg-chip-rail" aria-label="Quick filters">
             {QUICK_FILTERS.map((f) => (
               <button
-                key={f.id}
+                key={f.id} aria-pressed={sort === f.id}
                 className={sort === f.id ? "sg-chip active" : "sg-chip"}
                 onClick={() => setSort(f.id)}
               >
                 {f.label}
               </button>
             ))}
-            <button
+            <button aria-pressed={deliveryOnly}
               className={deliveryOnly ? "sg-chip active" : "sg-chip"}
               onClick={() => setDeliveryOnly((v) => !v)}
             >
               Delivered
             </button>
-            <button
+            <button aria-pressed={plusOnly}
               className={plusOnly ? "sg-chip active" : "sg-chip"}
               onClick={() => setPlusOnly((v) => !v)}
             >
@@ -347,7 +384,7 @@ export default function App() {
                   <span>Unsold slots &amp; quiet tables, today only</span>
                 </button>
                 <button className="sg-collection c2" data-icon="🦷"
-                  onClick={() => { setCategory("dental"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
+                  onClick={() => { setCategory("dental,health"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
                   <small>Big-ticket saving</small><strong>Dental &amp; health</strong>
                   <span>Checkups and treatments for less</span>
                 </button>
@@ -383,22 +420,33 @@ export default function App() {
           <section aria-label="Deals" id="sg-deals">
             <div className="sg-section-head">
               <div>
-                <h2 className="sg-section-title">{tab === "home" ? "Today's best steals" : "All deals"}</h2>
-                <p className="sg-section-sub">{deals.length} live offer{deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab</p>
+                <h2 className="sg-section-title">{category !== "all"
+                  ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
+                  : tab === "home" ? "Today's best steals" : "All deals"}</h2>
+                <p className="sg-section-sub">{result === null ? "Loading live deals…"
+                  : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}
+                  {category !== "all" && <> · <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button></>}</p>
               </div>
             </div>
             {result === null ? (
-              <p className="sg-empty">Loading deals…</p>
+              <div className="sg-deal-grid" aria-label="Loading deals">
+                {[0,1,2].map((i) => <div key={i} className="sg-skeleton" />)}
+              </div>
             ) : deals.length === 0 ? (
               <div className="sg-empty">
-                <p><strong>0 deals live yet.</strong></p>
-                <p>
-                  Real vendors are onboarding now. Check back soon — or join as
-                  a vendor and list the first offer.
-                </p>
-                <button className="sg-btn-primary" onClick={goVendor}>
-                  Join as Vendor
-                </button>
+                {(result.totalLive ?? 0) > 0 ? (<>
+                  <p><strong>No {category !== "all"
+                    ? category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")
+                    : search ? `“${search}”` : "matching"} deals yet.</strong></p>
+                  <p>{result.totalLive} other live deal{(result.totalLive ?? 0) === 1 ? " is" : "s are"} on SaveGara right now.</p>
+                  <button className="sg-btn-primary" onClick={() => { setCategory("all"); setSearch(""); setArea(""); }}>
+                    Show all live deals</button>
+                </>) : (<>
+                  <p><strong>0 deals live yet.</strong></p>
+                  <p>Real vendors are onboarding now. Check back soon — or join as
+                    a vendor and list the first offer.</p>
+                  <button className="sg-btn-primary" onClick={goVendor}>Join as Vendor</button>
+                </>)}
               </div>
             ) : (
               <div className="sg-deal-grid">
@@ -415,7 +463,7 @@ export default function App() {
             )}
           </section>
 
-          {tab === "home" && biggest.length > 0 && (
+          {tab === "home" && biggest.some((d) => !deals.some((x) => x.id === d.id)) && (
             <section aria-label="Biggest discounts">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">🔥 Biggest discounts</h2>
@@ -439,7 +487,7 @@ export default function App() {
               </div>
             </section>
           )}
-          {tab === "home" && recommended.deals.length > 0 && (
+          {tab === "home" && recommended.deals.some((d) => !deals.some((x) => x.id === d.id)) && (
             <section aria-label="Recommended for you">
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">✨ {recommended.personalised ? "Recommended for you" : "You may like"}</h2>
@@ -586,10 +634,9 @@ export default function App() {
               <AuthForm onDone={(u) => setUser(u)} />
             </>
           )}
-          {user && <><ReferralCard /><MyExtras user={user} /></>}
+          {user && <><AddressBook /><ReferralCard /><MyExtras user={user} /></>}
           <div className="sg-row" style={{ marginTop: 16 }}>
             <button className="sg-btn-ghost" onClick={goVendor}>Vendor Portal</button>
-            <button className="sg-btn-ghost" onClick={goNexus}>Nexus Admin</button>
           </div>
         </section>
       )}
@@ -626,9 +673,8 @@ export default function App() {
               <nav>
                 <button onClick={goVendor}>Sell on SaveGara</button>
                 <button onClick={goVendor}>Vendor Portal</button>
-                <button onClick={goNexus}>Nexus Admin</button>
-                <button onClick={() => setTab("wallet")}>My Wallet</button>
-                <button onClick={() => setTab("profile")}>Help &amp; privacy</button>
+                <button onClick={() => setTab("nearby")}>Nearby deals</button>
+                <button onClick={() => setTab("categories")}>Categories</button>
               </nav>
             </div>
             <div>
@@ -641,7 +687,7 @@ export default function App() {
             </div>
           </div>
           <div className="sg-footer-base">
-            <span>© SaveGara · savegara.com · Kathmandu Valley first</span>
+            <span>© {new Date().getFullYear()} SaveGara · savegara.com · Kathmandu Valley first</span>
             <span>Save gara! 🇳🇵</span>
           </div>
         </div>
@@ -711,7 +757,7 @@ function DealCard({
       <div className="sg-deal-body">
         <h3>{deal.title}</h3>
         <p className="sg-deal-vendor">
-          {deal.vendorName}{deal.area ? ` · 📍 ${deal.area}` : ""}
+          {deal.vendorName}{deal.address?.formatted ? ` · 📍 ${deal.address.formatted}` : deal.area ? ` · 📍 ${deal.area}` : ""}
           {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0})</> : ""}
         </p>
         <p className="sg-price-row">
@@ -1103,6 +1149,9 @@ function DealDetail({
   const [dPartner, setDPartner] = useState("cheapest");
   const [dKm, setDKm] = useState("3");
   const [dAddress, setDAddress] = useState("");
+  const [savedAddrs, setSavedAddrs] = useState<SavedAddress[]>([]);
+  const [dAddressId, setDAddressId] = useState("");
+  useEffect(() => { if (user) fetchAddresses().then((r) => setSavedAddrs(r.addresses)).catch(() => {}); }, [user]);
   const [dSpeed, setDSpeed] = useState("standard");
   const [quote, setQuote] = useState<any>(null);
   const [usePoints, setUsePoints] = useState(false);
@@ -1119,7 +1168,7 @@ function DealDetail({
     setError(""); setBusy(true);
     try {
       const cl = await createClaim(deal.id, slotId ?? undefined,
-        fulfillment === "delivery" ? { fulfillment, deliveryPartner: dPartner, deliveryDistanceKm: parseFloat(dKm) || undefined, deliveryAddress: dAddress, deliverySpeed: dSpeed } : { fulfillment },
+        fulfillment === "delivery" ? { fulfillment, deliveryPartner: dPartner, deliveryDistanceKm: parseFloat(dKm) || undefined, deliveryAddress: dAddress || undefined, deliveryAddressId: dAddressId || undefined, deliverySpeed: dSpeed } : { fulfillment },
         usePoints ? pointsBalance : undefined);
       setClaim(cl);
       setStep("done");
@@ -1156,7 +1205,9 @@ function DealDetail({
         <button className="sg-sheet-close" onClick={onClose} aria-label="Close">✕</button>
         <DealMedia deal={deal} />
         <h2>{deal.title}</h2>
-        <p className="sg-muted">{deal.vendorName} · {deal.area}, {deal.city}</p>
+        <p className="sg-muted">{deal.vendorName} · {deal.address?.formatted || `${deal.area}, ${deal.city}`}
+          {deal.address?.landmark ? ` · near ${deal.address.landmark}` : ""}
+          {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></>}</p>
         <p className="sg-price-row">
           <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
           <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
@@ -1242,7 +1293,14 @@ function DealDetail({
                   <button className={fulfillment === "delivery" ? "sg-chip active" : "sg-chip"} onClick={() => setFulfillment("delivery")}>🛵 Delivery</button>
                 </div>
                 {fulfillment === "delivery" && <>
-                  <label>Delivery address<input value={dAddress} onChange={(e) => setDAddress(e.target.value)} placeholder="Area, street, landmark" /></label>
+                  {savedAddrs.length > 0 && <label>Saved address (pin + landmark)<select value={dAddressId}
+                    onChange={(e) => { setDAddressId(e.target.value);
+                      const a = savedAddrs.find((x) => x.id === e.target.value);
+                      if (a) setDAddress(a.formatted); }}>
+                    <option value="">Type address instead…</option>
+                    {savedAddrs.map((a) => <option key={a.id} value={a.id}>{a.label} — {a.formatted}</option>)}
+                  </select></label>}
+                  <label>Delivery address<input value={dAddress} onChange={(e) => { setDAddress(e.target.value); setDAddressId(""); }} placeholder="Tole, area, ward, landmark (no postcode needed)" /></label>
                   <div className="sg-row">
                     <label>Distance (km)<input type="number" min="0.5" step="0.5" value={dKm} onChange={(e) => setDKm(e.target.value)} /></label>
                     <label>Rider<select value={dPartner} onChange={(e) => setDPartner(e.target.value)}>

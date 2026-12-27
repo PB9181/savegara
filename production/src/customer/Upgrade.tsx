@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  fetchCategories, fetchLocationPresets, fetchNearby, fetchReferralMe, formatNpr,
-  type ApiCategory, type Deal,
+  createAddress, deleteAddress, fetchAddresses, fetchCategories, fetchLocationPresets,
+  fetchNearby, fetchReferralMe, formatNpr,
+  type ApiCategory, type Deal, type SavedAddress,
 } from "../shared/api";
+import { encodePlusCode } from "../shared/address";
 
 /** Nearby deals: GPS (permission-first, coordinates never stored by the
  *  server), preset areas for searching elsewhere, radius in miles or km,
@@ -15,12 +17,15 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
   const [radius, setRadius] = useState(5);
   const [custom, setCustom] = useState("");
   const [deals, setDeals] = useState<Deal[] | null>(null);
-  const [unlocated, setUnlocated] = useState(0);
+  const [, setUnlocated] = useState(0);
+  const [unlocatedDeals, setUnlocatedDeals] = useState<Deal[]>([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     fetchLocationPresets().then((r) => setPresets(r.presets)).catch(() => {});
+    void search(null, "thamel"); // show something immediately, no dead end
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const search = async (useCoords: { lat: number; lng: number } | null, presetId: string) => {
@@ -30,7 +35,7 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
       const result = await fetchNearby(useCoords
         ? { ...useCoords, ...(unit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
         : { preset: presetId, ...(unit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
-      setDeals(result.deals); setUnlocated(result.unlocatedLiveDeals);
+      setDeals(result.deals); setUnlocated(result.unlocatedLiveDeals); setUnlocatedDeals(result.unlocatedDeals ?? []);
       if (!result.deals.length)
         setMsg("No located deals inside that radius yet — try a bigger radius or another area.");
     } catch (e) {
@@ -86,10 +91,18 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
       </div>
       <div className="sg-chip-rail" aria-label="Radius">
         {[1, 3, 5, 10, 25].map((r) => (
-          <button key={r} className={radius === r && !custom ? "sg-chip active" : "sg-chip"}
+          <button key={r} aria-pressed={radius === r && !custom}
+            className={radius === r && !custom ? "sg-chip active" : "sg-chip"}
             onClick={() => { setRadius(r); setCustom(""); }}>{r} {unit}</button>
         ))}
-        <button className="sg-chip" onClick={() => setUnit(unit === "mi" ? "km" : "mi")}>
+        <button className="sg-chip" aria-label="Switch radius unit (converts the value)"
+          onClick={() => {
+            const toKm = unit === "mi";
+            const conv = (v: number) => Math.round(v * (toKm ? 1.609344 : 1 / 1.609344) * 10) / 10;
+            setRadius(conv(radius));
+            if (custom) setCustom(String(conv(parseFloat(custom) || 0)));
+            setUnit(toKm ? "km" : "mi");
+          }}>
           Unit: {unit === "mi" ? "miles" : "km"} ⇄
         </button>
         <input type="number" min="0.1" step="0.5" placeholder={`Custom ${unit}`}
@@ -112,7 +125,7 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
             {deals.map((d) => (
               <article key={d.id} className="sg-claim-card">
                 <h3>{d.title}</h3>
-                <p className="sg-muted">{d.vendorName} · {d.area || d.city}</p>
+                <p className="sg-muted">{d.vendorName} · {d.address?.formatted || d.area || d.city}</p>
                 <p><strong>{formatNpr(d.dealPricePaisa)}</strong>{" "}
                   <s>{formatNpr(d.normalPricePaisa)}</s> · {d.discountPct}% off</p>
                 <p>📍 {unit === "mi" ? `${d.distanceMiles} miles` : `${d.distanceKm} km`} away</p>
@@ -129,9 +142,29 @@ export function Nearby({ onOpen }: { onOpen: (d: Deal) => void }) {
           </div>
         </>
       )}
-      {unlocated > 0 && (
-        <p className="sg-muted">{unlocated} live deal{unlocated === 1 ? "" : "s"} not shown here —
-          the vendor has not added branch coordinates yet.</p>
+      {unlocatedDeals.length > 0 && (
+        <>
+          <h2>Also live — pin not added yet</h2>
+          <p className="sg-muted">These vendors have not dropped a GPS pin yet, so no distance
+            is shown (never guessed). Area, landmark and directions still work.</p>
+          <div className="sg-deal-grid">
+            {unlocatedDeals.map((d) => (
+              <article key={d.id} className="sg-claim-card">
+                <h3>{d.title}</h3>
+                <p className="sg-muted">{d.vendorName}{d.areaMatch ? " · in this area" : ""}</p>
+                <p>📍 {d.address?.formatted || d.area || d.city}</p>
+                <p><strong>{formatNpr(d.dealPricePaisa)}</strong>{" "}
+                  <s>{formatNpr(d.normalPricePaisa)}</s> · {d.discountPct}% off</p>
+                <div className="sg-row">
+                  <button className="sg-btn-primary" onClick={() => onOpen(d)}>View deal</button>
+                  {d.address?.directionsUrl && (
+                    <a className="sg-btn-ghost" target="_blank" rel="noreferrer"
+                      href={d.address.directionsUrl}>Directions ↗</a>)}
+                </div>
+              </article>
+            ))}
+          </div>
+        </>
       )}
     </section>
   );
@@ -193,6 +226,65 @@ export function ReferralCard() {
         }}>{copied ? "Link copied ✓" : "Copy invite link"}</button>
         <span className="sg-muted">{link}</span>
       </div>
+    </section>
+  );
+}
+
+/** Customer saved addresses — Nepal free-pin: GPS pin + municipality/ward/
+ *  tole/landmark/directions + Plus Code. No postcode, no paid Maps API. */
+export function AddressBook() {
+  const [list, setList] = useState<SavedAddress[] | null>(null);
+  const [form, setForm] = useState({ label: "Home", area: "", municipality: "", ward: "",
+    tole: "", landmark: "", directionsNote: "", lat: "", lng: "" });
+  const [msg, setMsg] = useState("");
+  const load = () => fetchAddresses().then((r) => setList(r.addresses)).catch(() => setList([]));
+  useEffect(() => { void load(); }, []);
+  const pin = () => {
+    if (!navigator.geolocation) { setMsg("No GPS in this browser — type area/landmark instead."); return; }
+    setMsg("Getting your pin…");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { setForm((f) => ({ ...f, lat: String(pos.coords.latitude), lng: String(pos.coords.longitude) }));
+        setMsg("Pin dropped ✓ Plus Code fills itself."); },
+      () => setMsg("Location denied — area + landmark still works."),
+      { timeout: 10000 });
+  };
+  const plus = form.lat && form.lng ? encodePlusCode(parseFloat(form.lat), parseFloat(form.lng)) : "";
+  const save = async () => {
+    try {
+      await createAddress({ label: form.label, area: form.area || undefined,
+        municipality: form.municipality || undefined, ward: form.ward || undefined,
+        tole: form.tole || undefined, landmark: form.landmark || undefined,
+        directionsNote: form.directionsNote || undefined,
+        lat: form.lat ? parseFloat(form.lat) : undefined,
+        lng: form.lng ? parseFloat(form.lng) : undefined, isDefault: (list?.length ?? 0) === 0 });
+      setMsg("Address saved ✓"); void load();
+    } catch (e) { setMsg(e instanceof Error ? e.message : "Save failed"); }
+  };
+  return (
+    <section className="sg-panel">
+      <h2>📍 My addresses</h2>
+      <p className="sg-muted">Nepal has no postcode for most homes — SaveGara uses a GPS pin +
+        ward/tole + landmark + Plus Code, so riders and vendors can actually find you.</p>
+      {list === null ? <p className="sg-muted">Loading…</p> : list.map((a) => (
+        <p key={a.id}><strong>{a.label}</strong>{a.isDefault ? " · default" : ""} — {a.formatted}{" "}
+          <a href={a.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a>{" "}
+          <button className="sg-btn-ghost" onClick={async () => { await deleteAddress(a.id); void load(); }}>Delete</button></p>
+      ))}
+      <div className="sg-filter-grid">
+        <label>Label<input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} /></label>
+        <label>Area<input value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="Thamel" /></label>
+        <label>Municipality<input value={form.municipality} onChange={(e) => setForm({ ...form, municipality: e.target.value })} placeholder="Kathmandu Metropolitan" /></label>
+        <label>Ward<input value={form.ward} onChange={(e) => setForm({ ...form, ward: e.target.value })} placeholder="26" /></label>
+        <label>Tole<input value={form.tole} onChange={(e) => setForm({ ...form, tole: e.target.value })} placeholder="Jyatha Tole" /></label>
+        <label>Landmark<input value={form.landmark} onChange={(e) => setForm({ ...form, landmark: e.target.value })} placeholder="Near Garden of Dreams gate" /></label>
+        <label>Directions note<input value={form.directionsNote} onChange={(e) => setForm({ ...form, directionsNote: e.target.value })} placeholder="Blue gate, 2nd floor" /></label>
+      </div>
+      <div className="sg-row">
+        <button className="sg-btn-ghost" onClick={pin}>📍 Drop my GPS pin</button>
+        {plus && <span>Plus Code: <strong>{plus}</strong></span>}
+        <button className="sg-btn-primary" onClick={() => void save()}>Save address</button>
+      </div>
+      {msg && <p className="sg-muted" role="status">{msg}</p>}
     </section>
   );
 }
