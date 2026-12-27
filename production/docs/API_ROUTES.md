@@ -186,3 +186,22 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - `GET /api/v1/vendor-contract` — current agreement: sections, one-page summary, full 14 clauses, PDF download paths, content hash (public, draft)
 - `POST /api/v1/vendor/contract/accept` — vendor digitally signs current version `{signerName, contractAccepted:true}`; returns signer/date/version/hash record (idempotent)
 - Contract PDFs served statically: `/contracts/savegara-vendor-contract-one-page.pdf`, `/contracts/savegara-vendor-contract-summary-and-full.pdf`
+
+## Parity batch 1 (27 Dec 2026, no migration)
+- `GET /deals` richer filters: `area`, `min_price_paisa`, `max_price_paisa`,
+  `min_discount`, `payment_mode`, `bookable=1`, `ending_within_hours`,
+  `min_rating`; sorts add `price_high`, `rating`.
+- Vendor offers accept `bookable`, `acceptRequired`.
+- `GET|POST /vendor/offers/:id/slots`; `PATCH|DELETE /vendor/offers/:id/slots/:slotId`
+  (capacity cannot drop below booked; booked slots cannot be deleted).
+- `POST /vendor/orders/:id/accept|decline {reason}` — decline restores
+  quantity/slot, messages + notifies customer, refund-due if prepaid.
+- `GET|POST /claims/:id/messages` — private customer↔vendor claim chat,
+  owner-only, phone numbers never exposed, other side notified in-app.
+- Wallet QR encodes `SAVEGARA:<claimCode>` locally; vendor redeem accepts
+  QR payload or typed code. Vendor QR poster links `/?deal=<id>` (deep link
+  opens deal) and downloads printable PNG.
+- `GET /nexus/money` includes released payout queue + ledger;
+  `POST /nexus/payouts/:claimId/mark-paid {method,reference,confirmSent:true}`
+  records actual bank/wallet send, ledger + vendor notification + audit.
+  It does not move money itself.

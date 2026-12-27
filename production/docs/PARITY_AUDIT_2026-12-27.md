@@ -16,12 +16,8 @@ means code + tests exist but Silver has not confirmed it live.
 
 - **AI offer copywriter** and **video upload** (production: one photo per
   offer, direct R2 upload works).
-- **Vendor slot creation UI** — customer can pick slots and capacity is
-  enforced, but vendors cannot yet define slot sets in the portal.
-- **Vendor accept/decline booking + private in-app messaging** with customer
-  (production: notifications + Today list + redeem only).
-- **QR visual code** in Wallet / vendor QR poster generator (production:
-  text claim code; poster mentioned in a recommendation string only).
+- ~~Vendor slot creation UI, accept/decline + messaging, QR Wallet/poster~~
+  — **closed in parity batch 1, 27 Dec 2026** (untested by Silver live yet).
 - **Vendor documents, opening hours, payout bank/wallet details** in portal
   (branches/staff/API/delivery settings exist; payout collected by Nexus).
 - **Owner Dev page**: Demo/Test mode, QA checklists, Coming Soon toggle,
@@ -34,15 +30,15 @@ means code + tests exist but Silver has not confirmed it live.
 - **Reports export**: no vendor monthly PDF/CSV, no Nexus CSV export.
 - **Price-proof flow** as a distinct vendor attestation screen (truthful-
   pricing duty is in contract + deal reports exist).
-- **Countdown timers** on deal cards and richer filter UI (API supports
-  price/discount/area; UI exposes search/category/sort/delivery/Plus).
+- ~~Countdown timers + richer filter UI~~ — **closed in parity batch 1**
+  (live countdowns; area/price/discount/payment/bookable/ending/rating).
 
 ## Weaker / skeleton in production
 
 - **Payments**: manual eSewa/Khalti/FonePay/bank transaction-ID verification;
   no automatic checkout, refunds or payment webhooks (merchant approval +
-  real payment IDs still needed). Nexus money/payout queue is read-only —
-  no mark-paid-out or refund execution button.
+  real payment IDs still needed). Nexus payout mark-paid added in batch 1 (records actual send;
+  does not move money itself); refund execution still missing.
 - **OTP/SMS**: no SMS provider; token/prepay claims blocked honestly,
   pay-at-venue works. Signup email not verified (password-reset email via
   Resend now works and was tested 27 Dec).
