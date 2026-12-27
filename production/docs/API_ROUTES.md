@@ -117,6 +117,14 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🏪 `POST /vendor/onboarding/submit` — track approval status
 - 🏪 `GET /vendor/contract` · `POST /vendor/contract/accept`
 - 🏪 `GET /vendor/branches` · `POST /vendor/branches` · `PATCH /vendor/branches/:id`
+  — laptop pin picker: search area (Balaju…), click exact shop on the
+  OpenStreetMap embed, or paste Google Maps link / Plus Code / coordinates
+  (no Maps API key). Place search is local-first; one explicit Search tap
+  may use OpenStreetMap Nominatim (Nepal-only, cached, ≤1 req/sec,
+  attribution shown; never autocomplete)
+- 🏪 `POST /vendor/location/resolve-link` {url} — resolve a pasted
+  `maps.app.goo.gl` short link by following redirects only (exact Google
+  host allowlist, https, no body read); returns `{pin:{lat,lng,plusCode}}`
 
 ## Vendor operations
 - 🏪 `GET /vendor/today` — bookings, notifications, accept/decline queue
