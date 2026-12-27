@@ -232,15 +232,46 @@ function Vendors() {
 }
 
 function Money() {
-  const { data, error } = useLoad<any>("/nexus/money");
+  const { data, error, reload } = useLoad<any>("/nexus/money");
+  const [msg, setMsg] = useState("");
+  const [forms, setForms] = useState<Record<string, { method: string; reference: string }>>({});
+  async function markPaid(q: any) {
+    const f = forms[q.claimId] ?? { method: "bank", reference: "" };
+    if (!window.confirm(`Confirm you actually sent ${npr(q.vendorPayablePaisa)} to ${q.vendorName} via ${f.method}, ref ${f.reference}?`)) return;
+    try {
+      await post(`/nexus/payouts/${q.claimId}/mark-paid`, { method: f.method, reference: f.reference, confirmSent: true });
+      setMsg(`Paid out ✓ ${q.vendorName} notified with reference`); reload();
+    } catch (e: any) { setMsg(e.message); }
+  }
   return <section className="pt-card"><h2>Money / payout queue</h2>
     {error && <p className="pt-error">{error}</p>}
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
     {data && <>
       <div className="pt-grid">{data.byPayoutStatus.length ? data.byPayoutStatus.map((r: any) => (
         <div className="pt-kpi" key={r.status}><b>{npr(r.vendorPayablePaisa)}</b>
           <span>{r.status.replaceAll("_", " ")} · {r.count} claim(s) · commission {npr(r.commissionPaisa)}</span></div>
       )) : <p className="pt-empty">No payout activity yet — held → released on redemption → paid out.</p>}</div>
       <p className="pt-alert">{data.note}</p>
+      <h3>Released — ready to pay vendor</h3>
+      {data.payoutQueue?.length ? <div className="pt-list">{data.payoutQueue.map((q: any) => {
+        const f = forms[q.claimId] ?? { method: "bank", reference: "" };
+        const set = (patch: any) => setForms({ ...forms, [q.claimId]: { ...f, ...patch } });
+        return <article className="pt-item" key={q.claimId}>
+          <div className="pt-flex"><strong>{q.vendorName}</strong><span className="pt-badge">{npr(q.vendorPayablePaisa)}</span></div>
+          <p className="pt-muted">{q.dealTitle} · code {q.claimCode} · redeemed {when(q.redeemedAt)} · commission {npr(q.commissionPaisa)}</p>
+          <div className="pt-row">
+            <label>Method<select value={f.method} onChange={(e) => set({ method: e.target.value })}>
+              <option value="bank">Bank</option><option value="esewa">eSewa</option><option value="khalti">Khalti</option>
+              <option value="fonepay">FonePay</option><option value="cash">Cash</option></select></label>
+            <label>Reference<input value={f.reference} onChange={(e) => set({ reference: e.target.value })} placeholder="Bank/wallet txn ref" /></label>
+          </div>
+          <button className="pt-btn" disabled={f.reference.trim().length < 3} onClick={() => void markPaid(q)}>Mark paid out</button>
+        </article>;
+      })}</div> : <p className="pt-empty">No released payouts waiting.</p>}
+      {data.ledger?.length ? <><h3>Recent ledger</h3>
+        <table className="pt-table"><thead><tr><th>When</th><th>Vendor</th><th>Entry</th><th>Amount</th><th>Ref</th></tr></thead>
+        <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td><td>{l.vendorName}</td>
+          <td>{l.kind}</td><td>{npr(l.amountPaisa)}</td><td>{l.method ?? ""} {l.reference ?? l.note ?? ""}</td></tr>)}</tbody></table></> : null}
     </>}
   </section>;
 }
