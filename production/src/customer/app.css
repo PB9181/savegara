@@ -156,7 +156,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 .sg-hero-card:nth-child(2) { animation-delay: -2s; margin-left: 34px; }
 .sg-hero-card:nth-child(3) { animation-delay: -4s; }
-@keyframes sg-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes sg-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
 .sg-hero-card small { display: block; color: var(--sg-text-muted); font-weight: 800;
   letter-spacing: .08em; text-transform: uppercase; font-size: 11px; margin-bottom: 5px; }
 .sg-hero-card strong { font-size: 21px; letter-spacing: -.02em; color: var(--sg-navy); }
@@ -665,4 +665,101 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-deal-card:hover, .sg-collection:hover, .sg-cat-tile:hover,
   .sg-view-all:hover { transform: none; }
   .sg-deal-rail, .sg-chip-rail, .sg-cat-tiles { scroll-behavior: auto; }
+}
+
+/* ---------- premium check fixes (27 Dec 2026) ---------- */
+/* Dedicated All Deals header (View All no longer loops to homepage hero). */
+.sg-deals-head { display: flex; align-items: end; justify-content: space-between;
+  gap: 18px; flex-wrap: wrap; margin: 28px 0 4px; }
+.sg-deals-head h1 { margin: 0; font-size: clamp(30px, 4vw, 42px);
+  letter-spacing: -.03em; color: var(--sg-navy); font-weight: 800; }
+.sg-deals-head p { margin: 6px 0 0; color: var(--sg-text-muted); font-size: 15.5px; max-width: 560px; }
+.sg-search-light { border: 1.5px solid var(--sg-border); box-shadow: var(--sg-shadow-card);
+  flex: 1 1 300px; max-width: 480px; }
+.sg-search-light button { background: var(--sg-navy); padding: 11px 18px; }
+
+/* Carousel arrows sit in reserved gutters — never over pills/cards. */
+.sg-rail-wrap { padding-inline: 52px; }
+.sg-rail-arrow.left { left: 0; }
+.sg-rail-arrow.right { right: 0; }
+@media (max-width: 640px) { .sg-rail-wrap { padding-inline: 42px; } }
+
+/* Hero: nothing straddles/clips at the top edge; float moves down, not up. */
+.sg-hero-inner { padding-top: clamp(38px, 5vw, 60px); }
+@keyframes sg-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
+.sg-hero h1 .sg-hero-accent { color: #FFFFFF; -webkit-text-fill-color: #FFFFFF;
+  text-decoration: underline; text-decoration-color: var(--sg-coral);
+  text-decoration-thickness: 5px; text-underline-offset: 8px; }
+.sg-eyebrow { color: #F6F5F0; }
+
+/* Collections: one premium system — white cards, navy text, single accent bar. */
+.sg-collection { background: #fff; color: var(--sg-navy);
+  border: 1px solid var(--sg-border); border-top: 4px solid var(--sg-navy); }
+.sg-collection.c1 { background: #fff; border-top-color: var(--sg-coral); }
+.sg-collection.c2 { background: #fff; border-top-color: var(--sg-navy); }
+.sg-collection.c3 { background: #fff; border-top-color: var(--sg-teal); }
+.sg-collection.c4 { background: var(--sg-navy); color: #fff; border-color: var(--sg-navy);
+  border-top-color: var(--sg-coral); }
+.sg-collection small { color: var(--sg-text-muted); opacity: 1; }
+.sg-collection span { color: var(--sg-text-muted); opacity: 1; }
+.sg-collection.c4 small, .sg-collection.c4 span { color: #D7E2E9; }
+.sg-collection::after { opacity: 1; font-size: 30px; right: 16px; top: 16px;
+  width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center;
+  background: var(--sg-bg); transform: none;
+  filter: drop-shadow(0 1px 1px rgba(23,59,87,.4)) saturate(1.15); }
+.sg-collection.c4::after { background: rgba(246,245,240,.14); }
+
+/* Category icons: darker tile + shadow so pale emoji (tooth, cutlery) read. */
+.sg-cat-tile .sg-cat-icon { background: #DCE7EE;
+  filter: drop-shadow(0 1px 1px rgba(23,59,87,.45)) saturate(1.2); }
+.sg-cat-card .sg-cat-icon { width: 52px; height: 52px; border-radius: 16px;
+  display: grid; place-items: center; font-size: 26px; background: #DCE7EE;
+  filter: drop-shadow(0 1px 1px rgba(23,59,87,.45)) saturate(1.2); }
+
+/* Filter bar: controls cannot overlap; checkbox aligns with inputs. */
+.sg-filter-grid { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); align-items: end; }
+.sg-filter-grid label { min-width: 0; }
+.sg-filter-grid input, .sg-filter-grid select {
+  width: 100%; min-width: 0; min-height: 46px; font-size: 16px; }
+.sg-filter-grid .sg-check { min-height: 46px; align-self: end; padding-bottom: 2px;
+  font-size: 14.5px; }
+.sg-filter-grid .sg-check input { width: 20px; height: 20px; min-height: 0;
+  flex: 0 0 auto; accent-color: var(--sg-navy); margin: 0; }
+.sg-filter-grid .sg-btn-ghost { min-height: 46px; }
+
+/* View All = real tap target; secondary copy larger. */
+.sg-view-all { min-height: 44px; padding: 10px 18px; background: #fff;
+  border: 1.5px solid var(--sg-navy); border-radius: var(--sg-radius-pill);
+  color: var(--sg-navy); text-decoration: none; display: inline-flex;
+  align-items: center; }
+.sg-view-all:hover { background: var(--sg-navy); color: #fff; transform: none; }
+.sg-section-sub { font-size: 15.5px; font-weight: 500; }
+
+/* Single-deal grid: card keeps a sane width instead of a vast empty row. */
+.sg-deal-grid .sg-deal-card { max-width: 380px; width: 100%; }
+
+/* Mobile safeguards (360–430px): header, chat, filters, collections. */
+@media (max-width: 640px) {
+  .sg-header-links .sg-vendor-cta { display: none; }
+  .sg-header-links .sg-signin-cta { padding: 9px 14px; }
+  .sg-utility-bar div { padding: 7px 16px; }
+  .sg-hero-inner { padding: 30px 20px; }
+  .sg-search { padding-left: 14px; }
+  .sg-search button { padding: 12px 16px; }
+  .sg-filter-grid { grid-template-columns: 1fr 1fr; padding: 14px; gap: 10px; }
+  .sg-collections { grid-template-columns: 1fr; }
+  .sg-collection { min-height: 118px; }
+  .sg-deals-head { margin-top: 20px; }
+  .sg-search-light { max-width: none; }
+  .sg-chat-fab { right: 12px; bottom: 96px; padding: 12px 16px; font-size: 14.5px;
+    max-width: calc(100vw - 24px); }
+  .sg-bottom-nav { width: calc(100vw - 16px); padding: 6px; }
+  .sg-bottom-nav button { padding: 7px 8px; font-size: 11px; min-width: 0; }
+  .sg-deal-grid { grid-template-columns: 1fr; }
+  .sg-deal-grid .sg-deal-card { max-width: none; }
+  .sg-cat-grid { grid-template-columns: 1fr 1fr; gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-hero-card { animation: none; }
+  .sg-reveal { opacity: 1; transform: none; transition: none; }
 }

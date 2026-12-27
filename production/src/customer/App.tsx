@@ -45,7 +45,7 @@ import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { AddressBook, Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
-import { planRails } from "../shared/interface";
+import { planRails, stableCategoryOrder } from "../shared/interface";
 
 type Tab = "home" | "deals" | "nearby" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -95,11 +95,19 @@ function ScrollRail({ className, ariaLabel, children }: {
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   });
-  const nudge = (dir: 1 | -1) =>
-    ref.current?.scrollBy({
-      left: dir * Math.max(240, ref.current.clientWidth * 0.7),
+  const nudge = (dir: 1 | -1) => {
+    const el = ref.current;
+    if (!el) return;
+    const item = el.firstElementChild as HTMLElement | null;
+    const gap = parseFloat(getComputedStyle(el).columnGap || "12") || 12;
+    const itemStep = item ? item.offsetWidth + gap : 240;
+    // One deal card / about two small tiles per click — never a 5-card jump.
+    const step = Math.min(el.clientWidth * 0.55, Math.max(itemStep, Math.min(260, itemStep * 2)));
+    el.scrollBy({
+      left: dir * step,
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
+  };
   return (
     <div className="sg-rail-wrap">
       {canLeft && (
@@ -372,15 +380,33 @@ export default function App() {
 
       {(tab === "home" || tab === "deals") && (
         <>
+          {tab === "deals" && (
+            <section className="sg-deals-head" aria-label="All deals">
+              <div>
+                <h1>{category !== "all"
+                  ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
+                  : "All deals"}</h1>
+                <p>{result === null ? "Loading live deals…"
+                  : `${result.totalLive ?? deals.length} live deal${(result.totalLive ?? deals.length) === 1 ? "" : "s"} in Kathmandu Valley — real vendor offers, prices shown before you grab.`}</p>
+              </div>
+              <label className="sg-search sg-search-light">
+                <span aria-hidden>🔍</span>
+                <input value={search} onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search dental, spa, food, stays…" aria-label="Search deals" />
+                {search && <button type="button" onClick={() => setSearch("")}>Clear</button>}
+              </label>
+            </section>
+          )}
+          {tab === "home" && (<>
           <section className="sg-hero">
             <div className="sg-hero-inner">
               <div>
                 <p className="sg-eyebrow"><i aria-hidden /> Live in Kathmandu Valley</p>
                 <h1>Great days out,<br /><span className="sg-hero-accent">for less. Save gara!</span></h1>
                 <p className="sg-hero-sub">
-                  Empty chairs, quiet tables and unsold slots — filled today,
-                  for less. Dental, health, food, spa, stays and more, with
-                  verified codes and a Purchase Guarantee.
+                  {(result?.totalLive ?? 0) > 3
+                    ? "Empty chairs, quiet tables and unsold slots — filled today, for less. Dental, health, food, spa, stays and more, with verified codes and a Purchase Guarantee."
+                    : "We're onboarding Kathmandu Valley vendors now. Every deal below is a real vendor offer with a verified code and Purchase Guarantee — more categories land as vendors join."}
                 </p>
                 <label className="sg-search">
                   <span aria-hidden>🔍</span>
@@ -405,7 +431,7 @@ export default function App() {
                 <div className="sg-hero-card">
                   <small>Today on SaveGara</small>
                   <strong>{result === null ? "Loading live deals…" : (result.totalLive ?? deals.length) > 0 ? `${result.totalLive ?? deals.length} live deal${(result.totalLive ?? deals.length) === 1 ? "" : "s"}` : "New deals landing"}</strong>
-                  <p>Real vendor offers with quantity &amp; slots dropping in real time.</p>
+                  <p>{(result?.totalLive ?? 0) > 3 ? "Real vendor offers — quantity and slots update as people grab." : "Early days: new vendors are listing now, so check back often."}</p>
                 </div>
                 <div className="sg-hero-card">
                   <small>How saving works</small>
@@ -457,11 +483,11 @@ export default function App() {
           <ScrollRail className="sg-cat-tiles" ariaLabel="Categories">
             {(apiCats.length
               ? [{ slug: "all", label: "All", icon: "🎟️" },
-                 ...apiCats.filter((c) => !c.parentId).map((c) => ({ slug: c.slug, label: c.name, icon: c.icon ?? "🎟️" }))]
+                 ...stableCategoryOrder(apiCats.filter((c) => !c.parentId), CATEGORIES.map((c) => c.slug))
+                   .map((c) => ({ slug: c.slug, label: c.name, icon: c.icon ?? "🎟️" }))]
               : CATEGORIES).map((c) => (
               <button
                 key={c.slug}
-                ref={category === c.slug ? (el) => el?.scrollIntoView({ inline: "center", block: "nearest" }) : undefined}
                 className={category === c.slug ? "sg-cat-tile active" : "sg-cat-tile"}
                 onClick={() => setCategory(c.slug)}
                 aria-pressed={category === c.slug}
@@ -484,7 +510,7 @@ export default function App() {
                 <button className="sg-collection c1" data-icon="⏳"
                   onClick={() => { setSort("ending"); setCategory("all"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
                   <small>Last-minute</small><strong>Ending soon</strong>
-                  <span>Unsold slots &amp; quiet tables, today only</span>
+                  <span>Offers nearest their end date first</span>
                 </button>
                 <button className="sg-collection c2" data-icon="🦷"
                   onClick={() => { setCategory("dental,health"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
@@ -494,7 +520,7 @@ export default function App() {
                 <button className="sg-collection c3" data-icon="🍽️"
                   onClick={() => { setCategory("food"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
                   <small>Eat well</small><strong>Food &amp; drink</strong>
-                  <span>Tables worth booking tonight</span>
+                  <span>Food offers as vendors list them</span>
                 </button>
                 <button className="sg-collection c4" data-icon="⭐"
                   onClick={() => setTab("rewards")}>
@@ -505,6 +531,7 @@ export default function App() {
             </section></Reveal>
           )}
 
+          </>)}
           <div className="sg-filter-grid" aria-label="More filters">
             <label>Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
             <label>Max price NPR<input type="number" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
@@ -530,10 +557,11 @@ export default function App() {
                   : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}
                   {category !== "all" && <> · <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button></>}</p>
               </div>
+              {tab === "home" && (
               <button type="button" className="sg-view-all"
                 onClick={() => { setCategory("all"); setSearch(""); setTab("deals"); }}>
                 View All Deals →
-              </button>
+              </button>)}
             </div>
             {result === null ? (
               <div className="sg-deal-grid" aria-label="Loading deals">
@@ -620,6 +648,7 @@ export default function App() {
               </ScrollRail>
             </section></Reveal>
           )}
+          {tab === "home" && (<>
           <Reveal><section className="sg-panel">
             <h2>How it works</h2>
             <ol className="sg-steps">
@@ -643,7 +672,8 @@ export default function App() {
           </section></Reveal>
           <Community user={user} onNeedAuth={() => setTab("profile")} />
           <LandingInfo onVendor={goVendor} onPlus={() => setTab("rewards")}
-            onCategory={(slug) => { setCategory(slug); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+            onCategory={(slug) => { setCategory(slug); setTab("deals"); }} />
+          </>)}
         </>
       )}
 

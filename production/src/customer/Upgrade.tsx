@@ -5,8 +5,9 @@ import {
   type ApiCategory, type Deal, type SavedAddress,
 } from "../shared/api";
 import { encodePlusCode } from "../shared/address";
+import { CATEGORIES } from "../shared/api";
 import {
-  RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit,
+  RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
   parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
   type NearbyRadiusState,
 } from "../shared/interface";
@@ -194,7 +195,7 @@ export function CategoriesPage({ onPick }: { onPick: (slug: string) => void }) {
       <h1>Categories</h1>
       <p className="sg-muted">Tap a category — subcategories roll up into their parent.</p>
       <div className="sg-cat-grid">
-        {tree.map((cat) => (
+        {stableCategoryOrder(tree, CATEGORIES.map((c) => c.slug)).map((cat) => (
           <div key={cat.id} className="sg-cat-card">
             <button className="sg-cat-main" onClick={() => onPick(cat.slug)}>
               {cat.imageUrl
