@@ -169,7 +169,7 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🛡 `POST /nexus/activity/archive` {ids[]} or {filters, includeCritical?}
   — bulk archive (filter mode keeps critical unless includeCritical)
 - 🛡 `POST /nexus/activity/:id/unarchive` · `POST /nexus/activity/sweep`
-- 🛡 `GET /nexus/vendors` — CRM pipeline, rankings, risk flags
+- 🛡 `GET /nexus/vendors?q=&status=&category=&contract=&sort=` — vendor registry: permanent `SG-V-0001` number (assigned at signup, migration 016 backfills existing vendors in joining order), search by number/name/owner/email/mobile, status/category/contract filters, counts. `GET /nexus/export/vendors.csv` takes the same q/status/category and exports the filtered registry, number first
 - 🛡 `GET /nexus/vendors/:id` — individual vendor dashboard
 - 🛡 `POST /nexus/vendors/:id/approve|request-info|suspend|reactivate`
 - 🛡 `POST /nexus/vendors/:id/takeover` — reason + typed confirmation;
