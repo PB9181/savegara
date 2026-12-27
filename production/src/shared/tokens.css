@@ -1,13 +1,16 @@
 /* SaveGara design tokens — premium visual identity (27 Dec 2026).
-   Navy #173B57 foundation · warm ivory #F6F5F0 · white cards ·
-   teal #11766F = savings/positive only · coral #B94F32 = discount/promo only.
+   Deep navy #173B57 dominant · warm ivory #F7F5EF · white #FFFFFF cards ·
+   charcoal #253342 text · secondary #52616D · deep teal #11766F savings only ·
+   champagne gold #D6B878 sparingly: dividers, selected accents, hover detail
+   (never gold body text, gold backgrounds, metallic or gold gradients).
+   Coral #B94F32 retained only for the high-contrast discount badge/urgency.
    Alternate ivory/white sections, occasional navy banner. Always light. */
 :root {
   color-scheme: light;
 
   --sg-navy: #173B57;
   --sg-navy-deep: #102E45;
-  --sg-bg: #F6F5F0;
+  --sg-bg: #F7F5EF;
   --sg-bg-soft: #FFFFFF;
   --sg-surface: #FFFFFF;
   --sg-text: #253342;
@@ -15,6 +18,7 @@
   --sg-teal: #11766F;
   --sg-teal-dark: #0D5F59;
   --sg-teal-soft: #E3F0EE;
+  --sg-gold: #D6B878;
   --sg-coral: #B94F32;
   --sg-coral-dark: #9C3F27;
   --sg-coral-soft: #F8E8E2;
@@ -30,7 +34,7 @@
   --sg-primary-soft: #E3F0EE;
   --sg-accent: #B94F32;
   --sg-accent-dark: #9C3F27;
-  --sg-accent-gold: #B94F32;
+  --sg-accent-gold: #D6B878;
   --sg-accent-soft: #F8E8E2;
   --sg-danger: #9C3F27;
   --sg-warning-bg: #FBF3EC;

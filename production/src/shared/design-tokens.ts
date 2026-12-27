@@ -1,13 +1,15 @@
 /**
- * SaveGara design tokens — premium identity: navy #173B57 + warm ivory
- * #F6F5F0 foundation, white cards, teal #11766F savings only,
- * coral #B94F32 discount/promo only (70/20/10).
+ * SaveGara design tokens — premium identity: deep navy #173B57 dominant +
+ * warm ivory #F7F5EF, white #FFFFFF cards, charcoal #253342, secondary
+ * #52616D, deep teal #11766F savings only, champagne gold #D6B878 sparingly
+ * for dividers/selected accents/hover detail (never gold text/backgrounds).
+ * Coral #B94F32 only for the high-contrast discount badge (70/20/10).
  * Forced light on every device, including phone dark mode:
  * deals are money, and money needs trust.
  */
 export const tokens = {
   color: {
-    bg: "#F6F5F0",
+    bg: "#F7F5EF",
     bgSoft: "#FFFFFF",
     surface: "#FFFFFF",
     border: "#E5E8EB",
@@ -22,7 +24,8 @@ export const tokens = {
     primaryDark: "#0D5F59",
     primarySoft: "#E3F0EE",
     accent: "#B94F32", // coral: % OFF / promo only, sparingly
-    accentGold: "#B94F32",
+    gold: "#D6B878", // champagne: decorative accents only
+    accentGold: "#D6B878",
     accentSoft: "#F8E8E2",
     danger: "#9C3F27",
     warningBg: "#FBF3EC",

@@ -38,3 +38,14 @@ button { font: inherit; cursor: pointer; }
 .pt-heat{display:grid;grid-template-columns:repeat(12,1fr);gap:4px}.pt-heat div{background:#11766F;color:#fff;border-radius:6px;text-align:center;font-size:11px;padding:6px 0}.pt-check{display:flex;gap:6px;align-items:center}
 
 .pt-token { font-size:20px; font-weight:800; letter-spacing:1px; word-break:break-all; background:#fff; border:1.5px dashed var(--sg-primary); border-radius:var(--sg-radius-md); padding:12px; }
+
+/* Champagne gold #D6B878: decorative accents only — dividers, selected
+   tab line, logo ring, hover borders. Never gold text or gold surfaces;
+   navy #173B57 stays dominant on ivory #F7F5EF / white. */
+.pt-header { border-bottom: 1px solid rgba(214,184,120,.6); }
+.pt-logo-mark { box-shadow: inset 0 0 0 1.5px rgba(214,184,120,.85); }
+.pt-tab:hover { border-color: rgba(214,184,120,.95); }
+.pt-tab.active { box-shadow: inset 0 -3px 0 var(--sg-gold); }
+.pt-card:hover, .pt-kpi:hover, .pt-item:hover { border-color: rgba(214,184,120,.8); }
+.pt-btn:hover { box-shadow: inset 0 -3px 0 rgba(214,184,120,.9); }
+.pt-btn-ghost:hover { border-color: var(--sg-gold); }
