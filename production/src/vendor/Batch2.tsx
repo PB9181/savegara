@@ -52,17 +52,22 @@ export function PriceProof({ offer, reload }: { offer: Offer; reload: () => void
     <button className="pt-btn-ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
       {open ? "Hide price proof" : `✓ Price proof: ${proof?.status ?? "none"}`}</button>
     {open && <div className="pt-form pt-tool-panel">
-      <p className="pt-muted">Attest that {npr(offer.normalPricePaisa)} is a genuine price you actually charge
-        (menu / price list / till), not an inflated strikethrough. Nexus can verify; changing prices resets this.</p>
+      <p className="pt-muted"><strong>What is price proof?</strong> Proof that your normal (strikethrough) price
+        {` ${npr(offer.normalPricePaisa)}`} is real — a price you actually charge today, not an inflated number
+        invented to make the discount look bigger. You sign a short statement saying where that price is shown;
+        Nexus may check it, and only then does the customer page show “✓ Price proof verified”.
+        Optional, but recommended: it is how customers trust the saving. Changing either price resets it.</p>
       {msg && <p className="pt-ok">{msg}</p>}
       <div className="pt-row">
         <label>Your name (signer)<input value={signer} onChange={(e) => setSigner(e.target.value)} /></label>
         <label>Normal price source<select value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="menu">Menu</option><option value="price_list">Price list</option>
-          <option value="till_pos">Till / POS</option><option value="website">Website</option>
-          <option value="invoice">Invoice</option><option value="other">Other</option></select></label>
+          <option value="till_pos">Till / POS</option><option value="website">My own website / social page</option>
+          <option value="invoice">Invoice</option><option value="other">Other (Nexus asked for it)</option></select></label>
       </div>
-      <label>Evidence link (https, optional)<input type="url" value={evidenceUrl} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="https://…/menu.jpg" /></label>
+      <label>Evidence link (https, optional) — link to YOUR menu/price page (your own website, Facebook/Instagram
+        menu photo, Google listing…), not SaveGara<input type="url" value={evidenceUrl}
+        onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="https://…/menu.jpg" /></label>
       <label>Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Menu page 2, updated Jan 2027" /></label>
       <label className="pt-check"><input type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
         I attest the normal price is genuine and actually charged.</label>
@@ -163,7 +168,13 @@ export function BusinessDetails({ me, reload }: { me: any; reload: () => void })
       </form>
     </section>
     <section className="pt-card"><h2>Business documents</h2>
-      <p className="pt-muted">Registration, PAN, licence — private to you and Nexus, verified by Nexus.</p>
+      <p className="pt-muted"><strong>Which documents?</strong> Nothing is required to create drafts.
+        Upload what applies to you so Nexus can verify your business and pay you:
+        business registration certificate and PAN/VAT (most businesses);
+        sector licence only if your trade needs one (e.g. health, food, spa);
+        citizenship only if you trade as an individual without registration;
+        bank proof only if your payout account name differs from the business name.
+        Private to you and Nexus — customers never see these.</p>
       {docs.length ? <div className="pt-list">{docs.map((d) => <article className="pt-item" key={d.id}>
         <div className="pt-flex"><strong>{d.kind.replace("_", " ")}</strong>
           <span className={`pt-badge ${d.status === "verified" ? "" : "warn"}`}>{d.status}</span></div>
@@ -178,7 +189,7 @@ export function BusinessDetails({ me, reload }: { me: any; reload: () => void })
           <label>Document type<select value={docKind} onChange={(e) => setDocKind(e.target.value)}>
             <option value="registration">Business registration</option><option value="pan">PAN / VAT</option>
             <option value="citizenship">Citizenship</option><option value="licence">Sector licence</option>
-            <option value="bank">Bank proof</option><option value="other">Other</option></select></label>
+            <option value="bank">Bank proof</option><option value="other">Other (Nexus asked for it)</option></select></label>
           <label>File (PDF/photo, max 10 MB)<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp"
             onChange={(e) => setDocFile(e.target.files?.[0] ?? null)} /></label>
         </div>

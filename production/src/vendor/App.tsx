@@ -3,7 +3,7 @@ import { api, post, patch, uploadOfferPhoto, npr, toPaisa, when, type VendorMe, 
 import { CATEGORIES } from "../shared/api";
 import { Analytics, BusinessExtras, DeliverySettings } from "./Extras";
 import { PortalChangePassword, PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
-import { CONTRACT_SECTIONS, CONTRACT_VERSION } from "../shared/vendor-contract";
+import { CONTRACT_SECTIONS } from "../shared/vendor-contract";
 import { ContractPanel } from "./ContractPanel";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { QrCode, downloadPoster } from "../shared/QrCode";
@@ -33,8 +33,11 @@ export default function App() {
           <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setMe(null); }}>Sign out</button>
         </div>
       </header>
-      {me.vendor.status !== "active" && <p className="pt-alert" role="status">Pending Nexus approval — you can prepare offers now; they go live after approval. Contract {me.vendor.contractSigned ? "signed ✓" : "not signed yet"}.</p>}
-      {me.vendor.status === "active" && !me.vendor.contractSigned && <p className="pt-alert" role="status">New vendor agreement v{CONTRACT_VERSION} — no fee, no binding period, no exclusivity. Please review and accept it in the Business tab.</p>}
+      {!(me.vendor as any).publishGate?.canPublish && <p className="pt-alert" role="status">
+        <strong>Drafts only for now — customers cannot see your offers yet.</strong>{" "}
+        To publish you need both: Nexus approval {(me.vendor as any).publishGate?.approved ? "✓" : "— waiting"} ·
+        signed vendor agreement {(me.vendor as any).publishGate?.contractSigned ? "✓" : "— sign in the Business tab"}.
+        You can prepare offers, photos and prices as drafts meanwhile.</p>}
       <nav className="pt-tabs" aria-label="Vendor Portal">
         {(["bookings", "offers", "sales", "business"] as Tab[]).map((t) => (
           <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
@@ -43,7 +46,7 @@ export default function App() {
         ))}
       </nav>
       {tab === "bookings" && <Bookings />}
-      {tab === "offers" && <Offers />}
+      {tab === "offers" && <Offers me={me} />}
       {tab === "sales" && <><Analytics /><Payouts /></>}
       {tab === "business" && <div className="pt-business">
         <p className="pt-muted pt-business-intro">Essentials first. Open a section only when you need it.</p>
@@ -416,7 +419,8 @@ async function shrinkPhoto(file: File): Promise<File> {
   throw new Error(`"${file.name}" is over 5 MB and could not be shrunk — choose a smaller photo.`);
 }
 
-function Offers() {
+function Offers({ me }: { me: VendorMe }) {
+  const gate = (me.vendor as any).publishGate as { canPublish: boolean; reasons: string[] } | undefined;
   const offers = useLoad<{ offers: Offer[] }>("/vendor/offers");
   const [f, setF] = useState(emptyOffer); const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState(""); const [msg, setMsg] = useState("");
@@ -536,6 +540,8 @@ function Offers() {
   return <>
     <section className="pt-card pt-offer-editor"><h2>{editing ? "Edit offer" : "Create offer"}</h2>
       <p className="pt-muted">Essentials first. Terms/inclusions and redemption method are required to go live — a paused offer always says why.</p>
+      {gate && !gate.canPublish && <p className="pt-alert" role="status">🔒 Publishing is locked: {gate.reasons.join(" + ")}.
+        Save as draft now; the same draft can go live once both are done.</p>}
       {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
       <form className="pt-form" onSubmit={(e) => e.preventDefault()}>
         <label>Title<input required value={f.title} onChange={set("title")} placeholder="Post-trekking massage in Thamel" /></label>
@@ -633,8 +639,10 @@ function Offers() {
         <label>Redemption method (required)<textarea required rows={2} value={f.redemption} onChange={set("redemption")} placeholder="Show Wallet code at reception; we verify and redeem it." /></label>
         <label>Expires<input type="datetime-local" value={f.expires} onChange={set("expires")} /></label>
         <div className="pt-flex">
-          <button className="pt-btn" disabled={busy} onClick={() => save(true)}>{busy ? "Saving…" : "Save & go live"}</button>
-          <button className="pt-btn-ghost" disabled={busy} onClick={() => save(false)}>Save paused/draft</button>
+          <button className="pt-btn" disabled={busy || (gate ? !gate.canPublish : false)}
+            title={gate && !gate.canPublish ? `Locked: ${gate.reasons.join(" + ")}` : undefined}
+            onClick={() => save(true)}>{busy ? "Saving…" : gate && !gate.canPublish ? "🔒 Go live locked" : "Save & go live"}</button>
+          <button className={gate && !gate.canPublish ? "pt-btn" : "pt-btn-ghost"} disabled={busy} onClick={() => save(false)}>Save draft</button>
           {editing && <button className="pt-btn-ghost" onClick={resetEditor}>Done — new offer</button>}
         </div>
       </form>
