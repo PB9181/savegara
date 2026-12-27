@@ -372,7 +372,7 @@ function Poster({ offer }: { offer: Offer }) {
   const url = `${window.location.origin}/?deal=${offer.id}`;
   return <div style={{ marginTop: 8 }}>
     <button className="pt-btn-ghost" onClick={() => setOpen((v) => !v)}>{open ? "Hide QR poster" : "QR poster"}</button>
-    {open && <div style={{ textAlign: "center", padding: 16, border: "1px solid #E8E1D8", borderRadius: 16, marginTop: 8 }}>
+    {open && <div style={{ textAlign: "center", padding: 16, border: "1px solid #E3DEF0", borderRadius: 16, marginTop: 8 }}>
       <h3>SaveGara</h3><p><strong>{offer.title}</strong></p>
       <p>{npr(offer.dealPricePaisa)} <s>{npr(offer.normalPricePaisa)}</s></p>
       <QrCode value={url} size={220} label={`Scan to open ${offer.title}`} />
