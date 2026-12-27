@@ -189,20 +189,37 @@ export function CategoriesPage({ onPick }: { onPick: (slug: string) => void }) {
   useEffect(() => {
     fetchCategories().then((r) => setTree(r.tree)).catch(() => setTree([]));
   }, []);
-  if (tree === null) return <section className="sg-panel"><p className="sg-muted">Loading categories…</p></section>;
-  return (
-    <section className="sg-panel">
-      <h1>Categories</h1>
+  if (tree === null) return (
+    <section className="sg-panel sg-categories-page" aria-busy="true">
+      <h1 className="sg-page-title">Categories</h1>
       <p className="sg-muted">Tap a category — subcategories roll up into their parent.</p>
+      <div className="sg-cat-grid" aria-label="Loading categories">
+        {[0,1,2,3,4,5,6,7].map((i) => <div key={i} className="sg-skeleton sg-cat-skeleton" />)}
+      </div>
+    </section>
+  );
+  const ordered = stableCategoryOrder(tree, CATEGORIES.map((c) => c.slug));
+  const liveCount = ordered.filter((c) => (c.dealCount ?? 0) > 0).length;
+  return (
+    <section className="sg-panel sg-categories-page">
+      <h1 className="sg-page-title">Categories</h1>
+      <p className="sg-muted">Tap a category — subcategories roll up into their parent.
+        {liveCount < ordered.length &&
+          <> Categories marked <strong>Coming soon</strong> have no live deals yet.</>}</p>
       <div className="sg-cat-grid">
-        {stableCategoryOrder(tree, CATEGORIES.map((c) => c.slug)).map((cat) => (
-          <div key={cat.id} className="sg-cat-card">
-            <button className="sg-cat-main" onClick={() => onPick(cat.slug)}>
+        {ordered.map((cat) => (
+          <div key={cat.id}
+            className={"sg-cat-card" + ((cat.dealCount ?? 0) === 0 ? " is-empty" : " is-live")}>
+            <button className="sg-cat-main" onClick={() => onPick(cat.slug)}
+              aria-label={(cat.dealCount ?? 0) === 0
+                ? `${cat.name} — coming soon, no live deals yet` : cat.name}>
               {cat.imageUrl
                 ? <img src={cat.imageUrl} alt="" className="sg-cat-img" />
                 : <span className="sg-cat-icon" aria-hidden>{cat.icon ?? "🎟️"}</span>}
               <strong>{cat.name}</strong>
-              <small>{cat.dealCount ?? 0} live deal{(cat.dealCount ?? 0) === 1 ? "" : "s"}</small>
+              {(cat.dealCount ?? 0) > 0
+                ? <small className="sg-cat-live">{cat.dealCount} live deal{cat.dealCount === 1 ? "" : "s"}</small>
+                : <small className="sg-cat-soon">Coming soon</small>}
               {cat.description && <small>{cat.description}</small>}
             </button>
             {(cat.children?.length ?? 0) > 0 && (

@@ -45,7 +45,7 @@ import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { AddressBook, Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
-import { planRails, stableCategoryOrder } from "../shared/interface";
+import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 
 type Tab = "home" | "deals" | "nearby" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -75,51 +75,66 @@ export function Countdown({ expiresAt }: { expiresAt?: string }) {
   return <span aria-label={`Ends in ${text}`}>⏳ Ends in {text}</span>;
 }
 
-/** Horizontal rail with visible scroll arrows + edge fade, so clipped
- *  chips/tiles read as scrollable instead of cut off. Arrows appear only
- *  on the side that can still scroll. */
+/** Horizontal rail: arrows live in reserved gutters (never over content),
+ *  clicks land exactly on item boundaries, edge fades + a progress thumb
+ *  show how much more there is and where you are. */
 function ScrollRail({ className, ariaLabel, children }: {
   className: string; ariaLabel: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [canLeft, setCanLeft] = useState(false);
-  const [canRight, setCanRight] = useState(false);
+  const [pos, setPos] = useState({ canLeft: false, canRight: false,
+    thumbWidthPct: 100, thumbLeftPct: 0, scrollable: false });
   const update = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    setCanLeft(el.scrollLeft > 4);
-    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    const progress = railProgress(el.scrollLeft, el.clientWidth, el.scrollWidth);
+    setPos({
+      canLeft: el.scrollLeft > 4,
+      canRight: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+      ...progress,
+    });
   }, []);
   useEffect(() => {
     update();
+    const el = ref.current;
+    const ro = typeof ResizeObserver !== "undefined" && el
+      ? new ResizeObserver(update) : null;
+    if (el && ro) { ro.observe(el); [...el.children].forEach((c) => ro.observe(c)); }
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    return () => { ro?.disconnect(); window.removeEventListener("resize", update); };
   });
   const nudge = (dir: 1 | -1) => {
     const el = ref.current;
     if (!el) return;
-    const item = el.firstElementChild as HTMLElement | null;
-    const gap = parseFloat(getComputedStyle(el).columnGap || "12") || 12;
-    const itemStep = item ? item.offsetWidth + gap : 240;
-    // One deal card / about two small tiles per click — never a 5-card jump.
-    const step = Math.min(el.clientWidth * 0.55, Math.max(itemStep, Math.min(260, itemStep * 2)));
-    el.scrollBy({
-      left: dir * step,
+    const padLeft = parseFloat(getComputedStyle(el).paddingLeft || "0") || 0;
+    const elRect = el.getBoundingClientRect();
+    const itemOffsets = [...el.children].map((child) =>
+      (child as HTMLElement).getBoundingClientRect().left - elRect.left
+      + el.scrollLeft - padLeft);
+    el.scrollTo({
+      left: railTargetOffset({
+        itemOffsets, current: el.scrollLeft, viewport: el.clientWidth,
+        maxScroll: el.scrollWidth - el.clientWidth, direction: dir,
+      }),
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
   };
+  const wrapClass = "sg-rail-wrap"
+    + (pos.canLeft ? " can-left" : "") + (pos.canRight ? " can-right" : "");
   return (
-    <div className="sg-rail-wrap">
-      {canLeft && (
-        <button type="button" className="sg-rail-arrow left" aria-label={`Scroll ${ariaLabel} left`}
-          onClick={() => nudge(-1)}>‹</button>
-      )}
-      <div ref={ref} className={className} aria-label={ariaLabel} onScroll={update}>
+    <div className={wrapClass}>
+      <button type="button" className="sg-rail-arrow left" disabled={!pos.canLeft}
+        aria-label={`Scroll ${ariaLabel} left`} onClick={() => nudge(-1)}>‹</button>
+      <div ref={ref} className={`${className} sg-rail-track`} aria-label={ariaLabel}
+        onScroll={update}>
         {children}
       </div>
-      {canRight && (
-        <button type="button" className="sg-rail-arrow right" aria-label={`Scroll ${ariaLabel} right`}
-          onClick={() => nudge(1)}>›</button>
+      <button type="button" className="sg-rail-arrow right" disabled={!pos.canRight}
+        aria-label={`Scroll ${ariaLabel} right`} onClick={() => nudge(1)}>›</button>
+      {pos.scrollable && (
+        <div className="sg-rail-progress" aria-hidden>
+          <span style={{ width: `${pos.thumbWidthPct}%`, left: `${pos.thumbLeftPct}%` }} />
+        </div>
       )}
     </div>
   );
@@ -383,7 +398,7 @@ export default function App() {
           {tab === "deals" && (
             <section className="sg-deals-head" aria-label="All deals">
               <div>
-                <h1>{category !== "all"
+                <h1 className="sg-page-title">{category !== "all"
                   ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
                   : "All deals"}</h1>
                 <p>{result === null ? "Loading live deals…"
@@ -482,18 +497,22 @@ export default function App() {
           </div>
           <ScrollRail className="sg-cat-tiles" ariaLabel="Categories">
             {(apiCats.length
-              ? [{ slug: "all", label: "All", icon: "🎟️" },
+              ? [{ slug: "all", label: "All", icon: "🎟️", dealCount: result?.totalLive ?? 0 },
                  ...stableCategoryOrder(apiCats.filter((c) => !c.parentId), CATEGORIES.map((c) => c.slug))
-                   .map((c) => ({ slug: c.slug, label: c.name, icon: c.icon ?? "🎟️" }))]
-              : CATEGORIES).map((c) => (
+                   .map((c) => ({ slug: c.slug, label: c.name, icon: c.icon ?? "🎟️",
+                     dealCount: c.dealCount ?? 0 }))]
+              : CATEGORIES.map((c) => ({ ...c, dealCount: -1 }))).map((c) => (
               <button
                 key={c.slug}
-                className={category === c.slug ? "sg-cat-tile active" : "sg-cat-tile"}
+                className={"sg-cat-tile" + (category === c.slug ? " active" : "")
+                  + (c.dealCount === 0 ? " is-empty" : "")}
                 onClick={() => setCategory(c.slug)}
                 aria-pressed={category === c.slug}
+                aria-label={c.dealCount === 0 ? `${c.label} — coming soon` : c.label}
               >
                 <span className="sg-cat-icon" aria-hidden>{c.icon}</span>
                 {c.label}
+                {c.dealCount === 0 && <small className="sg-cat-soon">Coming soon</small>}
               </button>
             ))}
           </ScrollRail>
@@ -550,9 +569,11 @@ export default function App() {
           <section aria-label="Deals" id="sg-deals">
             <div className="sg-section-head">
               <div>
-                <h2 className="sg-section-title">{category !== "all"
-                  ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
-                  : tab === "home" ? "Today's best steals" : "All deals"}</h2>
+                <h2 className="sg-section-title">{tab === "deals"
+                  ? "Live offers"
+                  : category !== "all"
+                    ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
+                    : "Today's best steals"}</h2>
                 <p className="sg-section-sub">{result === null ? "Loading live deals…"
                   : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}
                   {category !== "all" && <> · <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button></>}</p>

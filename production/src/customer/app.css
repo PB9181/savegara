@@ -781,7 +781,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-eyebrow i { background: var(--sg-teal); box-shadow: 0 0 0 2px rgba(214,184,120,.75); }
 .sg-trust-chips span { border-color: rgba(214,184,120,.5); }
 .sg-search:focus-within { box-shadow: 0 0 0 3px rgba(214,184,120,.55), 0 14px 30px rgba(16,46,69,.28); }
-.sg-section-title::after {
+.sg-section-title::after, .sg-page-title::after {
   content: ""; display: block; width: 44px; height: 3px; margin-top: 8px;
   border-radius: var(--sg-radius-pill); background: var(--sg-gold);
 }
@@ -806,3 +806,85 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-footer { border-top: 3px solid var(--sg-gold); }
 .sg-footer-trust span { border-color: rgba(214,184,120,.55); }
 .sg-scratch-prize { border-color: var(--sg-gold); }
+
+/* ---------- champagne check fixes (27 Dec 2026) ---------- */
+/* Carousels: mandatory snap to item boundaries, arrows in reserved
+   44px+ gutters (never over content), conditional edge fades and a
+   progress thumb for position feedback. */
+.sg-rail-wrap { padding-inline: 56px; padding-bottom: 14px; }
+.sg-rail-arrow { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.sg-rail-arrow:disabled { opacity: .32; cursor: default; box-shadow: none; }
+.sg-rail-arrow:disabled:hover { background: #fff; color: var(--sg-navy);
+  border-color: var(--sg-border); }
+.sg-chip-rail, .sg-cat-tiles, .sg-deal-rail {
+  scroll-snap-type: x mandatory; scroll-padding-inline: 4px; mask-image: none; }
+.sg-chip, .sg-cat-tile, .sg-deal-rail > * {
+  scroll-snap-align: start; scroll-snap-stop: normal; }
+.sg-rail-wrap.can-right .sg-rail-track {
+  mask-image: linear-gradient(to right, black calc(100% - 44px), transparent); }
+.sg-rail-wrap.can-left .sg-rail-track {
+  mask-image: linear-gradient(to right, transparent, black 44px); }
+.sg-rail-wrap.can-left.can-right .sg-rail-track {
+  mask-image: linear-gradient(to right, transparent, black 44px,
+    black calc(100% - 44px), transparent); }
+.sg-rail-progress { position: absolute; left: 56px; right: 56px; bottom: 2px;
+  height: 4px; border-radius: var(--sg-radius-pill);
+  background: rgba(23,59,87,.14); overflow: hidden; }
+.sg-rail-progress span { position: absolute; top: 0; height: 100%;
+  border-radius: var(--sg-radius-pill); background: var(--sg-navy);
+  box-shadow: inset 0 0 0 1px rgba(214,184,120,.8);
+  transition: left .18s ease, width .18s ease; }
+@media (max-width: 640px) {
+  .sg-rail-wrap { padding-inline: 52px; }
+  .sg-rail-progress { left: 52px; right: 52px; }
+  .sg-rail-arrow { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-rail-progress span { transition: none; }
+  .sg-reveal { opacity: 1; transform: none; transition: none; }
+  .sg-hero-card, .sg-skeleton { animation: none; }
+}
+
+/* View All pages carry the same champagne system as home. */
+.sg-page-title { margin: 0; font-size: clamp(30px, 4vw, 42px);
+  letter-spacing: -.03em; color: var(--sg-navy); font-weight: 800; }
+.sg-categories-page { border-top: 3px solid rgba(214,184,120,.9); }
+.sg-deals-head .sg-page-title::after { margin-top: 10px; }
+
+/* Icon contrast: pale emoji (white tooth, cutlery, plate) sit on deep
+   navy tiles, where they read clearly in rail, grid and collections. */
+.sg-cat-tile .sg-cat-icon, .sg-cat-card .sg-cat-icon,
+.sg-collection::after {
+  background: var(--sg-navy); filter: none;
+  box-shadow: inset 0 0 0 1.5px rgba(214,184,120,.65); }
+.sg-cat-tile.active .sg-cat-icon { background: rgba(247,245,239,.18); }
+.sg-collection.c4::after { background: rgba(247,245,239,.16); }
+
+/* Selected state never relies on the thin gold line alone: navy fill,
+   bold label and a visible check badge on category tiles. */
+.sg-cat-tile { position: relative; }
+.sg-cat-tile.active { border: 2px solid rgba(214,184,120,.95); font-weight: 850; }
+.sg-cat-tile.active::after { content: "✓"; position: absolute; top: 8px; right: 8px;
+  width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: #fff; color: var(--sg-navy); font-size: 13px; font-weight: 900;
+  border: 2px solid rgba(214,184,120,.95); }
+.sg-chip.active { border: 2px solid rgba(214,184,120,.95); font-weight: 850; }
+
+/* Collections: one navy/gold system, no orange/teal top borders. */
+.sg-collection.c1, .sg-collection.c3 { border-top-color: rgba(214,184,120,.95); }
+.sg-collection.c2 { border-top-color: var(--sg-navy); }
+.sg-collection.c4 { border-top-color: rgba(214,184,120,.95); }
+
+/* Zero-deal categories are de-emphasised, live ones carry the gold edge. */
+.sg-cat-card.is-live { border-top: 3px solid rgba(214,184,120,.9); }
+.sg-cat-card.is-empty, .sg-cat-tile.is-empty { opacity: .62; }
+.sg-cat-card.is-empty .sg-cat-icon, .sg-cat-tile.is-empty .sg-cat-icon {
+  filter: grayscale(.55); }
+.sg-cat-card.is-empty:hover, .sg-cat-tile.is-empty:hover { opacity: .85; }
+.sg-cat-live { color: var(--sg-teal-dark); font-weight: 800; }
+.sg-cat-soon { color: var(--sg-text-muted); font-weight: 750;
+  letter-spacing: .04em; text-transform: uppercase; font-size: 11px; }
+.sg-cat-tile .sg-cat-soon { margin-top: -4px; }
+
+/* Categories loading: skeleton grid matching the final layout. */
+.sg-cat-skeleton { min-height: 148px; border-radius: 16px; }
