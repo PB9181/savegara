@@ -191,3 +191,21 @@ platform-funded, decline auto-refunds), webhook delivery with HMAC
 signature + retry/backoff + manual retry, claim emails via Resend
 (vendor + customer on new/accepted/declined/redeemed), push honest
 placeholder (501, not connected — no fake subscriptions). Tests 22/22.
+
+Upgrade — nearby/categories/marketplace (27 Dec 2026, **migration
+`008-nearby-categories-upgrade.sql` required — run in D1 Studio before/with
+deploy**): GPS nearby search (1/3/5/10/25 miles or km/custom, preset areas
+for searching elsewhere, schematic pin map + directions links, distances;
+coordinates never stored; vendors set branch lat/lng in Business → Branches),
+admin dynamic categories (Nexus Categories & Roles tab: add/edit/deactivate/
+delete, icons/images, subcategories with parent roll-up, multi-category
+offers), discount/savings/popularity sorting + Biggest discounts + Flash
+deals + Recommended rails on Home, wishlist/QR vouchers/countdowns/verified
+reviews (existing), referral rewards (both +100 points on first redemption),
+customer order cancel + Nexus refund queue/mark-refunded, Nexus team roles
+(super/platform/vendor-manager/finance/support with guards), analytics
+revenue + popular deals, mobile bottom nav Home/Nearby/Categories/My
+Deals/Profile. Honest gaps unchanged: push + SMS providers not connected,
+automatic checkout/refunds await merchant approval (manual verification +
+recorded manual refund), no geocoding provider (presets + GPS + area text),
+map is schematic pins + external directions (no tile provider). Tests 23/23.
