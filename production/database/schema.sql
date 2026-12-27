@@ -374,9 +374,18 @@ CREATE TABLE activity_events (
   entity_kind TEXT,
   entity_id   TEXT,
   summary     TEXT,
-  created_at  TEXT NOT NULL
+  created_at  TEXT NOT NULL,
+  priority    TEXT NOT NULL DEFAULT 'routine', -- critical/important/routine/noise
+  category    TEXT NOT NULL DEFAULT 'system',  -- exceptions/money/vendors/bookings/security/customers/system
+  vendor_id   TEXT,                       -- company attribution for filter/group
+  expires_at  TEXT,                       -- auto-archive time (NULL = critical, never)
+  archived_at TEXT,
+  archived_by TEXT                        -- nexus user id or 'auto'
 );
 CREATE INDEX idx_activity_created ON activity_events(created_at);
+CREATE INDEX idx_activity_live ON activity_events(archived_at, priority, created_at);
+CREATE INDEX idx_activity_vendor ON activity_events(vendor_id, archived_at, created_at);
+CREATE INDEX idx_activity_kind ON activity_events(event_kind, created_at);
 
 -- ------------------------------------------------------------ contracts
 CREATE TABLE contracts (
