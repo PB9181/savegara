@@ -167,14 +167,29 @@ export default function App() {
   return (
     <main className="sg-shell">
       <header className="sg-header">
-        <button className="sg-logo" onClick={() => setTab("home")}>
-          <span className="sg-logo-mark">S</span> SaveGara
-        </button>
-        <nav className="sg-header-links">
-          <button onClick={goVendor}>Vendor Portal</button>
-          <button onClick={goNexus}>Nexus Admin</button>
-          <button onClick={() => setTab("profile")}>{user ? user.name.split(" ")[0] : "Sign in"}</button>
-        </nav>
+        <div className="sg-utility-bar">
+          <div>
+            <span>📍 <b>Kathmandu Valley</b> · Nepal's deals marketplace</span>
+            <span className="sg-utility-right">✓ Verified redemption · ✓ Purchase Guarantee · No subscription for normal deals</span>
+          </div>
+        </div>
+        <div className="sg-header-inner">
+          <button className="sg-logo" onClick={() => setTab("home")} aria-label="SaveGara home">
+            <span className="sg-logo-mark">S</span>
+            <span>Save<em>Gara</em><small>Save gara · Nepal</small></span>
+          </button>
+          <nav className="sg-main-nav" aria-label="Main">
+            {([["home", "Home"], ["deals", "Deals"], ["rewards", "Rewards & Plus"], ["wallet", "Wallet"]] as [Tab, string][]).map(([id, label]) => (
+              <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}
+                aria-current={tab === id ? "page" : undefined}>{label}</button>
+            ))}
+          </nav>
+          <nav className="sg-header-links">
+            <button className="sg-vendor-cta" onClick={goVendor}>Sell on SaveGara</button>
+            <button className="sg-nexus-link" onClick={goNexus}>Nexus Admin</button>
+            <button className="sg-signin-cta" onClick={() => setTab("profile")}>{user ? user.name.split(" ")[0] : "Sign in"}</button>
+          </nav>
+        </div>
       </header>
 
       {comingSoonGate ? (
@@ -206,24 +221,51 @@ export default function App() {
       {(tab === "home" || tab === "deals") && (
         <>
           <section className="sg-hero">
-            <h1>Save gara!</h1>
-            <p>
-              Empty chairs, quiet tables and unsold slots — filled today, for
-              less. Kathmandu Valley first.
-            </p>
-            <label className="sg-search">
-              <span aria-hidden>🔍</span>
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search dental, spa, food, stays…"
-                aria-label="Search deals"
-              />
-            </label>
-            <div className="sg-trust-chips">
-              <span>✓ Verified redemption</span>
-              <span>✓ Purchase Guarantee</span>
-              <span>✓ Bookable slots</span>
+            <div className="sg-hero-inner">
+              <div>
+                <p className="sg-eyebrow"><i aria-hidden /> Live in Kathmandu Valley</p>
+                <h1>Great days out,<br /><span className="sg-hero-accent">for less. Save gara!</span></h1>
+                <p className="sg-hero-sub">
+                  Empty chairs, quiet tables and unsold slots — filled today,
+                  for less. Dental, health, food, spa, stays and more, with
+                  verified codes and a Purchase Guarantee.
+                </p>
+                <label className="sg-search">
+                  <span aria-hidden>🔍</span>
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search dental, spa, food, stays…"
+                    aria-label="Search deals"
+                  />
+                  <button type="button" onClick={() => document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" })}>
+                    Search
+                  </button>
+                </label>
+                <div className="sg-trust-chips">
+                  <span>✓ Verified redemption</span>
+                  <span>✓ Purchase Guarantee</span>
+                  <span>✓ Bookable slots</span>
+                  <span>✓ Pay at venue</span>
+                </div>
+              </div>
+              <div className="sg-hero-visual" aria-hidden>
+                <div className="sg-hero-card">
+                  <small>Today on SaveGara</small>
+                  <strong>{deals.length > 0 ? `${deals.length} live deal${deals.length === 1 ? "" : "s"}` : "New deals landing"}</strong>
+                  <p>Real vendor offers with quantity &amp; slots dropping in real time.</p>
+                </div>
+                <div className="sg-hero-card">
+                  <small>How saving works</small>
+                  <strong className="sg-hero-save">Grab → Wallet code → Save</strong>
+                  <p>Show your code or QR at the venue. Accepted means entitled.</p>
+                </div>
+                <div className="sg-hero-card">
+                  <small>SaveGara Plus</small>
+                  <strong>Deals sabai bhanda agadi ⭐</strong>
+                  <p>Members claim early. Normal deals never need a subscription.</p>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -251,18 +293,53 @@ export default function App() {
             </button>
           </div>
 
-          <div className="sg-chip-rail" aria-label="Categories">
+          <div className="sg-cat-tiles" aria-label="Categories">
             {CATEGORIES.map((c) => (
               <button
                 key={c.slug}
                 ref={category === c.slug ? (el) => el?.scrollIntoView({ inline: "center", block: "nearest" }) : undefined}
-                className={category === c.slug ? "sg-chip active" : "sg-chip"}
+                className={category === c.slug ? "sg-cat-tile active" : "sg-cat-tile"}
                 onClick={() => setCategory(c.slug)}
+                aria-pressed={category === c.slug}
               >
-                {c.icon} {c.label}
+                <span className="sg-cat-icon" aria-hidden>{c.icon}</span>
+                {c.label}
               </button>
             ))}
           </div>
+
+          {tab === "home" && (
+            <section aria-label="Curated collections">
+              <div className="sg-section-head">
+                <div>
+                  <h2 className="sg-section-title">Collections for today</h2>
+                  <p className="sg-section-sub">Curated ways in — tap one and the deals below follow.</p>
+                </div>
+              </div>
+              <div className="sg-collections">
+                <button className="sg-collection c1" data-icon="⏳"
+                  onClick={() => { setSort("ending"); setCategory("all"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
+                  <small>Last-minute</small><strong>Ending soon</strong>
+                  <span>Unsold slots &amp; quiet tables, today only</span>
+                </button>
+                <button className="sg-collection c2" data-icon="🦷"
+                  onClick={() => { setCategory("dental"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
+                  <small>Big-ticket saving</small><strong>Dental &amp; health</strong>
+                  <span>Checkups and treatments for less</span>
+                </button>
+                <button className="sg-collection c3" data-icon="🍽️"
+                  onClick={() => { setCategory("food"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
+                  <small>Eat well</small><strong>Food &amp; drink</strong>
+                  <span>Tables worth booking tonight</span>
+                </button>
+                <button className="sg-collection c4" data-icon="⭐"
+                  onClick={() => setTab("rewards")}>
+                  <small>Members first</small><strong>Plus early access</strong>
+                  <span>Claim before everyone else</span>
+                </button>
+              </div>
+            </section>
+          )}
 
           <div className="sg-filter-grid" aria-label="More filters">
             <label>Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
@@ -279,11 +356,13 @@ export default function App() {
               <button className="sg-btn-ghost" onClick={() => { setArea(""); setMaxPrice(""); setMinDiscount(""); setPaymentMode(""); setBookableOnly(false); setEndingHours(""); }}>Clear filters</button>}
           </div>
 
-          <section aria-label="Deals">
-            <h2 className="sg-section-title">
-              {tab === "home" ? "Today's best steals" : "All deals"}
-              <span className="sg-muted"> · {deals.length} found</span>
-            </h2>
+          <section aria-label="Deals" id="sg-deals">
+            <div className="sg-section-head">
+              <div>
+                <h2 className="sg-section-title">{tab === "home" ? "Today's best steals" : "All deals"}</h2>
+                <p className="sg-section-sub">{deals.length} live offer{deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab</p>
+              </div>
+            </div>
             {result === null ? (
               <p className="sg-empty">Loading deals…</p>
             ) : deals.length === 0 ? (
@@ -326,8 +405,8 @@ export default function App() {
             </ol>
           </section>
 
-          <section className="sg-panel">
-            <h2>SaveGara Plus</h2>
+          <section className="sg-plus-band">
+            <h2>⭐ SaveGara Plus</h2>
             <p>
               Deals sabai bhanda agadi — members get early access, member-only
               deals and a show-&amp;-save QR card. NPR 299/month or
@@ -446,11 +525,55 @@ export default function App() {
 
       </>)}
       <footer className="sg-footer">
-        <p>© SaveGara · savegara.com · Kathmandu Valley first</p>
-        <nav>
-          <button onClick={goVendor}>Sell on SaveGara</button>
-          <button onClick={() => setTab("profile")}>Help &amp; privacy</button>
-        </nav>
+        <div className="sg-footer-inner">
+          <div className="sg-footer-grid">
+            <div>
+              <button className="sg-logo" onClick={() => setTab("home")} aria-label="SaveGara home">
+                <span className="sg-logo-mark">S</span>
+                <span>Save<em>Gara</em></span>
+              </button>
+              <p>Nepal's deals &amp; coupons marketplace. Empty chairs, quiet tables
+                and unsold slots — filled today, for less. Kathmandu Valley first.</p>
+              <div className="sg-footer-trust">
+                <span>✓ Verified redemption</span>
+                <span>✓ Purchase Guarantee</span>
+                <span>✓ Bookable slots</span>
+              </div>
+            </div>
+            <div>
+              <h3>Discover</h3>
+              <nav>
+                <button onClick={() => setTab("deals")}>All deals</button>
+                <button onClick={() => { setCategory("dental"); setTab("deals"); }}>Dental</button>
+                <button onClick={() => { setCategory("food"); setTab("deals"); }}>Food &amp; Drink</button>
+                <button onClick={() => { setCategory("spa"); setTab("deals"); }}>Spa &amp; Wellness</button>
+                <button onClick={() => setTab("rewards")}>Rewards &amp; Plus</button>
+              </nav>
+            </div>
+            <div>
+              <h3>For business</h3>
+              <nav>
+                <button onClick={goVendor}>Sell on SaveGara</button>
+                <button onClick={goVendor}>Vendor Portal</button>
+                <button onClick={goNexus}>Nexus Admin</button>
+                <button onClick={() => setTab("wallet")}>My Wallet</button>
+                <button onClick={() => setTab("profile")}>Help &amp; privacy</button>
+              </nav>
+            </div>
+            <div>
+              <h3>Never miss a steal</h3>
+              <p>Set keyword &amp; price alerts in your account and we will surface
+                matching deals — no spam, normal deals never need a subscription.</p>
+              <div className="sg-footer-alerts">
+                <button onClick={() => setTab("profile")}>Set deal alerts</button>
+              </div>
+            </div>
+          </div>
+          <div className="sg-footer-base">
+            <span>© SaveGara · savegara.com · Kathmandu Valley first</span>
+            <span>Save gara! 🇳🇵</span>
+          </div>
+        </div>
       </footer>
 
       {selected && !comingSoonGate && (
@@ -516,9 +639,9 @@ function DealCard({
       </div>
       <div className="sg-deal-body">
         <h3>{deal.title}</h3>
-        <p className="sg-muted">
-          {deal.vendorName} · {deal.area}
-          {deal.rating ? ` · ★ ${deal.rating} (${deal.reviewCount ?? 0})` : ""}
+        <p className="sg-deal-vendor">
+          {deal.vendorName}{deal.area ? ` · 📍 ${deal.area}` : ""}
+          {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0})</> : ""}
         </p>
         <p className="sg-price-row">
           <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
@@ -527,8 +650,8 @@ function DealCard({
             {" "}You save {formatNpr(deal.normalPricePaisa - deal.dealPricePaisa)}
           </span>
         </p>
-        <p className="sg-muted">
-          {deal.quantityLeft} left{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
+        <p className="sg-deal-meta">
+          <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{deal.quantityLeft} left</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
           {deal.paymentMode === "pay_at_venue"
             ? " · Pay at venue"
             : deal.paymentMode === "token"
