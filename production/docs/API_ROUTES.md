@@ -379,3 +379,22 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   at venue), `payoutDestination` with next action, 4-step `flow`, ledger
   with deal/code/method/reference. Money = only cash through SaveGara;
   Sales = total revenue incl. venue cash.
+
+## Nexus invoicing — LIVE (migration 017)
+- 🛡 `GET/PUT /nexus/invoice-profile` — legal name/address/PAN-VAT,
+  VAT-registered flag (13% Nepal VAT only when true; PAN-only = 0%),
+  bank/eSewa/Khalti/FonePay payment details
+- 🛡 `GET /nexus/invoices?q=&status=` — CRM register + summary
+  (invoiced/VAT/received/outstanding/overdue/credited)
+- 🛡 `POST /nexus/invoices` — draft or issue; vendor by SG-V number/name,
+  lines qty/unit/price/discount/VAT, fiscal-year sequence SG-INV-2083/84-0001
+- 🛡 `GET/PATCH /nexus/invoices/:id` — PATCH draft only; issued = immutable
+- 🛡 `POST /nexus/invoices/:id/issue` · `/send` (Resend email + PDF attached)
+- 🛡 `GET /nexus/invoices/:id/pdf` — instant A4 invoice PDF
+- 🛡 `POST /nexus/invoices/:id/payments` — partial/full received, method/ref
+- 🛡 `POST /nexus/invoices/:id/credit-notes` — SG-CN sequence, VAT reversal
+- 🛡 `POST /nexus/invoices/:id/void` — unpaid/uncredited only, reason required
+- 🛡 `GET /nexus/export/invoices.csv`
+- 🏪 `GET /vendor/invoices` · `GET /vendor/invoices/:id/pdf` — own issued only
+- See `docs/INVOICING_NEPAL_AND_SWEDEN.md` for Nepal VAT/PAN/IRD notes and
+  Swedish faktura requirements from the uploaded Fewa/Rara example.
