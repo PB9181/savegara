@@ -416,10 +416,11 @@ describe("R2 direct offer photo upload", () => {
       expect(r.status).toBe(404);
     }
 
-    // Replace with WebP: old object deleted; edit-form PATCH round-trips /media URL
+    // Gallery appends (parity batch 2): WebP becomes photo #2, PNG kept
     const up2 = await upload(db, media, vToken, offerId, WEBP, "spa.webp", "image/webp");
     expect(up2.status).toBe(201); expect(up2.json.photoUrl).toMatch(/\.webp$/);
-    expect(media.objects.size).toBe(1);
+    expect(up2.json.photoUrls).toHaveLength(2);
+    expect(media.objects.size).toBe(2);
     const patch = await req(`/api/v1/vendor/offers/${offerId}`, {
       db, method: "PATCH", token: vToken, body: { photoUrl: up2.json.photoUrl, publish: true } });
     expect(patch.status).toBe(200);
@@ -1302,4 +1303,143 @@ describe("Self-service password reset by email (Resend)", () => {
     expect(vNotes.json.notifications.some((n: any) => n.kind === "payout_paid")).toBe(true);
   });
 
+});
+
+describe("Parity batch 2: copywriter, gallery/video, price proof, documents/hours/payout, CSV, SEO", () => {
+  it("full batch2 flow with honest limits", async () => {
+    const db = makeD1(); const media = makeR2();
+    const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST",
+      body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
+    const vToken = vendor.json.token;
+    const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
+      body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
+    const nToken = nexus.json.token;
+    const vendorId = vendor.json.vendor.id;
+
+    // Copywriter: template, labelled not-AI, uses only typed facts
+    const copy = await req("/api/v1/vendor/copywriter", { db, method: "POST", token: vToken, body: {
+      title: "Full Body Massage", normalPricePaisa: 450000, dealPricePaisa: 350000,
+      inclusions: "60 minutes, towel and tea", language: "roman_np" } });
+    expect(copy.status).toBe(200);
+    expect(copy.json.engine).toBe("template"); expect(copy.json.aiModel).toBe(false);
+    expect(copy.json.discountPct).toBe(22);
+    expect(copy.json.variants.length).toBeGreaterThanOrEqual(2);
+    expect(copy.json.honestNote).toContain("not an AI model");
+    expect((await req("/api/v1/vendor/copywriter", { db, method: "POST", body: { title: "No auth offer" } })).status).toBe(401);
+
+    // Multi-photo + video offer; bad video refused
+    const badVideo = await req("/api/v1/vendor/offers", { db, method: "POST", token: vToken, body: {
+      title: "Bad Video Deal", normalPricePaisa: 200000, dealPricePaisa: 100000, quantityTotal: 5,
+      paymentMode: "pay_at_venue", termsInclusions: "Included items listed",
+      redemptionMethod: "Show code", videoUrl: "https://evil.example/movie.mov" } });
+    expect(badVideo.status).toBe(422);
+    const offer = await req("/api/v1/vendor/offers", { db, method: "POST", token: vToken, body: {
+      title: "Gallery Massage", normalPricePaisa: 450000, dealPricePaisa: 350000, quantityTotal: 10,
+      paymentMode: "pay_at_venue", publish: true,
+      termsInclusions: "60 minutes, towel and tea", redemptionMethod: "Show Wallet code",
+      photoUrls: ["https://example.com/a.jpg", "https://example.com/b.jpg", "https://example.com/a.jpg"],
+      videoUrl: "https://youtube.com/watch?v=abc123XYZ" } });
+    expect(offer.status).toBe(201);
+    const dealId = offer.json.offer.id;
+    let detail = await req(`/api/v1/deals/${dealId}`, { db });
+    expect(detail.json.deal.photoUrls).toEqual(["https://example.com/a.jpg", "https://example.com/b.jpg"]);
+    expect(detail.json.deal.videoUrl).toContain("youtube.com");
+    expect(detail.json.deal.priceProof.status).toBe("none");
+
+    // Price proof: attest -> Nexus queue -> verify -> badge; price change resets
+    const attest = await req(`/api/v1/vendor/offers/${dealId}/price-proof`, { db, method: "POST", token: vToken, body: {
+      attested: true, signerName: "Demo Owner", source: "menu", evidenceUrl: "https://example.com/menu.jpg" } });
+    expect(attest.json.priceProof.status).toBe("attested");
+    const queue = await req("/api/v1/nexus/price-proof", { db, token: nToken });
+    expect(queue.json.items.some((i: any) => i.dealId === dealId && i.status === "attested")).toBe(true);
+    const verify = await req(`/api/v1/nexus/deals/${dealId}/price-proof/verify`, { db, method: "POST", token: nToken,
+      body: { decision: "verified" } });
+    expect(verify.json.decision).toBe("verified");
+    detail = await req(`/api/v1/deals/${dealId}`, { db });
+    expect(detail.json.deal.priceProof.status).toBe("verified");
+    await req(`/api/v1/vendor/offers/${dealId}`, { db, method: "PATCH", token: vToken,
+      body: { normalPricePaisa: 500000 } });
+    detail = await req(`/api/v1/deals/${dealId}`, { db });
+    expect(detail.json.deal.priceProof.status).toBe("none");
+
+    // Hours/PAN save; payout refused without encryption secret (nothing stored)
+    const noKey = await req("/api/v1/vendor/profile-details", { db, method: "PATCH", token: vToken, body: {
+      panOrRegistration: "301234567",
+      openingHours: { mon: { open: "09:00", close: "21:00" }, sat: { closed: true } },
+      holidays: ["Dashain — closed 3 days"],
+      payoutMethod: "bank", payoutAccountName: "Demo Spa", payoutDetails: "01234567890123" } });
+    expect(noKey.status).toBe(503);
+    expect(noKey.json.error).toBe("payout_encryption_not_configured");
+    let me = await req("/api/v1/vendor/me", { db, token: vToken });
+    expect(me.json.vendor.payout.configured).toBe(false);
+
+    // With secret: encrypted at rest, masked in portal, Nexus decrypts audited
+    const KEY = { PAYOUT_ENCRYPTION_KEY: "test-payout-key-that-is-long-enough-123456" };
+    const saved = await req("/api/v1/vendor/profile-details", { db, method: "PATCH", token: vToken, env: KEY, body: {
+      panOrRegistration: "301234567",
+      openingHours: { mon: { open: "09:00", close: "21:00" }, sat: { closed: true } },
+      holidays: ["Dashain — closed 3 days"],
+      payoutMethod: "bank", payoutAccountName: "Demo Spa", payoutDetails: "01234567890123" } });
+    expect(saved.status).toBe(200);
+    expect(saved.json.payout.masked).toBe("****0123");
+    const stored = (db as any).raw.prepare("SELECT payout_details_encrypted FROM vendors WHERE id=?").get(vendorId);
+    expect(stored.payout_details_encrypted).toMatch(/^aesgcm:/);
+    expect(stored.payout_details_encrypted).not.toContain("01234567890123");
+    me = await req("/api/v1/vendor/me", { db, token: vToken });
+    expect(me.json.vendor.openingHours.mon.open).toBe("09:00");
+    expect(me.json.vendor.payout.masked).toBe("****0123");
+    expect(JSON.stringify(me.json)).not.toContain("01234567890123");
+    detail = await req(`/api/v1/deals/${dealId}`, { db });
+    expect(detail.json.deal.openingHours.mon.close).toBe("21:00");
+    const full = await req(`/api/v1/nexus/vendors/${vendorId}/payout-details`, { db, token: nToken, env: KEY });
+    expect(full.json.details).toBe("01234567890123");
+    const vendorList = await req("/api/v1/nexus/vendors", { db, token: nToken });
+    expect(JSON.stringify(vendorList.json)).not.toContain("01234567890123");
+
+    // Documents: upload PDF, private download, Nexus verify, stranger blocked
+    const pdf = new TextEncoder().encode("%PDF-1.4 fake registration");
+    const form = new FormData();
+    form.append("kind", "registration");
+    form.append("document", new File([pdf as any], "registration.pdf", { type: "application/pdf" }));
+    const upRes = await app.request("/api/v1/vendor/documents",
+      { method: "POST", headers: { authorization: `Bearer ${vToken}` }, body: form },
+      { DB: db, APP_ENV: "test", MEDIA: media });
+    const up = { status: upRes.status, json: await upRes.json() as any };
+    expect(up.status).toBe(201); expect(up.json.document.status).toBe("submitted");
+    const docId = up.json.document.id;
+    const anon = await app.request(`/api/v1/documents/${docId}/download`, {}, { DB: db, APP_ENV: "test", MEDIA: media });
+    expect(anon.status).toBe(404);
+    const dl = await app.request(`/api/v1/documents/${docId}/download`,
+      { headers: { authorization: `Bearer ${nToken}` } }, { DB: db, APP_ENV: "test", MEDIA: media });
+    expect(dl.status).toBe(200);
+    expect(await dl.text()).toContain("%PDF-1.4");
+    const review = await req(`/api/v1/nexus/documents/${docId}/review`, { db, method: "POST", token: nToken,
+      body: { decision: "verified" } });
+    expect(review.json.decision).toBe("verified");
+    const docs = await req("/api/v1/vendor/documents", { db, token: vToken });
+    expect(docs.json.documents[0].status).toBe("verified");
+
+    // CSV exports: auth, headers, formula guard, no payout secrets
+    const csvRes = await app.request("/api/v1/vendor/export/offers.csv",
+      { headers: { authorization: `Bearer ${vToken}` } }, { DB: db, APP_ENV: "test" });
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers.get("content-type")).toContain("text/csv");
+    const csv = await csvRes.text();
+    expect(csv).toContain("Gallery Massage"); expect(csv).toContain("normal_npr");
+    const nexusCsv = await app.request("/api/v1/nexus/export/vendors.csv",
+      { headers: { authorization: `Bearer ${nToken}` } }, { DB: db, APP_ENV: "test" });
+    const nexusCsvText = await nexusCsv.text();
+    expect(nexusCsvText).toContain("****0123");
+    expect(nexusCsvText).not.toContain("01234567890123");
+    expect((await app.request("/api/v1/nexus/export/claims.csv", {}, { DB: db, APP_ENV: "test" })).status).toBe(401);
+
+    // SEO: robots + sitemap with live deal and categories
+    const robots = await app.request("/robots.txt", {}, { DB: db, APP_ENV: "test" });
+    expect(await robots.text()).toContain("Sitemap:");
+    const sitemap = await app.request("/sitemap.xml", {}, { DB: db, APP_ENV: "test" });
+    const xml = await sitemap.text();
+    expect(sitemap.headers.get("content-type")).toContain("application/xml");
+    expect(xml).toContain(`?deal=${dealId}`);
+    expect(xml).toContain("?category=dental");
+  });
 });
