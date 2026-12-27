@@ -13,7 +13,7 @@ export function QrCode({ value, size = 180, label }: { value: string; size?: num
   }, [value, size]);
   if (!src) return <p aria-label={label ?? value}>{value}</p>;
   return <img src={src} width={size} height={size} alt={label ?? `QR code for ${value}`}
-    style={{ background: "#fff", borderRadius: 12, border: "1px solid #d9e2dc" }} />;
+    style={{ background: "#fff", borderRadius: 12, border: "1px solid #E8E1D8" }} />;
 }
 
 export async function downloadPoster(opts: {
@@ -24,19 +24,19 @@ export async function downloadPoster(opts: {
   canvas.width = 1080; canvas.height = 1527; // A4 ratio
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#0b7a43"; ctx.fillRect(0, 0, canvas.width, 190);
+  ctx.fillStyle = "#51345F"; ctx.fillRect(0, 0, canvas.width, 190);
   ctx.fillStyle = "#ffffff"; ctx.font = "900 82px Arial"; ctx.textAlign = "center";
   ctx.fillText("SaveGara", 540, 122);
-  ctx.fillStyle = "#14532D"; ctx.font = "800 58px Arial";
+  ctx.fillStyle = "#51345F"; ctx.font = "800 58px Arial";
   wrap(ctx, opts.title, 540, 300, 920, 68, 3);
-  ctx.font = "600 42px Arial"; ctx.fillStyle = "#486581";
+  ctx.font = "600 42px Arial"; ctx.fillStyle = "#655E6B";
   ctx.fillText(opts.businessName, 540, 560);
-  ctx.fillStyle = "#e86a17"; ctx.font = "900 72px Arial";
+  ctx.fillStyle = "#8A6D3B"; ctx.font = "900 72px Arial";
   ctx.fillText(opts.priceText, 540, 660);
   const img = new Image();
   await new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error("QR failed")); img.src = qr; });
   ctx.drawImage(img, 180, 720, 720, 720);
-  ctx.fillStyle = "#14532D"; ctx.font = "700 44px Arial";
+  ctx.fillStyle = "#51345F"; ctx.font = "700 44px Arial";
   ctx.fillText("Scan to grab this deal", 540, 1490 - 40);
   const a = document.createElement("a");
   a.download = `savegara-poster-${opts.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`;

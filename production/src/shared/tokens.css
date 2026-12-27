@@ -1,45 +1,44 @@
 /* SaveGara design tokens — premium visual identity (27 Dec 2026).
-   Deep green #14532D dominant · cream #F7F3E8 · white #FFFFFF cards ·
-   charcoal #292E2B text · secondary #5A665E · green savings/positive ·
-   coral #D95D39 promo accents (darker coral #B94A2A where white text sits
-   on it, for WCAG AA) · champagne gold #D5B982 sparingly: dividers,
-   selected accents, hover detail (never gold body text/backgrounds).
-   Alternate cream/white sections, occasional deep-green banner. Always light. */
+   Purple #51345F dominant · ivory #F7F4F0 · white #FFFFFF cards ·
+   charcoal #29252D text · secondary #655E6B · purple savings/positive ·
+   gold #CDB47E sparingly: dividers, selected accents, hover detail and
+   the discount badge (charcoal text on gold, 7.5:1). Never gold body text.
+   Alternate ivory/white sections, occasional purple banner. Always light. */
 :root {
   color-scheme: light;
 
-  --sg-brand: #14532D;
-  --sg-brand-deep: #0E3B20;
-  --sg-bg: #F7F3E8;
+  --sg-brand: #51345F;
+  --sg-brand-deep: #3E2749;
+  --sg-bg: #F7F4F0;
   --sg-bg-soft: #FFFFFF;
   --sg-surface: #FFFFFF;
-  --sg-text: #292E2B;
-  --sg-text-muted: #5A665E;
-  --sg-teal: #17663A;
-  --sg-teal-dark: #14532D;
-  --sg-teal-soft: #E6EFE3;
-  --sg-gold: #D5B982;
-  --sg-coral: #D95D39;
-  --sg-coral-dark: #B94A2A;
-  --sg-coral-soft: #FBE9E0;
-  --sg-border: #E7E0D2;
-  --sg-footer: #14532D;
+  --sg-text: #29252D;
+  --sg-text-muted: #655E6B;
+  --sg-teal: #6B4A7A;
+  --sg-teal-dark: #51345F;
+  --sg-teal-soft: #F1EAF3;
+  --sg-gold: #CDB47E;
+  --sg-coral: #CDB47E; /* legacy alias: promo accent is gold now */
+  --sg-coral-dark: #51345F;
+  --sg-coral-soft: #F6EEDD;
+  --sg-border: #E8E1D8;
+  --sg-footer: #51345F;
 
   /* legacy aliases remapped onto the identity (no bright blue/green/orange) */
-  --sg-blue: #14532D;
-  --sg-blue-soft: #EAF0E6;
-  --sg-sky: #17663A;
-  --sg-primary: #17663A;
-  --sg-primary-dark: #14532D;
-  --sg-primary-soft: #E6EFE3;
-  --sg-accent: #D95D39;
-  --sg-accent-dark: #B94A2A;
-  --sg-accent-gold: #D5B982;
-  --sg-accent-soft: #FBE9E0;
-  --sg-danger: #B94A2A;
-  --sg-warning-bg: #FBF3EC;
-  --sg-warning-border: #E8CDBD;
-  --sg-success-bg: #E6EFE3;
+  --sg-blue: #51345F;
+  --sg-blue-soft: #F4EFF5;
+  --sg-sky: #6B4A7A;
+  --sg-primary: #6B4A7A;
+  --sg-primary-dark: #51345F;
+  --sg-primary-soft: #F1EAF3;
+  --sg-accent: #CDB47E;
+  --sg-accent-dark: #51345F;
+  --sg-accent-gold: #CDB47E;
+  --sg-accent-soft: #F6EEDD;
+  --sg-danger: #B42318;
+  --sg-warning-bg: #FBF6EC;
+  --sg-warning-border: #E4D3AC;
+  --sg-success-bg: #F1EAF3;
 
   --sg-radius-sm: 10px;
   --sg-radius-md: 14px;
@@ -48,8 +47,8 @@
 
   --sg-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
     "Noto Sans", sans-serif;
-  --sg-shadow-card: 0 1px 2px rgba(20,83,45,.05), 0 6px 18px rgba(20,83,45,.06);
-  --sg-shadow-raised: 0 4px 10px rgba(20,83,45,.08), 0 18px 38px rgba(20,83,45,.13);
+  --sg-shadow-card: 0 1px 2px rgba(81,52,95,.05), 0 6px 18px rgba(81,52,95,.06);
+  --sg-shadow-raised: 0 4px 10px rgba(81,52,95,.08), 0 18px 38px rgba(81,52,95,.13);
   --sg-container: 1240px;
   --sg-space-section: clamp(36px, 5vw, 56px);
 }

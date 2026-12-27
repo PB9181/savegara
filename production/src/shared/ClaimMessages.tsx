@@ -38,8 +38,8 @@ export function ClaimMessages({ claimId, apiBase = "/api/v1" }: { claimId: strin
       {messages.length ? messages.map((m) => (
         <p key={m.id} style={{ margin: "6px 0" }}>
           <strong>{m.senderName}:</strong> {m.body}{" "}
-          <span style={{ color: "#5A665E", fontSize: 12 }}>{new Date(m.createdAt).toLocaleString()}</span>
-        </p>)) : <p style={{ color: "#5A665E" }}>No messages yet. Numbers stay private.</p>}
+          <span style={{ color: "#655E6B", fontSize: 12 }}>{new Date(m.createdAt).toLocaleString()}</span>
+        </p>)) : <p style={{ color: "#655E6B" }}>No messages yet. Numbers stay private.</p>}
       <div style={{ display: "flex", gap: 8 }}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a message…"
           onKeyDown={(e) => { if (e.key === "Enter") void send(); }} style={{ flex: 1 }} />
