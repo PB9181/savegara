@@ -8,7 +8,7 @@ import {
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
 import { emailResetConfigured, sendPasswordResetEmail } from "./email";
-import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT } from "../shared/vendor-contract";
+import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
 
 type Vars = { session?: import("./lib").SessionUser };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -35,9 +35,12 @@ app.get("/api/v1/health", (c) => c.json({ ok: true, service: "savegara-api", env
 
 // Vendor agreement (growth-first, no binding period). Full text in
 // docs/VENDOR_AGREEMENT.md; canonical sections hashed on acceptance.
-app.get("/api/v1/vendor-contract", (c) => c.json({
+app.get("/api/v1/vendor-contract", async (c) => c.json({
   version: CONTRACT_VERSION, title: CONTRACT_TITLE,
   sections: CONTRACT_SECTIONS, summaryNp: CONTRACT_SUMMARY_NP,
+  onePage: CONTRACT_ONE_PAGE, fullClauses: CONTRACT_FULL_CLAUSES,
+  downloads: CONTRACT_DOWNLOADS,
+  contentHash: await sha256Hex(CONTRACT_CANONICAL_TEXT),
   draft: true, note: "Draft for Nepal lawyer review. No listing fee, no binding period, no exclusivity.",
 }));
 async function ensureCurrentContract(db: any) {
@@ -53,6 +56,14 @@ async function recordContractAcceptance(c: any, vendorId: string, signerName: st
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     newId("acc"), vendorId, contractId, signerName,
     await sha256Hex(CONTRACT_CANONICAL_TEXT), c.req.header("user-agent") ?? null, sessionRef, nowIso());
+  return contractAcceptance(c.env.DB, vendorId);
+}
+async function contractAcceptance(db: any, vendorId: string) {
+  const r = await first<any>(db,
+    `SELECT ca.signer_name, ca.content_hash, ca.accepted_at, ct.version
+     FROM contract_acceptances ca JOIN contracts ct ON ct.id = ca.contract_id
+     WHERE ca.vendor_id = ? AND ct.kind = ? AND ct.version = ?`, vendorId, CONTRACT_KIND, CONTRACT_VERSION);
+  return r ? { signerName: r.signer_name, contentHash: r.content_hash, acceptedAt: r.accepted_at, version: r.version } : null;
 }
 
 app.get("/api/v1/categories", async (c) => {
@@ -491,14 +502,13 @@ app.get("/api/v1/vendor/me", requireKind("vendor"), async (c) => {
   const s = c.get("session")!;
   const vendor = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id = ?", s.vendorId);
   if (!vendor) return c.json({ error: "not_found" }, 404);
-  const signed = await first<any>(c.env.DB,
-    `SELECT COUNT(*) AS n FROM contract_acceptances ca JOIN contracts ct ON ct.id = ca.contract_id
-     WHERE ca.vendor_id = ? AND ct.kind = ? AND ct.version = ?`, s.vendorId, CONTRACT_KIND, CONTRACT_VERSION);
+  const acceptance = await contractAcceptance(c.env.DB, s.vendorId!);
   return c.json({
     vendor: {
       id: vendor.id, businessName: vendor.business_name, status: vendor.status,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category,
-      contractSigned: (signed?.n ?? 0) > 0, contractVersion: CONTRACT_VERSION,
+      contractSigned: !!acceptance, contractVersion: CONTRACT_VERSION,
+      contractAcceptance: acceptance,
     },
     role: s.vendorRole,
   });
@@ -509,10 +519,10 @@ app.post("/api/v1/vendor/contract/accept", requireKind("vendor"), async (c) => {
   const s = c.get("session")!;
   const input = await body(c, z.object({ signerName: z.string().trim().min(2).max(80), contractAccepted: z.literal(true) }));
   if (isResponse(input)) return input;
-  await recordContractAcceptance(c, s.vendorId!, input.signerName, s.vendorStaffId ?? s.sessionId);
+  const acceptance = await recordContractAcceptance(c, s.vendorId!, input.signerName, s.vendorStaffId ?? s.sessionId);
   await activity(c.env.DB, "vendor", s.vendorId!, "contract_accepted", "vendor", s.vendorId!,
-    `Accepted vendor agreement ${CONTRACT_VERSION}`);
-  return c.json({ ok: true, contractSigned: true, contractVersion: CONTRACT_VERSION });
+    `Accepted vendor agreement ${CONTRACT_VERSION} by ${acceptance?.signerName ?? input.signerName}`);
+  return c.json({ ok: true, contractSigned: true, contractVersion: CONTRACT_VERSION, contractAcceptance: acceptance });
 });
 
 // Vendor offers (minimal v1: create + list, go-live checklist enforced)
@@ -801,12 +811,18 @@ app.get("/api/v1/nexus/vendors", requireKind("nexus"), async (c) => {
     `SELECT v.*, (SELECT COUNT(*) FROM deals d WHERE d.vendor_id=v.id AND d.deleted_at IS NULL) deals,
             (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id) claims,
             (SELECT COUNT(*) FROM claims cl WHERE cl.vendor_id=v.id AND cl.status='redeemed') redeemed,
-            (SELECT COUNT(*) FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version='2.0-draft') contracts
-     FROM vendors v WHERE v.deleted_at IS NULL ORDER BY v.created_at DESC`);
+            (SELECT COUNT(*) FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=?) contracts,
+            (SELECT ca.signer_name FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_signer,
+            (SELECT ca.accepted_at FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_accepted_at,
+            (SELECT ca.content_hash FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_hash
+     FROM vendors v WHERE v.deleted_at IS NULL ORDER BY v.created_at DESC`,
+    CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION);
   return c.json({ vendors: rows.map((v) => ({
     id: v.id, businessName: v.business_name, ownerName: v.owner_name, email: v.email, mobile: v.mobile,
     category: v.category, status: v.status, deals: v.deals, claims: v.claims, redeemed: v.redeemed,
-    contractSigned: v.contracts > 0, createdAt: v.created_at,
+    contractSigned: v.contracts > 0, contractVersion: CONTRACT_VERSION,
+    contractSigner: v.contract_signer ?? undefined, contractAcceptedAt: v.contract_accepted_at ?? undefined,
+    contractHash: v.contract_hash ?? undefined, createdAt: v.created_at,
   })) });
 });
 
