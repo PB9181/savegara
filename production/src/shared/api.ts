@@ -42,6 +42,10 @@ export interface Deal {
   deliveryAvailable?: boolean;
   deliveryMode?: string;
   delivery?: { areas?: string | null; prepMinutes?: number | null; freeThresholdPaisa?: number | null };
+  categories?: string[]; dealType?: string; isFlash?: boolean;
+  discountPct?: number; savingsPaisa?: number; popularity?: number;
+  latitude?: number; longitude?: number; branchAddress?: string;
+  distanceKm?: number; distanceMiles?: number; reason?: string;
 }
 
 export interface Category {
@@ -64,6 +68,12 @@ export const CATEGORIES: Category[] = [
   { slug: "salon", label: "Salon", icon: "💇" },
   { slug: "fitness", label: "Fitness", icon: "🏋️" },
   { slug: "transport", label: "Bus & Airlines", icon: "✈️" },
+  { slug: "lifestyle", label: "Lifestyle", icon: "✨" },
+  { slug: "fashion", label: "Fashion", icon: "👗" },
+  { slug: "beauty", label: "Beauty", icon: "💄" },
+  { slug: "electronics", label: "Electronics", icon: "📱" },
+  { slug: "entertainment", label: "Entertainment", icon: "🎬" },
+  { slug: "travel", label: "Travel", icon: "🧳" },
 ];
 
 export interface DealsResult {
@@ -87,7 +97,8 @@ async function getJson<T>(path: string): Promise<T> {
 export interface DealFilters {
   search?: string;
   category?: string;
-  sort?: "trending" | "discount" | "ending" | "newest" | "price_low" | "price_high" | "rating";
+  sort?: "trending" | "discount" | "ending" | "newest" | "price_low" | "price_high" | "rating" | "savings" | "popularity";
+  flashOnly?: boolean;
   maxPricePaisa?: number;
   minPricePaisa?: number;
   minDiscountPct?: number;
@@ -116,6 +127,7 @@ export async function fetchDeals(filters: DealFilters = {}): Promise<DealsResult
   if (filters.bookableOnly) q.set("bookable", "1");
   if (filters.endingWithinHours) q.set("ending_within_hours", String(filters.endingWithinHours));
   if (filters.minRating) q.set("min_rating", String(filters.minRating));
+  if (filters.flashOnly) q.set("flash", "1");
   try {
     const data = await getJson<{ deals: Deal[] }>(`/deals?${q.toString()}`);
     return { deals: data.deals ?? [], source: "api" };
@@ -216,7 +228,7 @@ export async function fetchMe(): Promise<Customer | null> {
 }
 
 export async function customerSignup(input: {
-  name: string; mobile: string; email?: string; password: string;
+  name: string; mobile: string; email?: string; password: string; referralCode?: string;
 }): Promise<Customer> {
   const data = await post<{ user: Customer }>("/auth/customer/signup", { ...input, consent: true });
   return data.user;
@@ -329,3 +341,43 @@ export interface ChatReply { reply: string; deals: ChatDeal[]; quickPrompts: str
 export const askSaveGara = (message: string) => post<ChatReply>("/chat", { message });
 export const escalateChat = (message: string, transcript?: string) =>
   post<{ ok: boolean; ticketId: string; message: string }>("/chat/escalate", { message, transcript });
+
+// ---- upgrade: dynamic categories, nearby, recommendations, referral
+export interface ApiCategory {
+  id: string; name: string; slug: string; sortOrder: number; isHero: boolean;
+  parentId: string | null; icon?: string; imageUrl?: string; description?: string;
+  isActive: boolean; dealCount?: number; children?: ApiCategory[];
+}
+export async function fetchCategories(): Promise<{ categories: ApiCategory[]; tree: ApiCategory[] }> {
+  try { return await getJson("/categories"); }
+  catch { return { categories: [], tree: [] }; }
+}
+export interface NearbyResult {
+  deals: Deal[]; radiusKm: number; unlocatedLiveDeals: number; privacy: string;
+  pins: { dealId: string; title: string; lat?: number; lng?: number; distanceKm: number }[];
+}
+export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
+  radiusKm?: number; radiusMiles?: number }): Promise<NearbyResult> {
+  const q = new URLSearchParams();
+  if (params.preset) q.set("preset", params.preset);
+  else { q.set("lat", String(params.lat)); q.set("lng", String(params.lng)); }
+  if (params.radiusMiles) q.set("radius_miles", String(params.radiusMiles));
+  else if (params.radiusKm) q.set("radius_km", String(params.radiusKm));
+  return getJson(`/deals/nearby?${q.toString()}`);
+}
+export function fetchLocationPresets() {
+  return getJson<{ presets: { id: string; label: string; lat: number; lng: number }[];
+    note: string; privacy: string }>("/locations/presets");
+}
+export async function fetchRecommendations(): Promise<{ deals: Deal[]; personalised: boolean }> {
+  try { return await getJson("/recommendations"); }
+  catch { return { deals: [], personalised: false }; }
+}
+export function fetchReferralMe() {
+  return requestJson<{ referralCode: string; pointsBalance: number; invited: number;
+    pending: number; rewarded: number; pointsEarned: number; how: string }>("/referral/me");
+}
+export function cancelClaim(claimId: string, reason?: string) {
+  return post<{ ok: boolean; refund: { status: string; amountPaisa?: number; note: string };
+    pointsReturned: number }>(`/claims/${claimId}/cancel`, { reason });
+}
