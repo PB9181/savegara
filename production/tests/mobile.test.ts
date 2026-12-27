@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 
 const css = readFileSync(new URL("../src/customer/app.css", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/customer/App.tsx", import.meta.url), "utf8");
+const upgrade = readFileSync(new URL("../src/customer/Upgrade.tsx", import.meta.url), "utf8");
+const extras = readFileSync(new URL("../src/customer/Extras.tsx", import.meta.url), "utf8");
+const rewardsFx = readFileSync(new URL("../src/customer/RewardsFx.tsx", import.meta.url), "utf8");
+const declutter = css.slice(css.indexOf("mobile declutter pass"));
 const mobile = css.slice(css.indexOf("mobile UI system"));
 
 describe("mobile UI system", () => {
@@ -53,5 +57,34 @@ describe("mobile UI system", () => {
     expect(mobile).toMatch(/\.sg-chat-label \{ display: none; \}/);
     expect(mobile).toMatch(/\.sg-filter-toggle \{ border: 1\.5px solid var\(--sg-brand\)/);
     expect(css).toMatch(/\.sg-mobile-links \{ display: none; \}/);
+  });
+  it("declutter: punch line, sections removed on mobile only, Plus button-only", () => {
+    expect(app).toContain("Real deals near you — grab, show your code, save.");
+    expect(app).not.toContain("We're onboarding Kathmandu Valley vendors now");
+    expect(declutter).toMatch(/\.sg-hero-visual \{ display: none; \}/);
+    expect(declutter).toMatch(/\.sg-community \{ display: none; \}/);
+    expect(declutter).toMatch(/\.sg-why \{ display: none; \}/);
+    expect(declutter).toMatch(/\.sg-footer-alerts-col \{ display: none; \}/);
+    expect(declutter).toMatch(/\.sg-plus-band h2, \.sg-plus-band p \{ display: none; \}/);
+    expect(declutter).toMatch(/\.sg-deals-sub > span \{ display: none; \}/);
+    expect(declutter).toMatch(/\.sg-collections \{ grid-template-columns: 1fr 1fr/);
+    expect(declutter).toMatch(/\.sg-collection \{ min-height: 76px/);
+    expect(declutter).toMatch(/\.sg-collection span \{ display: none; \}/);
+    // Desktop keeps the sections: removal is inside the mobile media query.
+    expect(declutter.indexOf("@media (max-width: 760px)"))
+      .toBeLessThan(declutter.indexOf(".sg-community { display: none; }"));
+    expect(extras).toContain('className="sg-panel sg-community"');
+    expect(rewardsFx).toContain('className="sg-panel sg-why"');
+    expect(app).toContain('className="sg-footer-alerts-col"');
+    // Plus details still inside the Rewards page the button opens.
+    expect(app).toContain("member-only deals, member prices, show-&amp;-save card");
+  });
+  it("nearby: radius/area/GPS changes auto-detect with a clear status line", () => {
+    expect(upgrade).toContain("}, [radiusState, preset, coords]);");
+    expect(upgrade).toContain("Checking deals inside your radius…");
+    expect(upgrade).toContain("sg-nearby-status");
+    expect(upgrade).toContain("within ${r}");
+    expect(upgrade).toContain("No deals with a map pin within");
+    expect(upgrade).toContain("not radius-checked");
   });
 });
