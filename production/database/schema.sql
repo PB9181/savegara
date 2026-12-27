@@ -88,6 +88,8 @@ CREATE TABLE vendor_branches (
   area        TEXT,                       -- e.g. Thamel
   city        TEXT NOT NULL DEFAULT 'Kathmandu Valley',
   address     TEXT,
+  municipality TEXT, ward TEXT, tole TEXT, landmark TEXT,
+  directions_note TEXT, plus_code TEXT, -- Nepal free-pin address (009)
   lat         REAL,
   lng         REAL,
   phone       TEXT,
@@ -580,6 +582,7 @@ CREATE TABLE IF NOT EXISTS claim_deliveries (
   address TEXT NOT NULL, distance_km REAL NOT NULL,
   speed TEXT NOT NULL DEFAULT 'standard' CHECK (speed IN ('standard','express')),
   fee_paisa INTEGER NOT NULL, estimate_json TEXT,
+  address_id TEXT, landmark TEXT, ward TEXT, tole TEXT, plus_code TEXT, lat REAL, lng REAL,
   status TEXT NOT NULL DEFAULT 'requested'
     CHECK (status IN ('requested','accepted','dispatched','delivered','cancelled')),
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -699,3 +702,16 @@ CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
   ON webhook_deliveries(status, next_retry_at);
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_vendor
   ON webhook_deliveries(vendor_id, created_at);
+
+-- Customer saved addresses: GPS pin + ward/tole/landmark + Plus Code (009).
+CREATE TABLE IF NOT EXISTS customer_addresses (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  label TEXT NOT NULL DEFAULT 'Home', recipient TEXT, mobile TEXT,
+  municipality TEXT, ward TEXT, tole TEXT, area TEXT,
+  city TEXT NOT NULL DEFAULT 'Kathmandu Valley',
+  landmark TEXT, directions_note TEXT, address TEXT,
+  lat REAL, lng REAL, plus_code TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_customer_addresses_user ON customer_addresses(user_id, is_default);
