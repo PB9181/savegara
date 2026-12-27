@@ -5,7 +5,7 @@ Kathmandu Valley first. https://savegara.com
 
 **Nepal free-pin addressing + landing fixes (27 Dec 2026, migration 009): GPS pin + ward/tole/landmark + Plus Code, customer saved addresses, Nearby unlocated fallback, category consistency/backfill, deep links, Nexus hidden from public header/footer. No postcode, no paid Maps API (free Google directions links; GOOGLE_MAPS_API_KEY optional later).**
 
-**Design (27 Dec 2026): premium visual identity — navy #173B57 + warm ivory #F6F5F0, white cards, teal #11766F savings only, coral #B94F32 discount/promo only; carousel arrows, View All links, reduced-motion-safe reveal. 70% premium + 20% lifestyle + 10% playful.**
+**Design (27 Dec 2026): premium visual identity — deep navy #173B57 dominant + warm ivory #F7F5EF, white #FFFFFF cards, charcoal #253342, teal #11766F savings only, champagne gold #D6B878 sparingly for dividers/selected accents/hover detail (never gold text/backgrounds), coral #B94F32 only for the high-contrast discount badge; carousel arrows, View All links, reduced-motion-safe reveal. 70% premium + 20% lifestyle + 10% playful.**
 
 This directory is the start of the production rebuild: the same
 functionality, design and UI as the Muse-space prototype, rewritten as
@@ -119,8 +119,8 @@ Automation handles repetitive work. Nexus Admin handles exceptions.**
 ## Design
 
 Premium identity: navy #173B57 branding/navigation/primary buttons,
-warm ivory #F6F5F0 background alternating with white cards, teal
-#11766F for savings/positive only, coral #B94F32 sparingly for
+warm ivory #F7F5EF background alternating with white cards, teal
+#11766F for savings/positive only, champagne gold #D6B878 sparingly for dividers/accents, coral #B94F32 only for
 discount badges/promo. Flat colour, subtle shadows, occasional navy
 banners/footer — deals are money, and money needs trust. Tokens live in
 `src/shared/design-tokens.ts` and `src/shared/tokens.css`; every
