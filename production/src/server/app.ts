@@ -979,6 +979,8 @@ function mapClaim(r: any) {
     acceptedAt: r.accepted_at, declinedAt: r.declined_at,
     delivery: r.delivery_partner ? { partner: r.delivery_partner, feePaisa: r.delivery_fee_paisa, status: r.delivery_status, address: r.delivery_address } : undefined,
     redeemedAt: r.redeemed_at, createdAt: r.created_at,
+    bookingDate: r.booking_date ?? r.slot_date ?? (r.created_at ?? '').slice(0, 10),
+    pastUnused: r.past_unused === 1 || r.past_unused === true,
   };
 }
 
@@ -1241,12 +1243,16 @@ app.post("/api/v1/nexus/offers/:id/duplicate", requireKind("nexus"), async (c) =
 });
 
 app.get("/api/v1/vendor/orders", requireKind("vendor"), async (c) => {
-  // Scales to hundreds/day: server-side stage filter + search + paging,
-  // action-first ordering (awaiting acceptance, then checked-in/confirmed
-  // by slot time, endings last). Counts power the queue tabs.
+  // Bookings (not just today): server-side date + offering/package + stage
+  // + search filters with paging, so hundreds/day stay fast. Booking date =
+  // slot date when booked into a slot, else the claim date (Nepal time,
+  // UTC+5:45). "Past unused" = still active but its date/expiry has passed.
   const vendorId = c.get("session")!.vendorId;
   const q = c.req.query();
   const stage = q.stage ?? "action";
+  const whenFilter = q.when ?? "all";
+  const dealId = (q.dealId ?? "").trim().slice(0, 80);
+  const onDate = /^\d{4}-\d{2}-\d{2}$/.test(q.date ?? "") ? q.date! : "";
   const search = (q.search ?? "").trim().slice(0, 80);
   const limit = Math.min(100, Math.max(1, parseInt(q.limit ?? "50", 10) || 50));
   const offset = Math.max(0, parseInt(q.offset ?? "0", 10) || 0);
@@ -1259,44 +1265,93 @@ app.get("/api/v1/vendor/orders", requireKind("vendor"), async (c) => {
     cancelled: "cl.status IN ('cancelled','no_show','expired','disputed')",
     all: "1=1",
   };
-  const where = ["cl.vendor_id = ?", stageWhere[stage] ?? stageWhere.action];
-  const params: unknown[] = [vendorId];
-  if (search) {
-    where.push("(cl.claim_code LIKE ? OR u.name LIKE ? OR d.title LIKE ?)");
-    const like = `%${search.replaceAll("%", "")}%`;
-    params.push(like, like, like);
-  }
+  const TODAY = "date('now','+5 hours','+45 minutes')";
+  const BD = "COALESCE(ds.slot_date, date(cl.created_at,'+5 hours','+45 minutes'))";
+  const PAST_UNUSED = `(cl.status IN ('pending_acceptance','issued') AND (${BD} < ${TODAY}
+    OR (cl.expires_at IS NOT NULL AND cl.expires_at < datetime('now'))))`;
+  const whenWhere: Record<string, string> = {
+    all: "1=1",
+    today: `${BD} = ${TODAY}`,
+    tomorrow: `${BD} = date(${TODAY},'+1 day')`,
+    yesterday: `${BD} = date(${TODAY},'-1 day')`,
+    upcoming: `${BD} >= ${TODAY}`,
+    past: `${BD} < ${TODAY}`,
+    past_unused: PAST_UNUSED,
+    date: onDate ? `${BD} = ?` : "1=1",
+  };
   const from = `FROM claims cl JOIN deals d ON d.id = cl.deal_id
      JOIN users u ON u.id = cl.user_id
      LEFT JOIN claim_deliveries dl ON dl.claim_id = cl.id
      LEFT JOIN deal_slots ds ON ds.id = cl.slot_id`;
+  // Shared filters (offering + search); stage/date counts each apply the
+  // other dimension so tab/chip numbers always match what tapping shows.
+  const shared: string[] = ["cl.vendor_id = ?"];
+  const sharedParams: unknown[] = [vendorId];
+  if (dealId) { shared.push("cl.deal_id = ?"); sharedParams.push(dealId); }
+  if (search) {
+    shared.push("(cl.claim_code LIKE ? OR u.name LIKE ? OR d.title LIKE ?)");
+    const like = `%${search.replaceAll("%", "")}%`;
+    sharedParams.push(like, like, like);
+  }
+  const whenSql = whenWhere[whenFilter] ?? whenWhere.all;
+  const whenParams = whenFilter === "date" && onDate ? [onDate] : [];
+  const stageSql = stageWhere[stage] ?? stageWhere.action;
+  const where = [...shared, stageSql, whenSql];
+  const params = [...sharedParams, ...whenParams];
+  const pastFirst = ["past", "yesterday", "past_unused"].includes(whenFilter);
   const totalRow = await first<any>(c.env.DB,
     `SELECT COUNT(*) n ${from} WHERE ${where.join(" AND ")}`, ...params);
   const rows = await all<any>(c.env.DB,
     `SELECT cl.*, d.title AS deal_title, u.name AS customer_name,
             dl.partner AS delivery_partner, dl.fee_paisa AS delivery_fee_paisa,
             dl.status AS delivery_status, dl.address AS delivery_address,
-            ds.slot_date, ds.starts_at AS slot_starts_at, ds.ends_at AS slot_ends_at
+            ds.slot_date, ds.starts_at AS slot_starts_at, ds.ends_at AS slot_ends_at,
+            ${BD} AS booking_date,
+            CASE WHEN ${PAST_UNUSED} THEN 1 ELSE 0 END AS past_unused
      ${from} WHERE ${where.join(" AND ")}
-     ORDER BY CASE WHEN cl.status='pending_acceptance' THEN 0
-                   WHEN cl.status='issued' AND cl.checked_in_at IS NOT NULL THEN 1
-                   WHEN cl.status='issued' THEN 2 ELSE 3 END,
-              COALESCE(ds.slot_date || ' ' || ds.starts_at, cl.created_at) ASC,
-              cl.created_at DESC
+     ORDER BY ${pastFirst ? `${BD} DESC, cl.created_at DESC` :
+       `CASE WHEN cl.status='pending_acceptance' THEN 0
+             WHEN cl.status='issued' AND cl.checked_in_at IS NOT NULL THEN 1
+             WHEN cl.status='issued' THEN 2 ELSE 3 END,
+        COALESCE(ds.slot_date || ' ' || ds.starts_at, cl.created_at) ASC,
+        cl.created_at DESC`}
      LIMIT ? OFFSET ?`, ...params, limit, offset);
-  const counts = await all<any>(c.env.DB,
-    `SELECT CASE WHEN status='pending_acceptance' THEN 'awaiting_acceptance'
-                 WHEN status='issued' AND checked_in_at IS NOT NULL THEN 'checked_in'
-                 WHEN status='issued' THEN 'confirmed'
-                 WHEN status='redeemed' THEN 'redeemed' ELSE 'cancelled' END stage,
-            COUNT(*) n FROM claims WHERE vendor_id=? GROUP BY stage`, vendorId)
-    .catch(() => []);
+  const stageCounts = await all<any>(c.env.DB,
+    `SELECT CASE WHEN cl.status='pending_acceptance' THEN 'awaiting_acceptance'
+                 WHEN cl.status='issued' AND cl.checked_in_at IS NOT NULL THEN 'checked_in'
+                 WHEN cl.status='issued' THEN 'confirmed'
+                 WHEN cl.status='redeemed' THEN 'redeemed' ELSE 'cancelled' END stage,
+            COUNT(*) n ${from} WHERE ${[...shared, whenSql].join(" AND ")} GROUP BY stage`,
+    ...sharedParams, ...whenParams).catch(() => []);
   const byStage: Record<string, number> = { awaiting_acceptance: 0, confirmed: 0, checked_in: 0, redeemed: 0, cancelled: 0 };
-  for (const r of counts) byStage[r.stage] = r.n;
+  for (const r of stageCounts) byStage[r.stage] = r.n;
   byStage.action = byStage.awaiting_acceptance + byStage.confirmed + byStage.checked_in;
   byStage.all = byStage.action + byStage.redeemed + byStage.cancelled;
+  const wc = await first<any>(c.env.DB,
+    `SELECT COUNT(*) AS all_n,
+       SUM(CASE WHEN ${whenWhere.today} THEN 1 ELSE 0 END) AS today,
+       SUM(CASE WHEN ${whenWhere.tomorrow} THEN 1 ELSE 0 END) AS tomorrow,
+       SUM(CASE WHEN ${whenWhere.yesterday} THEN 1 ELSE 0 END) AS yesterday,
+       SUM(CASE WHEN ${whenWhere.upcoming} THEN 1 ELSE 0 END) AS upcoming,
+       SUM(CASE WHEN ${whenWhere.past} THEN 1 ELSE 0 END) AS past,
+       SUM(CASE WHEN ${PAST_UNUSED} THEN 1 ELSE 0 END) AS past_unused
+     ${from} WHERE ${[...shared, stageSql].join(" AND ")}`, ...sharedParams)
+    .catch(() => null);
+  const whenCounts = { all: wc?.all_n ?? 0, today: wc?.today ?? 0, tomorrow: wc?.tomorrow ?? 0,
+    yesterday: wc?.yesterday ?? 0, upcoming: wc?.upcoming ?? 0, past: wc?.past ?? 0,
+    past_unused: wc?.past_unused ?? 0 };
+  // Offering/package picker: every vendor offering with its booking count.
+  const offers = await all<any>(c.env.DB,
+    `SELECT d.id, d.title, d.status, COUNT(cl.id) AS bookings
+     FROM deals d LEFT JOIN claims cl ON cl.deal_id = d.id AND cl.vendor_id = ?
+     WHERE d.vendor_id = ? AND d.deleted_at IS NULL
+     GROUP BY d.id ORDER BY bookings DESC, d.title LIMIT 200`, vendorId, vendorId)
+    .catch(() => []);
   return c.json({ orders: rows.map((r) => ({ ...mapClaim(r), customerName: r.customer_name })),
-    total: totalRow?.n ?? rows.length, limit, offset, stage, counts: byStage,
+    total: totalRow?.n ?? rows.length, limit, offset, stage, when: whenFilter,
+    date: onDate || null, dealId: dealId || null,
+    counts: byStage, whenCounts,
+    offers: offers.map((o) => ({ id: o.id, title: o.title, status: o.status, bookings: o.bookings })),
     stageLabels: BOOKING_STAGE_LABELS });
 });
 
