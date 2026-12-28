@@ -453,3 +453,23 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🏪 `GET /vendor/invoices` · `GET /vendor/invoices/:id/pdf` — own issued only
 - See `docs/INVOICING_NEPAL_AND_SWEDEN.md` for Nepal VAT/PAN/IRD notes and
   Swedish faktura requirements from the uploaded Fewa/Rara example.
+
+## Admin contract, Money, audit, account security (28 Dec 2026)
+
+Requires migration `022-admin-contract-money-audit-security.sql` before deploy.
+
+- `GET /api/v1/vendor/contract/signed-copy.pdf`
+- `GET /api/v1/nexus/vendors/:id/contract/signed-copy.pdf`
+- `POST /api/v1/nexus/vendors/:id/contract/acknowledge`
+- `POST /api/v1/nexus/vendors/:id/contract/remind`
+- `GET /api/v1/nexus/money?q&ledgerKind&page&pageSize` — summary/actions/guide/queues/ledger
+- `GET /api/v1/nexus/audit?q&category&severity&action&actorId&entityKind&vendorId&vendorVisible&from&to&page&pageSize`
+- `GET /api/v1/nexus/export/audit.csv` — same filters, max 10,000 rows
+- `GET /api/v1/nexus/me/security`
+- `POST /api/v1/nexus/me/sessions/:id/revoke`
+- `POST /api/v1/nexus/me/sessions/revoke-others`
+- `POST /api/v1/nexus/me/2fa/setup|confirm|disable|recovery-codes`
+- `POST /api/v1/nexus/auth/login/2fa` — challenge token + authenticator/recovery code
+- `POST /api/v1/nexus/users/:id/2fa/reset` — another Super Admin, identity check required
+- Temporary Nexus passwords return `403 password_change_required` for Nexus APIs
+  until replaced (only `/nexus/me`, password change and logout are allowed).
