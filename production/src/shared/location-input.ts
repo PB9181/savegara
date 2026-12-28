@@ -306,6 +306,48 @@ export function pinPositionInMap(view: MapView, pin: PinPoint, width: number, he
   return { leftPct: x / width * 100, topPct: y / height * 100 };
 }
 
+export interface NearbyPinCluster<T extends PinPoint> extends PinPoint { items: T[] }
+
+/** Group deals at the same shop/branch so four offers do not draw four
+ *  pins on exactly the same pixel. 80 m also absorbs tiny pin differences
+ *  between branches in one building. */
+export function clusterNearbyPins<T extends PinPoint>(items: T[], thresholdKm = 0.08): NearbyPinCluster<T>[] {
+  const clusters: NearbyPinCluster<T>[] = [];
+  for (const item of items) {
+    const found = clusters.find((c) => {
+      const dLat = (c.lat - item.lat) * 111.32;
+      const dLng = (c.lng - item.lng) * 111.32 * Math.cos(item.lat * Math.PI / 180);
+      return Math.hypot(dLat, dLng) <= thresholdKm;
+    });
+    if (found) found.items.push(item);
+    else clusters.push({ lat: item.lat, lng: item.lng, items: [item] });
+  }
+  return clusters;
+}
+
+/** Fit the search centre + every deal pin inside the real map frame.
+ *  Zoom is capped by the chosen radius so a 10-mile search does not open
+ *  at street level just because all current deals share one shop. */
+export function fitNearbyMapView(centre: PinPoint, pins: PinPoint[], radiusKm: number,
+  width = 1000, height = 320): MapView {
+  const points = [centre, ...pins];
+  const viewCentre = {
+    lat: (Math.min(...points.map((p) => p.lat)) + Math.max(...points.map((p) => p.lat))) / 2,
+    lng: (Math.min(...points.map((p) => p.lng)) + Math.max(...points.map((p) => p.lng))) / 2,
+  };
+  const radiusCap = radiusKm <= 2 ? 16 : radiusKm <= 5 ? 15 : radiusKm <= 10 ? 14
+    : radiusKm <= 20 ? 13 : radiusKm <= 45 ? 12 : 11;
+  for (let zoom = radiusCap; zoom >= 10; zoom--) {
+    const view = { ...viewCentre, zoom };
+    const fits = points.every((point) => {
+      const pos = pinPositionInMap(view, point, width, height);
+      return pos && pos.leftPct >= 6 && pos.leftPct <= 94 && pos.topPct >= 10 && pos.topPct <= 90;
+    });
+    if (fits) return view;
+  }
+  return { ...viewCentre, zoom: 10 };
+}
+
 /** Pan the view by screen pixels (dragging the map). */
 export function panMapView(view: MapView, dxPx: number, dyPx: number): MapView {
   const world = 256 * 2 ** view.zoom;
