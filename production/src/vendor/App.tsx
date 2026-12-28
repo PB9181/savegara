@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import "../shared/portal.css";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, post, patch, uploadOfferPhoto, npr, toPaisa, when, type VendorMe, type Offer, type Order, type Notification } from "../shared/portal-api";
 import { CATEGORIES } from "../shared/api";
 import { Analytics, BusinessExtras, DeliverySettings } from "./Extras";
@@ -221,24 +222,29 @@ function Bookings() {
   const [scanMode, setScanMode] = useState<"redeem" | "check-in">("redeem");
   const [scanning, setScanning] = useState(false);
 
+  const ordersSeq = useRef(0); const pagedRef = useRef(false);
+  const [acting, setActing] = useState(false);
   const loadOrders = useCallback(async (append = false, offset = 0) => {
+    const seq = ++ordersSeq.current;
+    if (append) pagedRef.current = true; else if (offset === 0) pagedRef.current = false;
     try {
       const qs = new URLSearchParams({ stage, when: whenFilter, limit: "50", offset: String(offset) });
       if (whenFilter === "date" && onDate) qs.set("date", onDate);
       if (dealId) qs.set("dealId", dealId);
       if (debounced) qs.set("search", debounced);
       const r = await api<any>(`/vendor/orders?${qs}`);
+      if (seq !== ordersSeq.current) return;
       setOrders((prev) => append ? [...prev, ...r.orders] : r.orders);
       setCounts(r.counts ?? {}); setWhenCounts(r.whenCounts ?? {}); setOfferOptions(r.offers ?? []); setTotal(r.total ?? r.orders.length); setOrdersError("");
-    } catch (e: any) { setOrdersError(e.message); }
-    finally { setLoading(false); }
+    } catch (e: any) { if (seq === ordersSeq.current) setOrdersError(e.message); }
+    finally { if (seq === ordersSeq.current) setLoading(false); }
   }, [stage, whenFilter, onDate, dealId, debounced]);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 350); return () => clearTimeout(t); }, [search]);
   useEffect(() => { setLoading(true); loadOrders(); }, [loadOrders]);
   // Quiet auto-refresh so a busy counter sees new claims without tapping.
   useEffect(() => {
-    const t = setInterval(() => { if (!document.hidden) loadOrders(); }, 30000);
+    const t = setInterval(() => { if (!document.hidden && !pagedRef.current) { loadOrders(); notes.reload(); } }, 30000);
     return () => clearInterval(t);
   }, [loadOrders]);
 
@@ -247,10 +253,10 @@ function Bookings() {
     try { await post(`/notifications/${id}/dismiss`, {}); notes.reload(); }
     catch (e: any) { setNoteError(e.message); }
   }
-  async function submitCode(raw: string) {
+  async function submitCode(raw: string, mode: "redeem" | "check-in" = scanMode) {
     setMsg(""); setError("");
     try {
-      if (scanMode === "check-in") {
+      if (mode === "check-in") {
         const r = await post<any>("/vendor/orders/check-in", { claimCode: raw.trim() });
         setMsg(`Checked in ✓ ${r.claim.claimCode} — redeem the same code when the service is done.`);
       } else {
@@ -285,9 +291,11 @@ function Bookings() {
     finally { stream?.getTracks().forEach((t) => t.stop()); setScanning(false); }
   }
   async function act(path: string, body: unknown, okMsg: string) {
-    setMsg(""); setError("");
+    if (acting) return;
+    setActing(true); setMsg(""); setError("");
     try { await post(path, body); setMsg(okMsg); loadOrders(); notes.reload(); }
     catch (e: any) { setError(e.message); }
+    finally { setActing(false); }
   }
   const awaiting = orders.filter((o) => o.stage === "awaiting_acceptance");
   return <>
@@ -368,8 +376,8 @@ function Bookings() {
               {o.paymentMode.replaceAll("_", " ")} · balance due {npr(o.balanceDuePaisa)} · payout {o.payoutStatus.replaceAll("_", " ")}</p>
             <div className="pt-offer-actions">
               {o.stage === "awaiting_acceptance" && <>
-                <button className="pt-btn" onClick={() => act(`/vendor/orders/${o.id}/accept`, {}, "Booking accepted ✓ customer entitled")}>Accept booking</button>
-                <button className="pt-btn-ghost" onClick={() => {
+                <button className="pt-btn" disabled={acting} onClick={() => act(`/vendor/orders/${o.id}/accept`, {}, "Booking accepted ✓ customer entitled")}>Accept booking</button>
+                <button className="pt-btn-ghost" disabled={acting} onClick={() => {
                   const reason = window.prompt("Reason for declining (customer sees this):");
                   if (reason) act(`/vendor/orders/${o.id}/decline`, { reason }, "Booking declined — quantity/slot restored, refund queued if prepaid");
                 }}>Decline</button></>}
@@ -380,7 +388,7 @@ function Bookings() {
                     act(`/vendor/orders/${o.id}/no-show`, {}, "Marked no-show — customer notified");
                 }}>No-show</button></>}
               {(o.stage === "confirmed" || o.stage === "checked_in") &&
-                <button className="pt-btn" onClick={() => { setScanMode("redeem"); submitCode(o.claimCode); }}>Redeem now</button>}
+                <button className="pt-btn" disabled={acting} onClick={() => submitCode(o.claimCode, "redeem")}>Redeem now</button>}
             </div>
             <BookingTimeline claimId={o.id} />
             <ClaimMessages claimId={o.id} />
@@ -396,7 +404,9 @@ function Bookings() {
       const important = all.filter((n) => n.category !== "info");
       const info = all.filter((n) => n.category === "info");
       const importantUnread = notes.data?.importantUnread ?? important.filter((n) => !n.read).length;
-      return <details className="pt-card pt-notifications" open={importantUnread > 0}>
+      return <details className="pt-card pt-notifications" open={importantUnread > 0}
+        onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open && notesView === "inbox")
+          post("/notifications/read-all", {}).then(() => notes.reload()).catch((err: any) => setNoteError(err.message)); }}>
         <summary><span>Notifications{importantUnread ? ` (${importantUnread} important unread)` : ""}</span>
           <span className="pt-muted">Seen archives after 24h</span></summary>
         <div className="pt-notifications-body">
@@ -409,7 +419,7 @@ function Bookings() {
             <button type="button" className={`pt-tab ${notesView === "archived" ? "active" : ""}`}
               onClick={() => setNotesView("archived")}>Archived ({notes.data?.archivedCount ?? 0})</button>
             {notesView === "inbox" && <button type="button" className="pt-btn-ghost"
-              onClick={async () => { await post("/notifications/archive-seen", {}).catch(() => {}); notes.reload(); }}>
+              onClick={async () => { try { await post("/notifications/archive-seen", {}); } catch (e: any) { setNoteError(e.message); } notes.reload(); }}>
               Archive seen now</button>}
           </div>
           {noteError && <p className="pt-error" role="alert">{noteError}</p>}
@@ -422,8 +432,8 @@ function Bookings() {
                 aria-label={`${notesView === "archived" ? "Restore" : "Archive"}: ${n.title}`}
                 title={notesView === "archived" ? "Restore" : "Archive"}
                 onClick={async () => {
-                  await post(`/notifications/${n.id}/${notesView === "archived" ? "restore" : "dismiss"}`, {})
-                    .catch(() => {}); notes.reload();
+                  try { await post(`/notifications/${n.id}/${notesView === "archived" ? "restore" : "dismiss"}`, {}); }
+                  catch (e: any) { setNoteError(e.message); } notes.reload();
                 }}>{notesView === "archived" ? "↩" : "×"}</button>
             </article>))}
           </div> : <p className="pt-empty">{notesView === "archived" ? "Nothing archived yet." : "No important notifications."}</p>}
@@ -506,8 +516,14 @@ function Offers({ me }: { me: VendorMe }) {
     setGallery([...((o as any).photoUrls ?? [])]);
     setF({ title: o.title, categorySlug: o.category || "spa", description: o.description ?? "",
       normal: String(o.normalPricePaisa / 100), deal: String(o.dealPricePaisa / 100),
-      quantity: String(o.quantityTotal), paymentMode: o.paymentMode, token: "500",
-      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "", expires: o.expiresAt?.slice(0, 16) ?? "", photoUrl: "", photoUrls: "", videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly, earlyMins: "0", peakPrice: "", offPeakPrice: "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired, extraCategories: ((o as any).categories ?? []).filter((x: string) => x !== o.category).join(", "), dealType: (o as any).dealType ?? "discount" });
+      quantity: String(o.quantityTotal), paymentMode: o.paymentMode,
+      token: o.tokenAmountPaisa ? String(o.tokenAmountPaisa / 100) : "500",
+      terms: o.terms ?? "", redemption: o.redemptionMethod ?? "",
+      expires: o.expiresAt ? new Date(new Date(o.expiresAt).getTime() - new Date(o.expiresAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "",
+      photoUrl: "", photoUrls: "", videoUrl: (o as any).videoUrl ?? "", deliveryMode: (o as any).deliveryMode ?? "visit", deliveryAreas: (o as any).delivery?.areas ?? "", memberPrice: o.memberPricePaisa ? String(o.memberPricePaisa / 100) : "", plusOnly: !!(o as any).plusOnly,
+      earlyMins: String(o.earlyAccessMinutes ?? 0),
+      peakPrice: o.peakPricePaisa ? String(o.peakPricePaisa / 100) : "",
+      offPeakPrice: o.offPeakPricePaisa ? String(o.offPeakPricePaisa / 100) : "", bookable: !!o.bookable, acceptRequired: !!o.acceptRequired, extraCategories: ((o as any).categories ?? []).filter((x: string) => x !== o.category).join(", "), dealType: (o as any).dealType ?? "discount" });
     if (note) setMsg(note);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -531,24 +547,26 @@ function Offers({ me }: { me: VendorMe }) {
     }
     const body = { title: f.title, categorySlug: f.categorySlug,
       categorySlugs: [f.categorySlug, ...f.extraCategories.split(",").map((x) => x.trim()).filter(Boolean)],
-      dealType: f.dealType, description: f.description || undefined,
+      dealType: f.dealType, description: f.description,
       normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(f.deal),
       quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
-      tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : undefined,
+      tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : null,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
-      expiresAt: f.expires ? new Date(f.expires).toISOString() : undefined,
+      expiresAt: f.expires ? new Date(f.expires).toISOString() : null,
       videoUrl: f.videoUrl.trim(), publish,
-      deliveryMode: f.deliveryMode, deliveryAreas: f.deliveryAreas || undefined,
-      memberPricePaisa: f.memberPrice ? toPaisa(f.memberPrice) : undefined, plusMemberOnly: f.plusOnly,
+      deliveryMode: f.deliveryMode, deliveryAreas: f.deliveryAreas,
+      memberPricePaisa: f.memberPrice ? toPaisa(f.memberPrice) : null, plusMemberOnly: f.plusOnly,
       plusEarlyAccessMinutes: parseInt(f.earlyMins) || 0,
-      peakPricePaisa: f.peakPrice ? toPaisa(f.peakPrice) : undefined,
-      offPeakPricePaisa: f.offPeakPrice ? toPaisa(f.offPeakPrice) : undefined,
+      peakPricePaisa: f.peakPrice ? toPaisa(f.peakPrice) : null,
+      offPeakPricePaisa: f.offPeakPrice ? toPaisa(f.offPeakPrice) : null,
       bookable: f.bookable, acceptRequired: f.acceptRequired };
     setBusy(true);
     try {
       let offerId = editing;
       const uploaded: { url: string; cover: boolean }[] = [];
       if (offerId) {
+        // Apply removals/reorder first so an 8/8 gallery can replace a photo.
+        await patch<any>(`/vendor/offers/${offerId}`, { ...body, photoUrls: gallery });
         for (const item of pending) {
           const up = await uploadOfferPhoto(offerId, item.file, item.cover ? "front" : undefined);
           uploaded.push({ url: up.photoUrl, cover: item.cover });
@@ -563,17 +581,15 @@ function Offers({ me }: { me: VendorMe }) {
       if (offerId) {
         r = await patch<any>(`/vendor/offers/${offerId}`, { ...body, photoUrls: finalGallery });
       } else {
-        r = await post<any>("/vendor/offers", { ...body, photoUrls: gallery });
+        r = await post<any>("/vendor/offers", { ...body, publish: false, photoUrls: gallery });
         offerId = r.offer.id;
         for (const item of pending) {
           const up = await uploadOfferPhoto(offerId!, item.file, item.cover ? "front" : undefined);
           uploaded.push({ url: up.photoUrl, cover: item.cover });
         }
-        if (uploaded.length) {
-          const ordered = [...uploaded.filter((u) => u.cover).map((u) => u.url),
-            ...gallery, ...uploaded.filter((u) => !u.cover).map((u) => u.url)].slice(0, 8);
-          r = await patch<any>(`/vendor/offers/${offerId}`, { photoUrls: ordered, publish });
-        }
+        const ordered = [...uploaded.filter((u) => u.cover).map((u) => u.url),
+          ...gallery, ...uploaded.filter((u) => !u.cover).map((u) => u.url)].slice(0, 8);
+        r = await patch<any>(`/vendor/offers/${offerId}`, { photoUrls: ordered, publish });
       }
       const photoNote = uploaded.length ? ` ${uploaded.length} photo(s) uploaded ✓` : "";
       const note = `Saved ✓ — "${r.offer.title ?? f.title}" is ${r.offer.status}` +
@@ -582,7 +598,8 @@ function Offers({ me }: { me: VendorMe }) {
       if (r.offer.id && r.offer.title) edit(r.offer, note);
       else { setMsg(note); resetEditor(); setMsg(note); }
     } catch (err: any) {
-      setError(`Not saved: ${err.message}`);
+      setError(editing ? `Offer changes may have saved, but a photo/step failed: ${err.message}. Check My offers before retrying — do not create a duplicate.`
+        : `Not saved: ${err.message}`);
       offers.reload();
       window.scrollTo({ top: 0, behavior: "smooth" });
     } finally { setBusy(false); }
@@ -617,6 +634,10 @@ function Offers({ me }: { me: VendorMe }) {
             <option value="full_prepay">Full prepay via SaveGara</option></select></label>
           {f.paymentMode === "token" && <label>Token amount (NPR)<input type="number" min="1" value={f.token} onChange={set("token")} /></label>}
         </div>
+        {f.paymentMode !== "pay_at_venue" && <p className="pt-muted" role="status">
+          Commission shown before publishing: 10% of the deal price
+          {parseFloat(f.deal) > 0 ? ` (about NPR ${Math.round(parseFloat(f.deal) * 0.1).toLocaleString("en-IN")} on NPR ${parseFloat(f.deal).toLocaleString("en-IN")})` : ""},
+          deducted only from money paid through SaveGara. Pay-at-venue = no commission.</p>}
         <div className="pt-gallery-box">
           <strong>Offer photos <span className="pt-muted">({totalPhotos}/8 — first photo is the cover customers see)</span></strong>
           <p className="pt-muted">📸 Use a real, bright, landscape photo of this exact offer or venue.
@@ -695,7 +716,7 @@ function Offers({ me }: { me: VendorMe }) {
           <button className="pt-btn" disabled={busy || (gate ? !gate.canPublish : false)}
             title={gate && !gate.canPublish ? `Locked: ${gate.reasons.join(" + ")}` : undefined}
             onClick={() => save(true)}>{busy ? "Saving…" : gate && !gate.canPublish ? "🔒 Go live locked" : "Save & go live"}</button>
-          <button className={gate && !gate.canPublish ? "pt-btn" : "pt-btn-ghost"} disabled={busy} onClick={() => save(false)}>Save draft</button>
+          <button className={gate && !gate.canPublish ? "pt-btn" : "pt-btn-ghost"} disabled={busy} onClick={() => save(false)}>{editing ? "Save changes" : "Save draft"}</button>
           {editing && <button className="pt-btn-ghost" onClick={resetEditor}>Done — new offer</button>}
         </div>
       </form>
@@ -749,6 +770,11 @@ function Offers({ me }: { me: VendorMe }) {
           <div className="pt-offer-actions">
             <button className="pt-btn" onClick={() => edit(o)}>Edit offer</button>
             <button className="pt-btn-ghost" onClick={() => duplicate(o)}>⧉ Duplicate</button>
+            {o.status === "live"
+              ? <button className="pt-btn-ghost" onClick={async () => { if (window.confirm("Pause this offer? Customers will stop seeing it.")) { await patch(`/vendor/offers/${o.id}`, { status: "paused" }); offers.reload(); } }}>Pause</button>
+              : o.status === "paused"
+              ? <button className="pt-btn-ghost" onClick={async () => { await patch(`/vendor/offers/${o.id}`, { status: "live", publish: true }); offers.reload(); }}>Resume / go live</button>
+              : null}
           </div>
           <div className="pt-offer-tools">
             <PriceProof offer={o} reload={offers.reload} />
@@ -833,6 +859,7 @@ function Payouts() {
         <div className="pt-kpi"><b>{npr(sum.readyToPayOutPaisa)}</b><span>To be paid · {sum.readyCount}</span></div>
         <div className="pt-kpi"><b>{npr(sum.heldPaisa)}</b><span>Held · {sum.heldCount} not redeemed yet</span></div>
         <div className="pt-kpi"><b>{npr(sum.paidOutPaisa)}</b><span>Paid to you · {sum.paidOutCount}</span></div>
+        <div className="pt-kpi"><b>{npr(sum.commissionPaisa ?? 0)}</b><span>SaveGara commission (token/prepay only)</span></div>
         <div className="pt-kpi"><b>{npr(sum.refundedPaisa)}</b><span>Refunded · {sum.refundedCount}{sum.refundDueCount ? ` · ${npr(sum.refundDuePaisa)} queued` : ""}</span></div>
       </div>
       {!data.payoutDestination.configured

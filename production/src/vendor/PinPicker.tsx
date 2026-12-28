@@ -38,7 +38,7 @@ export function PinPicker({ value, onChange, initialArea }: {
   useEffect(() => {
     const el = frameRef.current;
     if (!el) return;
-    const update = () => setSize({ width: Math.max(280, el.clientWidth), height: 360 });
+    const update = () => setSize({ width: Math.max(280, el.clientWidth), height: Math.max(240, el.clientHeight || 360) });
     update();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
     observer?.observe(el);
@@ -156,8 +156,12 @@ export function PinPicker({ value, onChange, initialArea }: {
           const dx = e.clientX - start.x, dy = e.clientY - start.y;
           if (Math.hypot(dx, dy) > 6) { setView((v) => panMapView(v, dx, dy)); return; }
           const rect = frameRef.current!.getBoundingClientRect();
-          const pin = pointFromMapClick(view, size.width, size.height,
+          const pin = pointFromMapClick(view, rect.width, rect.height,
             e.clientX - rect.left, e.clientY - rect.top);
+          if (isOutsideNepalPin(pin.lat, pin.lng)) {
+            setMsg(`That pin (${encodePlusCode(pin.lat, pin.lng)}) is outside Nepal — search your shop area and click the shop instead.`);
+            return;
+          }
           onChange(pin);
           setMsg(`Pin dropped ✓ ${encodePlusCode(pin.lat, pin.lng)} — zoom in and click again if it is not exactly on your shop.`);
         }}
@@ -168,6 +172,10 @@ export function PinPicker({ value, onChange, initialArea }: {
           else if (e.key === "ArrowUp") setView((v) => panMapView(v, 0, step));
           else if (e.key === "ArrowDown") setView((v) => panMapView(v, 0, -step));
           else if (e.key === "Enter") {
+            if (isOutsideNepalPin(view.lat, view.lng)) {
+              setMsg("Map centre is outside Nepal — search your shop area first.");
+              e.preventDefault(); return;
+            }
             onChange({ lat: view.lat, lng: view.lng });
             setMsg(`Pin set at map centre ✓ ${encodePlusCode(view.lat, view.lng)}`);
           } else return;
@@ -211,6 +219,6 @@ export function PinPicker({ value, onChange, initialArea }: {
           {" "}· <a href={`https://www.google.com/maps/search/?api=1&query=${value.lat},${value.lng}`}
             target="_blank" rel="noreferrer">Check in Google Maps ↗</a></p>
       : <p className="pt-muted">No pin selected yet — search your area, then click your shop.</p>}
-    {msg && <p className="pt-ok" role="status">{msg}</p>}
+    {msg && <p className={/outside Nepal|No exact|No place|denied|busy|unavailable|Could not/.test(msg) ? "pt-error" : "pt-ok"} role="status">{msg}</p>}
   </div>;
 }
