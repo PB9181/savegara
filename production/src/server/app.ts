@@ -13,6 +13,8 @@ import { generateCopy } from "../shared/copywriter";
 import { encodePlusCode, formatNepalAddress, googleDirectionsUrl, isOutsideNepalPin } from "../shared/address";
 import { isGoogleShortMapLink, parseLocationInput } from "../shared/location-input";
 import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
+import { parseChatDealQuery, type ChatDealQuery } from "../shared/chat-query";
+import { SITE_TEXT_DEFS, SITE_TEXT_DEFAULTS, SITE_TEXT_KEYS, cleanSiteTextOverrides, fillTemplate, mergeSiteTexts } from "../shared/site-text";
 
 type Vars = { session?: import("./lib").SessionUser };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -509,15 +511,31 @@ app.get("/api/v1/health", (c) => c.json({ ok: true, service: "savegara-api", env
 
 /** Public site status: Coming Soon gate + honest notification channels.
  *  Push is NOT connected (no VAPID/FCM provider yet) — said plainly. */
-export const NEARBY_HELP_DEFAULT =
-  "Only deals inside your chosen distance are shown. Your location is never stored.";
+export const NEARBY_HELP_DEFAULT = SITE_TEXT_DEFAULTS["nearby.help"];
+/** Admin-editable copy (Nexus → Settings → Site text). Overrides live in
+ *  site_settings.site_texts; defaults in shared/site-text.ts. The old
+ *  single nearby_help_text key still works as a fallback. */
+async function siteTextOverrides(db: D1Database): Promise<Record<string, string>> {
+  const stored = await siteSetting(db, "site_texts").catch(() => null);
+  const overrides = cleanSiteTextOverrides(stored);
+  if (!overrides["nearby.help"]) {
+    const legacy = await siteSetting(db, "nearby_help_text").catch(() => null);
+    if (typeof legacy === "string" && legacy.trim() &&
+        legacy.trim() !== NEARBY_HELP_DEFAULT)
+      overrides["nearby.help"] = legacy.trim().slice(0, 1000);
+  }
+  return overrides;
+}
+async function siteTexts(db: D1Database): Promise<Record<string, string>> {
+  return mergeSiteTexts(await siteTextOverrides(db));
+}
 async function nearbyHelpText(db: D1Database): Promise<string> {
-  const v = await siteSetting(db, "nearby_help_text").catch(() => null);
-  return typeof v === "string" && v.trim() ? v : NEARBY_HELP_DEFAULT;
+  return (await siteTexts(db))["nearby.help"] ?? NEARBY_HELP_DEFAULT;
 }
 app.get("/api/v1/site-status", async (c) => c.json({
   company: publicCompanyProfile(await companyProfile(c.env.DB)),
   comingSoon: (await siteSetting(c.env.DB, "coming_soon")) === true,
+  texts: await siteTexts(c.env.DB),
   nearbyHelpText: await nearbyHelpText(c.env.DB),
   notifications: {
     inApp: true,
@@ -3995,20 +4013,120 @@ app.post("/api/v1/nexus/draws/:id/draw-winner", requireKind("nexus"), async (c) 
 // Rule-based live guide (no AI model in production yet): answers only from
 // live deals / the signed-in customer's wallet, Plus and rewards. It never
 // invents deals, prices or prizes. English + Roman Nepali keywords.
-const CHAT_QUICK = ["Cheapest deals", "Sasto deal chha?", "How do I claim?",
-  "My wallet / code", "SaveGara Plus kati?", "Scratch & Win", "Talk to a person"];
+const CHAT_QUICK = ["Cheapest deals", "Deals under NPR 3,500", "30% off deals",
+  "Spa deals in Thamel", "How do I claim?", "My wallet / code", "Talk to a person"];
 function chatDealCard(r: any) {
   const d = mapDeal(r);
   return { id: d.id, title: d.title, vendorName: d.vendorName, area: d.area, city: d.city,
     normalPricePaisa: d.normalPricePaisa, dealPricePaisa: d.dealPricePaisa,
+    discountPct: d.discountPct, category: d.category, categoryName: d.categoryName,
     quantityLeft: d.quantityLeft, paymentMode: d.paymentMode, photoUrl: d.photoUrl,
-    expiresAt: d.expiresAt };
+    bookable: d.bookable, expiresAt: d.expiresAt };
 }
 async function liveDeals(db: D1Database, where = "", params: unknown[] = [], order = "d.quantity_claimed DESC, d.created_at DESC", limit = 3) {
   return all<any>(db,
     `${DEAL_SELECT} WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
      AND (d.expires_at IS NULL OR d.expires_at > ?) ${where} ORDER BY ${order} LIMIT ?`,
     nowIso(), ...params, limit);
+}
+
+
+/** Exact chatbot deal search: EVERY parsed filter is a hard SQL filter.
+ *  No match means an honest "no match", never unrelated deals (Silver,
+ *  28 Dec 2026: price questions used to return everything). */
+async function chatExactSearch(db: D1Database, q: ChatDealQuery) {
+  const where: string[] = []; const params: unknown[] = [];
+  if (q.priceMaxPaisa != null) {
+    where.push(`d.deal_price_paisa ${q.priceMaxStrict ? "<" : "<="} ?`);
+    params.push(q.priceMaxPaisa);
+  }
+  if (q.priceMinPaisa != null) {
+    where.push(`d.deal_price_paisa ${q.priceMinStrict ? ">" : ">="} ?`);
+    params.push(q.priceMinPaisa);
+  }
+  const discountExpr =
+    "(CASE WHEN d.normal_price_paisa > 0 THEN (1.0 - CAST(d.deal_price_paisa AS REAL)/d.normal_price_paisa)*100 ELSE 0 END)";
+  if (q.discountMinPct != null) {
+    where.push(`${discountExpr} ${q.discountMinStrict ? ">" : ">="} ?`);
+    params.push(q.discountMinPct);
+  }
+  if (q.discountMaxPct != null) {
+    where.push(`${discountExpr} <= ?`); params.push(q.discountMaxPct);
+  }
+  if (q.ratingMin != null) {
+    where.push(`COALESCE((SELECT AVG(rating) FROM reviews r WHERE r.deal_id=d.id AND r.status='published'),0) >= ?`);
+    params.push(q.ratingMin);
+  }
+  if (q.categorySlugs.length) {
+    const ph = q.categorySlugs.map(() => "?").join(",");
+    where.push(`(EXISTS (SELECT 1 FROM categories cc WHERE cc.id=d.category_id AND cc.slug IN (${ph}))
+      OR EXISTS (SELECT 1 FROM deal_categories dc JOIN categories cc ON cc.id=dc.category_id
+        LEFT JOIN categories pc ON pc.id=cc.parent_id
+        WHERE dc.deal_id=d.id AND (cc.slug IN (${ph}) OR pc.slug IN (${ph}))))`);
+    params.push(...q.categorySlugs, ...q.categorySlugs, ...q.categorySlugs);
+  }
+  for (const area of q.areas) {
+    const like = `%${area}%`;
+    where.push(`EXISTS (SELECT 1 FROM vendor_branches bb WHERE bb.vendor_id=d.vendor_id
+      AND (d.branch_ids_json IS NULL OR instr(d.branch_ids_json, bb.id) > 0)
+      AND (bb.area LIKE ? OR bb.city LIKE ? OR bb.tole LIKE ? OR
+           bb.municipality LIKE ? OR bb.address LIKE ?))`);
+    params.push(like, like, like, like, like);
+  }
+  if (q.keywords.length) {
+    where.push(`(${q.keywords.map(() =>
+      "(d.title LIKE ? OR d.description LIKE ? OR v.business_name LIKE ? OR EXISTS " +
+      "(SELECT 1 FROM deal_categories dc JOIN categories cc ON cc.id=dc.category_id " +
+      "WHERE dc.deal_id=d.id AND (cc.slug LIKE ? OR cc.name LIKE ?)))").join(" AND ")})`);
+    for (const k of q.keywords) params.push(...Array(5).fill(`%${k}%`));
+  }
+  if (q.bookableOnly) where.push("d.bookable = 1");
+  const slotExists = (extra: string, extraParams: unknown[]) => {
+    where.push(`EXISTS (SELECT 1 FROM deal_slots ds WHERE ds.deal_id=d.id
+      AND ds.booked < ds.capacity ${extra})`);
+    params.push(...extraParams);
+  };
+  if (q.bookableOnly && (q.slotDate || q.slotFromTime || q.slotToTime)) {
+    let extra = ""; const ep: unknown[] = [];
+    if (q.slotDate) { extra += " AND ds.slot_date = ?"; ep.push(q.slotDate); }
+    else extra += " AND ds.slot_date >= date('now', '+5 hours', '+45 minutes')";
+    if (q.slotFromTime) { extra += " AND ds.starts_at >= ?"; ep.push(q.slotFromTime); }
+    if (q.slotToTime) { extra += " AND ds.starts_at < ?"; ep.push(q.slotToTime); }
+    slotExists(extra, ep);
+  } else if (q.slotDate) {
+    // "deals today/tomorrow": a slot that day, or the deal ends that day.
+    where.push(`(EXISTS (SELECT 1 FROM deal_slots ds WHERE ds.deal_id=d.id
+        AND ds.slot_date = ? AND ds.booked < ds.capacity)
+      OR date(d.expires_at) = ?)`);
+    params.push(q.slotDate, q.slotDate);
+  }
+  if (q.minQuantityLeft)
+    { where.push("COALESCE(d.quantity_total,0) - d.quantity_claimed >= ?");
+      params.push(q.minQuantityLeft); }
+  if (q.paymentMode) { where.push("d.payment_mode = ?"); params.push(q.paymentMode); }
+  if (q.deliveryOnly) where.push("d.delivery_mode IN ('delivery','both')");
+  if (q.plusOnly) where.push("(d.plus_member_only = 1 OR d.member_price_paisa IS NOT NULL)");
+  if (q.flashOnly) where.push("d.deal_type = 'flash_sale'");
+  if (q.endingWithinHours) {
+    where.push("d.expires_at IS NOT NULL AND d.expires_at <= ?");
+    params.push(new Date(Date.now() + q.endingWithinHours * 3600_000).toISOString());
+  }
+  const order = {
+    price_low: "d.deal_price_paisa ASC, d.created_at DESC",
+    price_high: "d.deal_price_paisa DESC, d.created_at DESC",
+    discount: `${discountExpr} DESC, d.deal_price_paisa ASC`,
+    ending: "(d.expires_at IS NULL) ASC, d.expires_at ASC",
+    rating: "(review_count > 0) DESC, rating DESC, review_count DESC",
+    trending: "d.quantity_claimed DESC, d.created_at DESC",
+  }[q.sort];
+  const whereSql = where.length ? `AND ${where.join(" AND ")}` : "";
+  const rows = await liveDeals(db, whereSql, params, order, 5);
+  const totalRow = await first<any>(db,
+    `SELECT COUNT(DISTINCT d.id) n FROM deals d JOIN vendors v ON v.id=d.vendor_id
+     WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
+       AND (d.expires_at IS NULL OR d.expires_at > ?) ${whereSql}`,
+    nowIso(), ...params).catch(() => null);
+  return { rows, total: totalRow?.n ?? rows.length };
 }
 
 app.post("/api/v1/chat", async (c) => {
@@ -4031,6 +4149,17 @@ app.post("/api/v1/chat", async (c) => {
     "ठमेल": "thamel", "काठमाडौं": "kathmandu", "पोखरा": "pokhara",
     "अस्वीकार": "refused", "बन्द": "closed", "चलेन": "not working",
     "आएन": "aayena", "दुईपटक": "twice", "काटियो": "charged",
+    "भन्दा": "bhanda", "कम": "kam", "बढी": "badi", "माथि": "mathi",
+    "तल": "tala", "सम्म": "samma", "देखि": "dekhi", "छुट": "chhut",
+    "प्रतिशत": "pratishat", "रुपैयाँ": "rupaiya", "रुपैया": "rupaiya",
+    "हजार": "hajar", "लाख": "lakh", "भोलि": "bholi", "बिहान": "bihana",
+    "बेलुका": "beluka", "बजे": "baje", "पछि": "pachhi", "होटल": "hotel",
+    "सैलुन": "salon", "जिम": "gym", "फिल्म": "movie", "लुगा": "clothes",
+    "जुत्ता": "shoes", "मोबाइल": "mobile", "कोठा": "room", "यात्रा": "travel",
+    "शिक्षा": "education", "विद्यालय": "school", "किराना": "grocery",
+    "बुकिङ": "booking", "स्लट": "slot", "जना": "jana", "ठमेलमा": "thamel",
+    "पोखरामा": "pokhara", "पाटन": "patan", "भक्तपुर": "bhaktapur",
+    "बौद्ध": "boudha", "कलंकी": "kalanki", "बलाजु": "balaju",
   };
   let msg = input.message.toLowerCase();
   for (const [dev, roman] of Object.entries(DEVANAGARI_WORDS))
@@ -4043,7 +4172,8 @@ app.post("/api/v1/chat", async (c) => {
       resolved: true, needsHuman: false, ...extra });
   const npr = (p: number) => `NPR ${Math.round(p / 100).toLocaleString("en-IN")}`;
 
-  if (has("talk to a person", "human", "manche") &&
+  if ((has("talk to a person", "human") ||
+        (has("manche") && !/\d/.test(msg) && !has("deal", "offer"))) &&
       !has("refund", "refused", "dishonour", "charged", "payment", "code", "login", "otp"))
     return reply("I can usually solve it here first. Tell me exactly what happened — deal/vendor, claim code if you have one, and what went wrong.",
       [], { resolved: false, needsHuman: false, intent: "needs_detail",
@@ -4064,6 +4194,57 @@ app.post("/api/v1/chat", async (c) => {
     if (!claims.length) return reply("Your Wallet has no active claims yet. Grab any deal — pay-at-venue deals need only your free account — and your code appears in Wallet.");
     const lines = claims.map((cl) => `• ${cl.deal_title} (${cl.vendor_name}) — code ${cl.claim_code}, ${cl.status === "issued" ? "accepted, you're entitled" : "waiting vendor acceptance"}, balance due ${npr(cl.balance_due_paisa)}`);
     return reply(`Your active claims:\n${lines.join("\n")}\nShow the code at the venue; the vendor redeems it in their portal.`);
+  }
+
+  // Exact deal search: any hard filter (price less/more/between, discount %,
+  // category, area, slots, payment, rating…) is applied in SQL and only
+  // exact matches come back. This runs before generic info answers so
+  // "pay-at-venue spa under 3500 in Thamel" searches instead of lecturing.
+  {
+    const areaRows = await all<any>(c.env.DB,
+      `SELECT DISTINCT area, city, tole, municipality FROM vendor_branches
+       WHERE area IS NOT NULL OR tole IS NOT NULL LIMIT 200`).catch(() => []);
+    const knownAreas = areaRows.flatMap((r: any) =>
+      [r.area, r.city, r.tole, r.municipality]).filter(Boolean);
+    const query = parseChatDealQuery(msg, { knownAreas });
+    const hardFilter = query.priceMinPaisa != null || query.priceMaxPaisa != null ||
+      query.discountMinPct != null || query.discountMaxPct != null ||
+      query.ratingMin != null || query.categorySlugs.length > 0 ||
+      query.areas.length > 0 || query.bookableOnly || query.slotDate ||
+      query.minQuantityLeft || query.paymentMode || query.deliveryOnly ||
+      query.plusOnly || query.flashOnly || query.endingWithinHours;
+    const wantsList = has("show", "list", "find", "search", "cheapest", "sasto",
+      "ending soon", "last minute", "biggest discount", "top rated") &&
+      has("deal", "offer", "sasto", "cheapest", "discount", "rated");
+    if (query.contradiction)
+      return reply(query.contradiction, [],
+        { intent: "contradictory_filters", exact: true, filters: query.labels });
+    if (hardFilter || wantsList) {
+      const texts = await siteTexts(c.env.DB);
+      const { rows, total } = await chatExactSearch(c.env.DB, query);
+      const filterText = query.labels.length ? query.labels.join(" · ")
+        : query.keywords.length ? `“${query.keywords.join(" ")}”` : "all live deals";
+      if (!rows.length)
+        return reply(fillTemplate(texts["chat.noMatch"], { filters: filterText }), [],
+          { intent: "deal_search", exact: true, filters: query.labels,
+            totalMatches: 0,
+            quickPrompts: ["Cheapest deals", "Deals under NPR 5,000",
+              "30% off deals", "Talk to a person"] });
+      const lines = rows.map((r: any) => {
+        const d = mapDeal(r);
+        return `• ${d.title} (${d.vendorName}${d.area ? `, ${d.area}` : ""}) — ` +
+          `${npr(d.dealPricePaisa)}${d.discountPct ? ` (${d.discountPct}% off, was ${npr(d.normalPricePaisa)})` : ""}` +
+          `, ${d.quantityLeft} left`;
+      });
+      const head = fillTemplate(texts["chat.matchCount"],
+        { count: total, filters: filterText });
+      return reply(`${head}\n${lines.join("\n")}` +
+        (total > rows.length ? `\nShowing first ${rows.length} — add a filter to narrow it.` : "") +
+        "\nTap a deal to view & grab.",
+        rows.map(chatDealCard),
+        { intent: "deal_search", exact: true, filters: query.labels,
+          totalMatches: total });
+    }
   }
   if (has("plus", "membership", "subscribe", "kati parcha member")) {
     const prices = await plusPrices(c.env.DB);
@@ -4099,27 +4280,26 @@ app.post("/api/v1/chat", async (c) => {
     return reply("Payment: pay-at-venue = pay the venue, no commission. Token/full-prepay = money passes through SaveGara first (eSewa/Khalti/FonePay/bank transaction ID, verified by Nexus), vendor is paid after redeeming your code. Automatic checkout starts after merchant approval — until then verification is manual and honest.");
   if (has("delivery", "pathao", "indrive", "rider"))
     return reply("Delivery deals show a partner (Pathao/inDrive/business rider) and fee estimate on the deal when the vendor offers it. Most spa/dental/stay deals are visit-only — check “How to redeem” on the deal.");
-  if (has("cheapest", "sasto", "sabai bhanda sasto", "lowest"))
-    { const rows = await liveDeals(c.env.DB, "", [], "d.deal_price_paisa ASC");
-      return rows.length ? reply(`Sabai bhanda sasto live deals ahile: ${rows.map((r) => `${r.title} ${npr(r.deal_price_paisa)}`).join(" · ")}. Tap one to grab.`, rows.map(chatDealCard))
-        : reply("Ahile kunai deal live chhaina — real vendors are onboarding. Check back soon."); }
-  if (has("ending", "last minute", "today", "aaja", "tonight", "chhito"))
-    { const rows = await liveDeals(c.env.DB, "", [], "d.expires_at ASC");
-      return rows.length ? reply(`Aaja / ending-soon live deals: ${rows.map((r) => `${r.title} (${Math.max(0, (r.quantity_total ?? 0) - r.quantity_claimed)} left)`).join(" · ")}.`, rows.map(chatDealCard))
-        : reply("No live deals right now — first real deals are being listed in Kathmandu Valley."); }
-  // Keyword/category search over live deals only.
-  const stop = new Set(["deal", "deals", "chha", "cha", "kati", "price", "offer", "offers", "the", "for", "near", "me", "please", "want", "need", "show", "any", "what", "sasto"]);
-  const tokens = msg.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length >= 3 && !stop.has(t)).slice(0, 4);
-  if (tokens.length) {
-    const where = `AND (${tokens.map(() => "(d.title LIKE ? OR d.description LIKE ? OR v.business_name LIKE ? OR cat.slug LIKE ? OR cat.name LIKE ?)").join(" OR ")})`;
-    const params = tokens.flatMap((t) => Array(5).fill(`%${t}%`));
-    const rows = await liveDeals(c.env.DB, where, params);
-    if (rows.length)
-      return reply(`Live deals matching “${input.message}”: ${rows.map((r) => `${r.title} — ${npr(r.deal_price_paisa)} (was ${npr(r.normal_price_paisa)}), ${Math.max(0, (r.quantity_total ?? 0) - r.quantity_claimed)} left`).join(" · ")}. Tap to view & claim.`, rows.map(chatDealCard));
-    const any = await liveDeals(c.env.DB);
-    return reply(any.length
-      ? `“${input.message}” ko live deal ahile chhaina. Here is what is live instead — I only show real deals, never invented ones.`
-      : "Ahile kunai deal live chhaina — real vendors are onboarding in Kathmandu Valley. Try Scratch & Win in Rewards meanwhile.", any.map(chatDealCard));
+  // Keyword-only search: exact title/vendor/category match, no padding
+  // with unrelated deals when nothing matches.
+  {
+    const query = parseChatDealQuery(msg);
+    if (query.keywords.length) {
+      const texts = await siteTexts(c.env.DB);
+      const { rows, total } = await chatExactSearch(c.env.DB, query);
+      if (rows.length)
+        return reply(`${fillTemplate(texts["chat.matchCount"],
+            { count: total, filters: `“${query.keywords.join(" ")}”` })}\n` +
+          rows.map((r: any) => `• ${r.title} — ${npr(r.deal_price_paisa)}`).join("\n") +
+          "\nTap a deal to view & grab.",
+          rows.map(chatDealCard),
+          { intent: "deal_search", exact: true, filters: query.labels, totalMatches: total });
+      return reply(fillTemplate(texts["chat.noMatch"],
+          { filters: `“${input.message}”` }), [],
+        { intent: "deal_search", exact: true, filters: [], totalMatches: 0,
+          quickPrompts: ["Cheapest deals", "Deals under NPR 5,000",
+            "Spa deals in Thamel", "Talk to a person"] });
+    }
   }
   const rows = await liveDeals(c.env.DB);
   return reply(rows.length
@@ -5718,6 +5898,66 @@ app.put("/api/v1/nexus/company-profile", requireKind("nexus"), async (c) => {
   return c.json({ ok: true, profile: input, publicProfile: publicCompanyProfile(input),
     message: "Company profile saved — invoices, Plus payments, footer and support now use it." });
 });
+
+// ---- Site text CMS: every app line editable in Nexus, no Git needed ----
+// Defaults live in shared/site-text.ts; only overrides are stored.
+app.get("/api/v1/nexus/site-texts", requireKind("nexus"), async (c) => {
+  const overrides = await siteTextOverrides(c.env.DB);
+  return c.json({
+    definitions: SITE_TEXT_DEFS,
+    defaults: SITE_TEXT_DEFAULTS,
+    overrides,
+    texts: mergeSiteTexts(overrides),
+    groups: [...new Set(SITE_TEXT_DEFS.map((d) => d.group))],
+    guidance: "Edit any line and Save — customers/vendors see it on next load. " +
+      "Empty or Reset returns that line to its built-in default. " +
+      "{count} style placeholders are filled by the app; keep them.",
+  });
+});
+function siteTextEditor(c: any): boolean {
+  return ["nexus_super_admin", "platform_admin"].includes(c.get("session")?.nexusRole ?? "");
+}
+app.put("/api/v1/nexus/site-texts", requireKind("nexus"), async (c) => {
+  if (!siteTextEditor(c))
+    return c.json({ error: "forbidden", message: "Super Admin / Platform Admin only" }, 403);
+  const input = await body(c, z.object({
+    texts: z.record(z.string(), z.string().max(1000)),
+  }));
+  if (isResponse(input)) return input;
+  const unknown = Object.keys(input.texts).filter((k) => !SITE_TEXT_KEYS.has(k));
+  if (unknown.length)
+    return c.json({ error: "validation",
+      message: `Unknown site-text key(s): ${unknown.join(", ")}` }, 422);
+  const overrides = cleanSiteTextOverrides(input.texts);
+  const by = c.get("session")!.nexusUserId!;
+  await saveSiteSetting(c.env.DB, "site_texts", overrides, by);
+  // Keep the legacy nearby key in sync for any older reader.
+  await saveSiteSetting(c.env.DB, "nearby_help_text",
+    overrides["nearby.help"] ?? "", by);
+  await audit(c.env.DB, by, "site_texts_updated", "site_settings", "site_texts",
+    null, JSON.stringify(Object.keys(overrides)));
+  return c.json({ ok: true, overrides, texts: mergeSiteTexts(overrides),
+    message: "Site text saved — the app shows your wording on next load." });
+});
+app.post("/api/v1/nexus/site-texts/reset", requireKind("nexus"), async (c) => {
+  if (!siteTextEditor(c))
+    return c.json({ error: "forbidden", message: "Super Admin / Platform Admin only" }, 403);
+  const input = await body(c, z.object({ key: z.string().max(80).optional() }));
+  if (isResponse(input)) return input;
+  if (input.key && !SITE_TEXT_KEYS.has(input.key))
+    return c.json({ error: "validation", message: `Unknown site-text key: ${input.key}` }, 422);
+  const overrides = await siteTextOverrides(c.env.DB);
+  if (input.key) delete overrides[input.key];
+  const next = input.key ? overrides : {};
+  const by = c.get("session")!.nexusUserId!;
+  await saveSiteSetting(c.env.DB, "site_texts", next, by);
+  await saveSiteSetting(c.env.DB, "nearby_help_text", next["nearby.help"] ?? "", by);
+  await audit(c.env.DB, by, "site_texts_reset", "site_settings", "site_texts",
+    null, input.key ?? "all");
+  return c.json({ ok: true, overrides: next, texts: mergeSiteTexts(next),
+    message: input.key ? "That line is back to its default."
+      : "All site text is back to the built-in defaults." });
+});
 app.get("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
   return c.json({ plusPrices: await plusPrices(c.env.DB), paymentDetails: await siteSetting(c.env.DB, "payment_details"),
     comingSoon: await siteSetting(c.env.DB, "coming_soon"),
@@ -5749,7 +5989,15 @@ app.patch("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
     await set("company_profile", central);
   }
   if (input.comingSoon != null) await set("coming_soon", input.comingSoon);
-  if (input.nearbyHelpText != null) await set("nearby_help_text", input.nearbyHelpText.trim());
+  if (input.nearbyHelpText != null) {
+    await set("nearby_help_text", input.nearbyHelpText.trim());
+    const overrides = await siteTextOverrides(c.env.DB);
+    if (input.nearbyHelpText.trim() &&
+        input.nearbyHelpText.trim() !== NEARBY_HELP_DEFAULT)
+      overrides["nearby.help"] = input.nearbyHelpText.trim();
+    else delete overrides["nearby.help"];
+    await set("site_texts", overrides);
+  }
   await audit(c.env.DB, by!, "settings_updated", "site_settings", "settings", null, JSON.stringify(Object.keys(input)));
   return c.json({ ok: true, plusPrices: await plusPrices(c.env.DB), nearbyHelpText: await nearbyHelpText(c.env.DB) });
 });
