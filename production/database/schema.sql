@@ -452,6 +452,9 @@ CREATE TABLE support_tickets (
   priority TEXT NOT NULL DEFAULT 'normal',
   assigned_to TEXT REFERENCES nexus_users(id),
   due_at TEXT, first_response_at TEXT, resolved_at TEXT, closed_at TEXT, resolution TEXT,
+  contact_name TEXT, contact_phone TEXT, contact_email TEXT,
+  spam_score INTEGER NOT NULL DEFAULT 0, spam_flags_json TEXT,
+  deleted_at TEXT, deleted_by TEXT, delete_reason TEXT,
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
@@ -465,6 +468,8 @@ CREATE TABLE support_ticket_messages (
 CREATE INDEX idx_support_queue ON support_tickets(status, priority, assigned_to, due_at, created_at);
 CREATE INDEX idx_support_category ON support_tickets(category, status, created_at);
 CREATE INDEX idx_support_messages_ticket ON support_ticket_messages(ticket_id, created_at);
+CREATE INDEX idx_support_deleted_queue ON support_tickets(deleted_at, status, created_at);
+CREATE INDEX idx_support_contact_recent ON support_tickets(contact_phone, source, created_at);
 
 CREATE TABLE guarantee_cases (
   id          TEXT PRIMARY KEY,
@@ -565,9 +570,14 @@ CREATE TABLE points_ledger (
   reason      TEXT NOT NULL,              -- scratch_win, referral...
   entity_kind TEXT,
   entity_id   TEXT,
+  balance_after INTEGER,                 -- running balance after this entry (020)
+  note        TEXT,
+  actor_kind  TEXT,                      -- customer/vendor/nexus/system
+  actor_id    TEXT,
   created_at  TEXT NOT NULL
 );
 CREATE INDEX idx_points_user ON points_ledger(user_id, created_at);
+CREATE INDEX idx_points_reason_date ON points_ledger(reason, created_at);
 
 CREATE TABLE scratch_plays (
   id          TEXT PRIMARY KEY,
