@@ -17,8 +17,8 @@ twice; every tab says its purpose in one line under the navigation, and
 | **Money** | All cash through SaveGara. Payouts & refunds: released vendor payouts (mark paid with method + reference), customer refund queue. Invoices: Nepali-standard vendor invoices (create/issue/email PDF, payments received, credit notes). Exports: claims/payouts CSV+PDF | Pay a vendor, refund a customer, bill a vendor, month-end accounting |
 | **Support** | Assigned ticket queue (auto category/priority/SLA/least-loaded owner, public reply vs internal note, resolution required), Purchase Guarantee, community moderation, reported reviews/deal reports | Customer/vendor complains; guarantee claim |
 | **Insights** | Filtered insights: period/category/vendor/payment/status/place, previous-period comparison, category/daily/deal/vendor breakdowns aggregated in SQL | Weekly check; investigate one vendor/category |
-| **Settings** | **Company profile first**: legal name/registration/PAN-VAT/address, support/vendor/finance/grievance email+phone, owner (private unless published), bank/eSewa/Khalti/FonePay — entered once for invoices, Plus, footer, support and vendor communication. Then categories, team/roles, account, audit | First setup; company/contact/bank changes |
-| **Dev / QA** (owner) | Coming Soon gate, homepage site text, system checks, launch gates, QA checklist, playbooks, vendor API keys & call logs | Launch control; not daily business |
+| **Settings** | **Company profile first**: legal name/registration/PAN-VAT/address, support/vendor/finance/grievance email+phone, owner (private unless published), bank/eSewa/Khalti/FonePay — entered once for invoices, Plus, footer, support and vendor communication. **Site text**: every app heading/button/line editable with search, preview and reset to defaults — no Git needed. Then categories, team/roles, account, audit | First setup; company/contact/bank changes |
+| **Dev / QA** (owner) | Coming Soon gate, system checks, launch gates, QA checklist, playbooks, vendor API keys & call logs | Launch control; not daily business |
 
 ## What was merged/removed (27 Dec 2026)
 

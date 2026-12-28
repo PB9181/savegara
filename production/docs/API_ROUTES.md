@@ -111,8 +111,15 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 
 ## Chatbot / support — LIVE (rule-based live guide, no AI model yet)
 - 🌐/👤 `POST /chat` {message} — English + Roman Nepali + Devanagari
-  (Nepali voice) rules grounded in live deals (cheapest/ending/keyword
-  search), signed-in wallet/Plus/rewards; returns deal cards +
+  (Nepali voice) rules grounded in live deals. **Exact deal search**
+  (28 Dec 2026): price less/more/between/exact (Rs/NPR/k/hajar/lakh,
+  Devanagari digits), discount %, category, area/tole/municipality,
+  bookable slots + date/time, payment mode, delivery, Plus, flash,
+  rating, people/quantity — every filter is a hard SQL filter, response
+  carries `exact:true, filters:[labels], totalMatches`; no match returns
+  zero deals with an honest message (never unrelated deals), and
+  contradictory asks ("under 3500, more than 4000") are called out.
+  Signed-in wallet/Plus/rewards; returns deal cards +
   `resolved/needsHuman/suggestedAction`; never invents deals/prices/prizes.
   No "did that solve it?" prompt: only when it cannot solve a genuine
   problem does `needsHuman` tell the client to show email/call (company
@@ -238,6 +245,14 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🛡 `GET /nexus/audit-log`
 - 🛡 `GET /nexus/settings` · `PATCH /nexus/settings` — coming soon,
   Plus prices, commission defaults, social/payment config
+- 🛡 `GET /nexus/site-texts` · `PUT /nexus/site-texts` {texts} ·
+  `POST /nexus/site-texts/reset` {key?} — **Site text CMS** (28 Dec 2026):
+  every customer/vendor app line (defaults in `src/shared/site-text.ts`,
+  100+ keys grouped by page area) editable in Nexus → Settings → Site
+  text with search/group/changed-only/preview; only overrides stored in
+  `site_settings.site_texts`, merged copy served in `GET /site-status`
+  as `texts`; reset one/all restores defaults; Super/Platform Admin
+  only, audited. Migration `021-chat-exact-search-site-text.sql`.
 - 🛡 `POST /nexus/reset-clean-business` — owner only, typed RESET confirm
 
 ## Vendor API (integrations, later)
@@ -303,7 +318,7 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   `/offline.html`, install prompt + offline/update banners (PwaTools).
 
 ## Final parity polish (27 Dec 2026, migration 007)
-- `GET /site-status` (public): `{comingSoon, notifications:{inApp,email,
+- `GET /site-status` (public): `{comingSoon, texts, nearbyHelpText, company, notifications:{inApp,email,
   push:{available:false,reason}}, points}`. Coming Soon ON (Nexus Dev/QA or
   settings) gates the customer site and `POST /claims` returns 503
   `coming_soon`; Vendor/Nexus keep working, signed-in Nexus previews.
