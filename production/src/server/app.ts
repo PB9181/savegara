@@ -8,7 +8,11 @@ import {
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
 import { emailResetConfigured, sendPasswordResetEmail, sendEmail } from "./email";
-import { pdfResponse, buildInvoicePdf, invoicePdfResponse } from "./pdf";
+import { pdfResponse, buildInvoicePdf, invoicePdfResponse, signedContractPdfResponse } from "./pdf";
+import {
+  accountEncryptionConfigured, decryptAccountSecret, encryptAccountSecret,
+  newRecoveryCodes, newTotpSecret, recoveryCodeHash, verifyTotp,
+} from "./security";
 import { generateCopy } from "../shared/copywriter";
 import { encodePlusCode, formatNepalAddress, googleDirectionsUrl, isOutsideNepalPin } from "../shared/address";
 import { isGoogleShortMapLink, parseLocationInput } from "../shared/location-input";
@@ -20,6 +24,19 @@ type Vars = { session?: import("./lib").SessionUser };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 app.use("*", optionalSession);
+// Company standard: a temporary Nexus password (created by a Super Admin)
+// can only be used to set a personal password. Everything else stays locked
+// until that first change is done.
+app.use("*", async (c, next) => {
+  const session = c.get("session");
+  const allowed = new Set(["/api/v1/nexus/me", "/api/v1/auth/password/change",
+    "/api/v1/auth/logout"]);
+  if (session?.kind === "nexus" && session.mustChangePassword &&
+      c.req.path.startsWith("/api/v1/") && !allowed.has(c.req.path))
+    return c.json({ error: "password_change_required",
+      message: "Set your own Nexus password first (Settings -> My account). Temporary passwords cannot open Nexus." }, 403);
+  await next();
+});
 app.onError((err, c) => {
   console.error(err);
   return c.json({ error: "internal", message: "Something went wrong" }, 500);
@@ -565,19 +582,113 @@ async function ensureCurrentContract(db: any) {
 }
 async function recordContractAcceptance(c: any, vendorId: string, signerName: string, sessionRef: string) {
   const contractId = await ensureCurrentContract(c.env.DB);
-  await run(c.env.DB, `INSERT OR IGNORE INTO contract_acceptances
+  const inserted: any = await run(c.env.DB, `INSERT OR IGNORE INTO contract_acceptances
       (id, vendor_id, contract_id, signer_name, content_hash, device_info, session_ref, accepted_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     newId("acc"), vendorId, contractId, signerName,
     await sha256Hex(CONTRACT_CANONICAL_TEXT), c.req.header("user-agent") ?? null, sessionRef, nowIso());
-  return contractAcceptance(c.env.DB, vendorId);
+  const acceptance = await contractAcceptance(c.env.DB, vendorId);
+  const created = (inserted?.meta?.changes ?? 0) === 1;
+  if (created) {
+    const vendor = await first<any>(c.env.DB,
+      "SELECT business_name, vendor_number FROM vendors WHERE id = ?", vendorId);
+    const label = `${vendorNumberLabel(vendor?.vendor_number) ?? "New vendor"} ${vendor?.business_name ?? ""}`.trim();
+    await notify(c.env.DB, "nexus", "nexus", "contract_signed",
+      `Contract signed: ${label}`,
+      `${signerName} signed vendor agreement v${CONTRACT_VERSION}. Next: Nexus Today -> ` +
+      "Contract signed queue, check the signed copy, then Acknowledge & park partner in Vendors.",
+      "vendor", vendorId);
+  }
+  return { acceptance, created };
 }
 async function contractAcceptance(db: any, vendorId: string) {
   const r = await first<any>(db,
-    `SELECT ca.signer_name, ca.content_hash, ca.accepted_at, ct.version
+    `SELECT ca.id, ca.signer_name, ca.content_hash, ca.accepted_at,
+            ca.acknowledged_at, ca.acknowledged_by, ca.acknowledgement_note,
+            nu.name AS acknowledged_by_name, ct.version
      FROM contract_acceptances ca JOIN contracts ct ON ct.id = ca.contract_id
+     LEFT JOIN nexus_users nu ON nu.id = ca.acknowledged_by
      WHERE ca.vendor_id = ? AND ct.kind = ? AND ct.version = ?`, vendorId, CONTRACT_KIND, CONTRACT_VERSION);
-  return r ? { signerName: r.signer_name, contentHash: r.content_hash, acceptedAt: r.accepted_at, version: r.version } : null;
+  return r ? { id: r.id, signerName: r.signer_name, contentHash: r.content_hash,
+    acceptedAt: r.accepted_at, version: r.version,
+    acknowledgedAt: r.acknowledged_at ?? null,
+    acknowledgedBy: r.acknowledged_by ?? null,
+    acknowledgedByName: r.acknowledged_by_name ?? null,
+    acknowledgementNote: r.acknowledgement_note ?? null,
+    acknowledgementStatus: r.acknowledged_at ? "acknowledged" : "needs_acknowledgement" } : null;
+}
+
+/** What Nexus must do next for one partner. One answer, in order, so a
+ *  signed contract never sits as a vague notification with no owner. */
+function partnerNextAction(vendor: any, acceptance: any, setup?: any) {
+  if (vendor.status === "pending_approval")
+    return { code: "approve_vendor", owner: "nexus",
+      label: acceptance ? "Approve or reject vendor" : "Approve vendor, then chase signature",
+      detail: acceptance
+        ? "Contract is signed. Check business details/documents, approve or reject, then acknowledge and park the signed copy."
+        : "Vendor has not signed the current agreement yet. Approval alone does not allow publishing." };
+  if (vendor.status === "suspended" || vendor.status === "rejected")
+    return { code: "vendor_not_active", owner: "nexus",
+      label: `Vendor is ${vendor.status}`,
+      detail: "Signed copy stays parked in Vendors -> Manage. Reactivate only with a recorded reason." };
+  if (!acceptance)
+    return { code: "await_signature", owner: "vendor",
+      label: "Waiting for vendor signature",
+      detail: "Vendor signs in Vendor Portal -> Business. They can prepare drafts but cannot publish until signed." };
+  if (!acceptance.acknowledgedAt)
+    return { code: "acknowledge_contract", owner: "nexus",
+      label: "Acknowledge & park signed contract",
+      detail: "Open the signed copy, check signer/version, then acknowledge. The partner record stays in Vendors -> Manage." };
+  const missing: string[] = [];
+  if (setup) {
+    if (!setup.pinnedBranches) missing.push("map pin");
+    if (!setup.liveDeals) missing.push("first live offer");
+    if (!setup.payoutConfigured) missing.push("payout details (only needed for token/prepay)");
+  }
+  if (missing.length)
+    return { code: "finish_setup", owner: "vendor",
+      label: `Partner parked - finish setup: ${missing.join(", ")}`,
+      detail: "Contract is acknowledged. Help the vendor finish setup; no Nexus approval is waiting." };
+  return { code: "partner_active", owner: "none",
+    label: "Business Partner active",
+    detail: "Contract acknowledged and parked. Nexus only handles exceptions from here." };
+}
+async function vendorSetup(db: any, vendorId: string) {
+  const row = await first<any>(db,
+    `SELECT
+       (SELECT COUNT(*) FROM vendor_branches b WHERE b.vendor_id = v.id
+          AND b.lat IS NOT NULL AND b.lng IS NOT NULL) pinned_branches,
+       (SELECT COUNT(*) FROM deals d WHERE d.vendor_id = v.id
+          AND d.status = 'live' AND d.deleted_at IS NULL) live_deals,
+       (SELECT COUNT(*) FROM vendor_documents doc WHERE doc.vendor_id = v.id
+          AND doc.status = 'verified') verified_documents,
+       (SELECT COUNT(*) FROM vendor_documents doc WHERE doc.vendor_id = v.id
+          AND doc.status = 'submitted') submitted_documents,
+       v.payout_details_encrypted
+     FROM vendors v WHERE v.id = ?`, vendorId);
+  return { pinnedBranches: row?.pinned_branches ?? 0, liveDeals: row?.live_deals ?? 0,
+    verifiedDocuments: row?.verified_documents ?? 0,
+    submittedDocuments: row?.submitted_documents ?? 0,
+    payoutConfigured: !!row?.payout_details_encrypted };
+}
+async function signedContractData(db: any, vendorId: string) {
+  const vendor = await first<any>(db,
+    "SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL", vendorId);
+  if (!vendor) return null;
+  const acceptance = await contractAcceptance(db, vendorId);
+  if (!acceptance) return { vendor, acceptance: null, data: null };
+  return { vendor, acceptance, data: {
+    vendorNumber: vendorNumberLabel(vendor.vendor_number),
+    businessName: vendor.business_name, ownerName: vendor.owner_name,
+    email: vendor.email, mobile: vendor.mobile, category: vendor.category,
+    vendorStatus: vendor.status, signerName: acceptance.signerName,
+    acceptedAt: acceptance.acceptedAt, version: acceptance.version,
+    contentHash: acceptance.contentHash,
+    acknowledgedAt: acceptance.acknowledgedAt,
+    acknowledgedByName: acceptance.acknowledgedByName,
+    acknowledgementNote: acceptance.acknowledgementNote,
+    clauses: CONTRACT_FULL_CLAUSES, summaryNp: CONTRACT_SUMMARY_NP,
+  } };
 }
 
 /** Publish gate: drafts are always allowed (vendor can prepare), but an
@@ -1469,11 +1580,14 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
     `INSERT INTO vendor_branches (id, vendor_id, name, area, city, is_primary, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
     newId("brn"), vendorId, input.businessName, input.area ?? null, input.city, now, now);
-  await recordContractAcceptance(c, vendorId, input.signerName, staffId);
+  const signed = await recordContractAcceptance(c, vendorId, input.signerName, staffId);
   await notify(c.env.DB, "nexus", "nexus", "vendor_joined", `New vendor ${vendorNumberLabel(vendorNumber)}: ${input.businessName}`,
-    "Pending Nexus approval — approve in Nexus Overview. This notice clears itself once decided.", "vendor", vendorId);
+    "Pending Nexus approval - approve in Nexus Today. Contract signed at signup; after approval, acknowledge and park it in Vendors.", "vendor", vendorId);
   await activity(c.env.DB, "vendor", vendorId, "vendor_joined", "vendor", vendorId,
     `${vendorNumberLabel(vendorNumber)} ${input.businessName} registered, pending approval`);
+  if (signed.created)
+    await activity(c.env.DB, "vendor", vendorId, "contract_accepted", "vendor", vendorId,
+      `Accepted vendor agreement ${CONTRACT_VERSION} by ${input.signerName} at signup`);
   const token = await createSession(c, { vendorStaffId: staffId });
   return c.json({ vendor: { id: vendorId, vendorNumber: vendorNumberLabel(vendorNumber),
     businessName: input.businessName, status: "pending_approval" }, token }, 201);
@@ -1524,10 +1638,140 @@ app.post("/api/v1/vendor/contract/accept", requireKind("vendor"), async (c) => {
   const s = c.get("session")!;
   const input = await body(c, z.object({ signerName: z.string().trim().min(2).max(80), contractAccepted: z.literal(true) }));
   if (isResponse(input)) return input;
-  const acceptance = await recordContractAcceptance(c, s.vendorId!, input.signerName, s.vendorStaffId ?? s.sessionId);
-  await activity(c.env.DB, "vendor", s.vendorId!, "contract_accepted", "vendor", s.vendorId!,
-    `Accepted vendor agreement ${CONTRACT_VERSION} by ${acceptance?.signerName ?? input.signerName}`);
-  return c.json({ ok: true, contractSigned: true, contractVersion: CONTRACT_VERSION, contractAcceptance: acceptance });
+  const { acceptance, created } = await recordContractAcceptance(
+    c, s.vendorId!, input.signerName, s.vendorStaffId ?? s.sessionId);
+  if (created)
+    await activity(c.env.DB, "vendor", s.vendorId!, "contract_accepted", "vendor", s.vendorId!,
+      `Accepted vendor agreement ${CONTRACT_VERSION} by ${acceptance?.signerName ?? input.signerName}`);
+  return c.json({ ok: true, contractSigned: true, contractVersion: CONTRACT_VERSION,
+    contractAcceptance: acceptance,
+    next: acceptance?.acknowledgedAt
+      ? "SaveGara has acknowledged and parked your signed copy."
+      : "SaveGara Admin will check, acknowledge and park your signed copy in Vendors. No action needed from you." });
+});
+
+// The signed copy itself (partner record + clauses), for the vendor and Nexus.
+app.get("/api/v1/vendor/contract/signed-copy.pdf", requireKind("vendor"), async (c) => {
+  const found = await signedContractData(c.env.DB, c.get("session")!.vendorId!);
+  if (!found?.data)
+    return c.json({ error: "not_signed", message: "Sign the vendor agreement first; then your signed copy is here." }, 404);
+  return signedContractPdfResponse(
+    `savegara-signed-contract-${vendorNumberLabel(found.vendor.vendor_number) ?? found.vendor.id}.pdf`,
+    found.data);
+});
+app.get("/api/v1/nexus/vendors/:id/contract/signed-copy.pdf", requireKind("nexus"), async (c) => {
+  const found = await signedContractData(c.env.DB, c.req.param("id")!);
+  if (!found) return c.json({ error: "not_found", message: "Vendor not found" }, 404);
+  if (!found.data)
+    return c.json({ error: "not_signed", message: "This vendor has not signed the current agreement yet." }, 404);
+  return signedContractPdfResponse(
+    `savegara-signed-contract-${vendorNumberLabel(found.vendor.vendor_number) ?? found.vendor.id}.pdf`,
+    found.data);
+});
+
+// Admin acknowledgement: check signed copy -> park partner in Vendors.
+// Idempotent; CRM stage advances, vendor notified, activity/notification
+// cleared so Today stops asking once the job is done.
+app.post("/api/v1/nexus/vendors/:id/contract/acknowledge", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    note: z.string().trim().max(500).optional(),
+  }));
+  if (isResponse(input)) return input;
+  const vendorId = c.req.param("id")!;
+  const vendor = await first<any>(c.env.DB,
+    "SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL", vendorId);
+  if (!vendor) return c.json({ error: "not_found", message: "Vendor not found" }, 404);
+  const acceptance = await contractAcceptance(c.env.DB, vendorId);
+  if (!acceptance)
+    return c.json({ error: "not_signed",
+      message: "Nothing to acknowledge yet - vendor must sign in Vendor Portal -> Business first." }, 409);
+  const s = c.get("session")!;
+  const setup = await vendorSetup(c.env.DB, vendorId);
+  if (acceptance.acknowledgedAt)
+    return c.json({ ok: true, alreadyAcknowledged: true, contractAcceptance: acceptance,
+      nextAction: partnerNextAction(vendor, acceptance, setup) });
+  const now = nowIso();
+  const note = input.note || "Signed copy checked and parked in Vendors.";
+  await run(c.env.DB,
+    `UPDATE contract_acceptances SET acknowledged_at = ?, acknowledged_by = ?,
+       acknowledgement_note = ? WHERE id = ? AND acknowledged_at IS NULL`,
+    now, s.nexusUserId, note, acceptance.id);
+  const parkedStage = vendor.status === "active" ? "active" : "onboarded";
+  await run(c.env.DB,
+    `INSERT INTO vendor_crm (vendor_id, stage, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(vendor_id) DO UPDATE SET
+       stage = CASE WHEN vendor_crm.stage IN ('lead','contacted','onboarded')
+                    THEN excluded.stage ELSE vendor_crm.stage END,
+       updated_at = excluded.updated_at`, vendorId, parkedStage, now).catch(() => {});
+  await run(c.env.DB,
+    "INSERT INTO crm_notes (id, vendor_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)",
+    newId("note"), vendorId, s.nexusUserId,
+    `Contract v${acceptance.version} signed by ${acceptance.signerName}; signed copy checked, acknowledged and parked. ${note}`,
+    now).catch(() => {});
+  await run(c.env.DB,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, reason, details_json, vendor_visible, created_at)
+     VALUES (?, 'nexus', ?, 'contract_acknowledged', 'vendor', ?, ?, ?, ?, 1, ?)`,
+    newId("aud"), s.nexusUserId, vendorId, vendorId, note,
+    JSON.stringify({ version: acceptance.version, signerName: acceptance.signerName,
+      contentHash: acceptance.contentHash }), now);
+  await notify(c.env.DB, "vendor", vendorId, "contract_acknowledged",
+    "Partnership confirmed - signed contract parked",
+    `SaveGara checked and parked your signed agreement v${acceptance.version}. ` +
+    (vendor.status === "active"
+      ? "You can publish offers when your setup is ready."
+      : "Nexus approval is still the next step before publishing."),
+    "vendor", vendorId);
+  await run(c.env.DB,
+    `UPDATE notifications SET dismissed_at = COALESCE(dismissed_at, ?),
+       read_at = COALESCE(read_at, ?)
+     WHERE recipient_kind = 'nexus' AND kind = 'contract_signed' AND entity_id = ?`,
+    now, now, vendorId).catch(() => {});
+  await run(c.env.DB,
+    `UPDATE activity_events SET archived_at = COALESCE(archived_at, ?), archived_by = ?
+     WHERE vendor_id = ? AND event_kind = 'contract_accepted' AND archived_at IS NULL`,
+    now, s.nexusUserId, vendorId).catch(() => {});
+  await activity(c.env.DB, "nexus", s.nexusUserId!, "contract_acknowledged", "vendor", vendorId,
+    `Acknowledged and parked signed contract for ${vendor.business_name}`);
+  const updated = await contractAcceptance(c.env.DB, vendorId);
+  return c.json({ ok: true, contractAcceptance: updated,
+    nextAction: partnerNextAction(vendor, updated, setup),
+    message: "Acknowledged and parked in Vendors -> Manage. Signed copy stays downloadable there." });
+});
+
+// Chase an unsigned vendor without creating a support ticket.
+app.post("/api/v1/nexus/vendors/:id/contract/remind", requireKind("nexus"), async (c) => {
+  const vendorId = c.req.param("id")!;
+  const vendor = await first<any>(c.env.DB,
+    "SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL", vendorId);
+  if (!vendor) return c.json({ error: "not_found", message: "Vendor not found" }, 404);
+  if (await contractAcceptance(c.env.DB, vendorId))
+    return c.json({ error: "already_signed", message: "Already signed - acknowledge and park it instead." }, 409);
+  const s = c.get("session")!;
+  await notify(c.env.DB, "vendor", vendorId, "contract_reminder",
+    "Please sign your SaveGara vendor agreement",
+    "Vendor Portal -> Business -> tick the sections and sign. No fee, no binding period. " +
+    "Draft offers are allowed now; publishing needs approval + signature.",
+    "vendor", vendorId);
+  let emailed = false;
+  if (vendor.email) {
+    const result = await sendEmail(c.env, {
+      to: vendor.email, subject: "Please sign your SaveGara vendor agreement",
+      text: `Namaste ${vendor.business_name},\n\nPlease sign the SaveGara vendor agreement ` +
+        `in Vendor Portal -> Business. No fee, no binding period, no exclusivity.\n\n` +
+        `${c.env.APP_BASE_URL ?? "https://app.savegara.com"}/vendor\n\n- SaveGara`,
+      idempotencyKey: `contract-remind-${vendorId}-${new Date().toISOString().slice(0, 10)}`,
+      tag: "contract_reminder",
+    }).catch(() => ({ ok: false }));
+    emailed = !!result.ok;
+  }
+  await run(c.env.DB,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, reason, vendor_visible, created_at)
+     VALUES (?, 'nexus', ?, 'contract_reminder_sent', 'vendor', ?, ?, ?, 1, ?)`,
+    newId("aud"), s.nexusUserId, vendorId, vendorId,
+    emailed ? "In-app + email reminder" : "In-app reminder (email not sent)", nowIso());
+  return c.json({ ok: true, emailed,
+    message: emailed ? "Reminder sent in-app and by email."
+      : "Reminder sent in-app. Email was not sent (provider/address unavailable)." });
 });
 
 // Vendor offers (minimal v1: create + list, go-live checklist enforced)
@@ -2439,22 +2683,42 @@ app.get("/api/v1/nexus/vendors", requireKind("nexus"), async (c) => {
             (SELECT COUNT(*) FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=?) contracts,
             (SELECT ca.signer_name FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_signer,
             (SELECT ca.accepted_at FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_accepted_at,
-            (SELECT ca.content_hash FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_hash
+            (SELECT ca.content_hash FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_hash,
+            (SELECT ca.acknowledged_at FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_acknowledged_at,
+            (SELECT nu.name FROM contract_acceptances ca JOIN contracts ct ON ct.id=ca.contract_id LEFT JOIN nexus_users nu ON nu.id=ca.acknowledged_by WHERE ca.vendor_id=v.id AND ct.kind='vendor_agreement' AND ct.version=? LIMIT 1) contract_acknowledged_by_name,
+            (SELECT COUNT(*) FROM vendor_branches b WHERE b.vendor_id=v.id AND b.lat IS NOT NULL AND b.lng IS NOT NULL) pinned_branches,
+            (SELECT COUNT(*) FROM deals d WHERE d.vendor_id=v.id AND d.status='live' AND d.deleted_at IS NULL) live_deals
      FROM vendors v WHERE v.deleted_at IS NULL
      ORDER BY v.vendor_number IS NULL, v.vendor_number ASC, v.created_at ASC`,
-    CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION);
-  const allVendors = rows.map((v) => ({
+    CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION, CONTRACT_VERSION,
+    CONTRACT_VERSION, CONTRACT_VERSION);
+  const allVendors = rows.map((v) => {
+    const acceptance = v.contracts > 0 ? {
+      signerName: v.contract_signer, acceptedAt: v.contract_accepted_at,
+      acknowledgedAt: v.contract_acknowledged_at ?? null,
+    } : null;
+    const setup = { pinnedBranches: v.pinned_branches ?? 0, liveDeals: v.live_deals ?? 0,
+      payoutConfigured: !!v.payout_details_encrypted };
+    return {
     id: v.id, vendorNumber: vendorNumberLabel(v.vendor_number), vendorNumberValue: v.vendor_number ?? null,
     businessName: v.business_name, ownerName: v.owner_name, email: v.email, mobile: v.mobile,
     category: v.category, status: v.status, deals: v.deals, claims: v.claims, redeemed: v.redeemed,
     contractSigned: v.contracts > 0, contractVersion: CONTRACT_VERSION,
     contractSigner: v.contract_signer ?? undefined, contractAcceptedAt: v.contract_accepted_at ?? undefined,
-    contractHash: v.contract_hash ?? undefined, createdAt: v.created_at,
-  }));
+    contractHash: v.contract_hash ?? undefined,
+    contractAcknowledgedAt: v.contract_acknowledged_at ?? null,
+    contractAcknowledgedByName: v.contract_acknowledged_by_name ?? null,
+    contractStatus: !acceptance ? "unsigned"
+      : acceptance.acknowledgedAt ? "acknowledged" : "needs_acknowledgement",
+    nextAction: partnerNextAction(v, acceptance, setup),
+    setup, createdAt: v.created_at,
+    };
+  });
   const vendors = allVendors.filter((v) =>
     (status === "all" || v.status === status) &&
     (category === "all" || (v.category ?? "") === category) &&
-    (contract === "all" || (contract === "signed") === v.contractSigned) &&
+    (contract === "all" || v.contractStatus === contract ||
+      (contract === "signed" && v.contractSigned)) &&
     (!q || [v.vendorNumber, v.businessName, v.ownerName, v.email, v.mobile, v.category]
       .some((f) => String(f ?? "").toLowerCase().includes(q))));
   if (sort === "newest") vendors.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -2465,28 +2729,133 @@ app.get("/api/v1/nexus/vendors", requireKind("nexus"), async (c) => {
     counts: { all: allVendors.length,
       pending: allVendors.filter((v) => v.status === "pending_approval").length,
       active: allVendors.filter((v) => v.status === "active").length,
-      unsigned: allVendors.filter((v) => !v.contractSigned).length } });
+      unsigned: allVendors.filter((v) => !v.contractSigned).length,
+      contractNeedsAck: allVendors.filter((v) => v.contractStatus === "needs_acknowledgement").length,
+      contractAcknowledged: allVendors.filter((v) => v.contractStatus === "acknowledged").length } });
 });
 
 app.get("/api/v1/nexus/money", requireKind("nexus"), async (c) => {
+  // Money = every rupee SaveGara is responsible for, in one place:
+  // token/prepay held for vendors, refunds owed to customers, Plus payments
+  // to verify, and invoices SaveGara charges vendors. Pay-at-venue cash is
+  // the vendor's own till money and never enters these queues.
+  const q = (c.req.query("q") ?? "").trim();
+  const ledgerKind = c.req.query("ledgerKind") ?? "all";
+  const page = Math.max(1, parseInt(c.req.query("page") ?? "1") || 1);
+  const pageSize = Math.min(100, Math.max(10, parseInt(c.req.query("pageSize") ?? "25") || 25));
   const rows = await all<any>(c.env.DB,
     `SELECT payout_status, COUNT(*) n, COALESCE(SUM(vendor_payable_paisa),0) payable,
+            COALESCE(SUM(amount_paid_paisa),0) paid_by_customer,
             COALESCE(SUM(commission_paisa),0) commission FROM claims GROUP BY payout_status`);
+  const byStatus = Object.fromEntries(rows.map((r) => [r.payout_status, r]));
+  const stat = (status: string) => ({
+    count: byStatus[status]?.n ?? 0,
+    vendorPayablePaisa: byStatus[status]?.payable ?? 0,
+    customerPaidPaisa: byStatus[status]?.paid_by_customer ?? 0,
+    commissionPaisa: byStatus[status]?.commission ?? 0,
+  });
+  const queueWhere = q
+    ? "AND (v.business_name LIKE ? OR d.title LIKE ? OR cl.claim_code LIKE ?)" : "";
+  const queueParams = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
+  const queueTotal = (await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM claims cl JOIN vendors v ON v.id=cl.vendor_id
+     JOIN deals d ON d.id=cl.deal_id WHERE cl.payout_status='released' ${queueWhere}`,
+    ...queueParams))?.n ?? 0;
   const queue = await all<any>(c.env.DB,
     `SELECT cl.id, cl.vendor_id, cl.claim_code, cl.vendor_payable_paisa, cl.commission_paisa, cl.redeemed_at,
-            v.business_name, v.email AS vendor_email, d.title AS deal_title
+            v.business_name, v.vendor_number, v.email AS vendor_email, d.title AS deal_title
      FROM claims cl JOIN vendors v ON v.id=cl.vendor_id JOIN deals d ON d.id=cl.deal_id
-     WHERE cl.payout_status='released' ORDER BY cl.redeemed_at ASC LIMIT 100`);
+     WHERE cl.payout_status='released' ${queueWhere}
+     ORDER BY cl.redeemed_at ASC LIMIT 100`, ...queueParams);
+  const ledgerWhere: string[] = [], ledgerParams: unknown[] = [];
+  if (ledgerKind !== "all") { ledgerWhere.push("pl.entry_kind = ?"); ledgerParams.push(ledgerKind); }
+  if (q) { ledgerWhere.push("(v.business_name LIKE ? OR pl.reference LIKE ? OR pl.note LIKE ?)");
+    ledgerParams.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  const ledgerSqlWhere = ledgerWhere.length ? `WHERE ${ledgerWhere.join(" AND ")}` : "";
+  const ledgerTotal = (await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM payout_ledger pl JOIN vendors v ON v.id=pl.vendor_id ${ledgerSqlWhere}`,
+    ...ledgerParams))?.n ?? 0;
   const ledger = await all<any>(c.env.DB,
-    `SELECT pl.*, v.business_name FROM payout_ledger pl JOIN vendors v ON v.id=pl.vendor_id
-     ORDER BY pl.created_at DESC LIMIT 50`);
+    `SELECT pl.*, v.business_name, v.vendor_number FROM payout_ledger pl
+     JOIN vendors v ON v.id=pl.vendor_id ${ledgerSqlWhere}
+     ORDER BY pl.created_at DESC LIMIT ? OFFSET ?`,
+    ...ledgerParams, pageSize, (page - 1) * pageSize);
+  const plus = await first<any>(c.env.DB,
+    `SELECT
+       SUM(CASE WHEN status='pending_payment' THEN 1 ELSE 0 END) pending_count,
+       COALESCE(SUM(CASE WHEN status='pending_payment' THEN price_paisa ELSE 0 END),0) pending_paisa,
+       COUNT(DISTINCT CASE WHEN status='active' AND (expires_at IS NULL OR expires_at > ?)
+         THEN user_id END) active_members
+     FROM plus_subscriptions`, nowIso()).catch(() => null);
+  const invoices = await first<any>(c.env.DB,
+    `SELECT
+       SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) draft_count,
+       SUM(CASE WHEN status IN ('issued','partially_paid') THEN 1 ELSE 0 END) open_count,
+       COALESCE(SUM(CASE WHEN status IN ('issued','partially_paid')
+         THEN total_paisa - paid_paisa - credited_paisa ELSE 0 END),0) outstanding_paisa,
+       SUM(CASE WHEN status IN ('issued','partially_paid') AND due_date < date('now')
+         THEN 1 ELSE 0 END) overdue_count,
+       COALESCE(SUM(paid_paisa),0) received_paisa
+     FROM vendor_invoices`).catch(() => null);
+  const payAtVenue = await first<any>(c.env.DB,
+    `SELECT COUNT(*) claims, SUM(status='redeemed') redeemed
+     FROM claims WHERE payment_mode='pay_at_venue'`).catch(() => null);
+  const summary = {
+    held: stat("held"), released: stat("released"), paidOut: stat("paid_out"),
+    refundDue: stat("refund_due"), refunded: stat("refunded"), forfeited: stat("forfeited"),
+    commissionEarnedPaisa: stat("released").commissionPaisa + stat("paid_out").commissionPaisa,
+    plusPendingCount: plus?.pending_count ?? 0, plusPendingPaisa: plus?.pending_paisa ?? 0,
+    plusActiveMembers: plus?.active_members ?? 0,
+    invoiceDraftCount: invoices?.draft_count ?? 0,
+    invoiceOpenCount: invoices?.open_count ?? 0,
+    invoiceOutstandingPaisa: invoices?.outstanding_paisa ?? 0,
+    invoiceOverdueCount: invoices?.overdue_count ?? 0,
+    invoiceReceivedPaisa: invoices?.received_paisa ?? 0,
+    payAtVenueClaims: payAtVenue?.claims ?? 0,
+    payAtVenueRedeemed: payAtVenue?.redeemed ?? 0,
+  };
+  const actions = [
+    { code: "pay_vendors", label: "Pay vendors", count: summary.released.count,
+      amountPaisa: summary.released.vendorPayablePaisa, tab: "queues",
+      detail: "Redeemed token/prepay claims. Send bank/wallet money first, then Mark paid with reference." },
+    { code: "refund_customers", label: "Refund customers", count: summary.refundDue.count,
+      amountPaisa: summary.refundDue.customerPaidPaisa, tab: "queues",
+      detail: "Cancelled/declined prepaid claims. Refund by the original route, then mark refunded." },
+    { code: "verify_plus", label: "Verify Plus payments", count: summary.plusPendingCount,
+      amountPaisa: summary.plusPendingPaisa, tab: "customers",
+      detail: "Check the transaction ID against bank/wallet, then activate or reject in Customers." },
+    { code: "chase_invoices", label: "Invoices outstanding", count: summary.invoiceOpenCount,
+      amountPaisa: summary.invoiceOutstandingPaisa, tab: "invoices",
+      detail: summary.invoiceOverdueCount
+        ? `${summary.invoiceOverdueCount} overdue. Record payments received; correct issued invoices by credit note.`
+        : "Issued vendor invoices waiting for payment. Record each payment received." },
+  ];
   return c.json({
-    byPayoutStatus: rows.map((r) => ({ status: r.payout_status, count: r.n, vendorPayablePaisa: r.payable, commissionPaisa: r.commission })),
-    payoutQueue: queue.map((r) => ({ claimId: r.id, vendorId: r.vendor_id, claimCode: r.claim_code, vendorName: r.business_name,
-      vendorEmail: r.vendor_email, dealTitle: r.deal_title, vendorPayablePaisa: r.vendor_payable_paisa,
-      commissionPaisa: r.commission_paisa, redeemedAt: r.redeemed_at })),
-    ledger: ledger.map((l) => ({ id: l.id, vendorName: l.business_name, kind: l.entry_kind,
-      amountPaisa: l.amount_paisa, method: l.method, reference: l.reference, note: l.note, createdAt: l.created_at })),
+    summary, actions,
+    guide: {
+      purpose: "Money is SaveGara's cash desk. It only tracks money SaveGara must hold, pay, refund, verify or collect.",
+      flows: [
+        "Token/prepay: customer pays SaveGara -> HELD -> customer redeems -> RELEASED -> Admin sends money -> PAID OUT.",
+        "Pay at venue: customer pays the shop directly. No commission, no payout queue, nothing for Admin to send.",
+        "Refund: prepaid claim cancelled/declined -> REFUND DUE -> Admin sends money back -> REFUNDED.",
+        "Plus: customer pays SaveGara and submits transaction ID -> Admin verifies in Customers.",
+        "Invoices: SaveGara charges a vendor (only when Admin creates one) -> issue/email PDF -> record payment received.",
+      ],
+      dailyRule: "Open Money, clear Pay vendors + Refund customers first, then Plus/invoice exceptions. Never mark paid/refunded before money actually moved.",
+    },
+    byPayoutStatus: rows.map((r) => ({ status: r.payout_status, count: r.n,
+      vendorPayablePaisa: r.payable, commissionPaisa: r.commission })),
+    payoutQueue: queue.map((r) => ({ claimId: r.id, vendorId: r.vendor_id,
+      vendorNumber: vendorNumberLabel(r.vendor_number), claimCode: r.claim_code,
+      vendorName: r.business_name, vendorEmail: r.vendor_email, dealTitle: r.deal_title,
+      vendorPayablePaisa: r.vendor_payable_paisa, commissionPaisa: r.commission_paisa,
+      redeemedAt: r.redeemed_at })),
+    queueTotal,
+    ledger: ledger.map((l) => ({ id: l.id, vendorName: l.business_name,
+      vendorNumber: vendorNumberLabel(l.vendor_number), kind: l.entry_kind,
+      amountPaisa: l.amount_paisa, method: l.method, reference: l.reference,
+      note: l.note, createdAt: l.created_at })),
+    ledgerTotal, page, pageSize, pages: Math.max(1, Math.ceil(ledgerTotal / pageSize)),
     note: "Mark paid only after you actually sent bank/wallet money. This records method/reference and notifies vendor; it does not move money itself. Automatic checkout/refunds still need merchant approval.",
   });
 });
@@ -2516,6 +2885,13 @@ app.post("/api/v1/nexus/payouts/:claimId/mark-paid", requireKind("nexus"), async
     "payout_paid", "redeemed", "redeemed", `Paid via ${input.method} ref ${input.reference}`);
   await notify(c.env.DB, "vendor", claim.vendor_id, "payout_paid", "Payout paid ✓",
     `${claim.deal_title} · NPR ${Math.round(claim.vendor_payable_paisa/100)} via ${input.method} · ref ${input.reference}`, "claim", claim.id);
+  await run(c.env.DB,
+    `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, reason, details_json, vendor_visible, created_at)
+     VALUES (?, 'nexus', ?, 'payout_marked_paid', 'claim', ?, ?, ?, ?, 1, ?)`,
+    newId("aud"), s.nexusUserId ?? "nexus", claim.id, claim.vendor_id,
+    `${input.method} ${input.reference}`,
+    JSON.stringify({ amountPaisa: claim.vendor_payable_paisa, method: input.method,
+      reference: input.reference }), now);
   await activity(c.env.DB, "nexus", s.nexusUserId ?? "nexus", "payout_marked_paid", "claim", claim.id,
     `Marked payout paid via ${input.method} ref ${input.reference}`);
   return c.json({ ok: true, claimId: claim.id, payoutStatus: "paid_out", method: input.method, reference: input.reference });
@@ -2663,8 +3039,79 @@ app.post("/api/v1/nexus/auth/login", async (c) => {
     "SELECT * FROM nexus_users WHERE email = ? AND status = 'active'", input.email);
   if (!user || !(await verifyPassword(input.password, user.password_hash)))
     return c.json({ error: "unauthorized", message: "Wrong email or password" }, 401);
+  if (user.totp_enabled_at) {
+    // Password alone never creates a session once 2FA is on.
+    const challengeToken = randomToken(32);
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    await run(c.env.DB,
+      `INSERT INTO nexus_login_challenges
+         (id, nexus_user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`,
+      newId("nch"), user.id, await sha256Hex(challengeToken), expiresAt, nowIso());
+    return c.json({ requires2fa: true, challengeToken, expiresAt,
+      message: "Enter the 6-digit code from your authenticator app, or one recovery code." });
+  }
   const token = await createSession(c, { nexusUserId: user.id });
-  return c.json({ nexus: { id: user.id, name: user.name, role: user.role }, token });
+  return c.json({ nexus: { id: user.id, name: user.name, role: user.role,
+    mustChangePassword: !!user.must_change_password }, token });
+});
+
+/** Verify TOTP (with replay protection) or a one-time recovery code. */
+async function verifyNexusSecondFactor(c: AppContext, user: any, code: string,
+  consumeRecovery = true): Promise<"totp" | "recovery" | null> {
+  const secret = await decryptAccountSecret(c.env, user.totp_secret_encrypted);
+  if (secret) {
+    const step = await verifyTotp(secret, code);
+    if (step !== null && step > (user.totp_last_used_step ?? -1)) {
+      await run(c.env.DB, "UPDATE nexus_users SET totp_last_used_step=? WHERE id=?",
+        step, user.id);
+      return "totp";
+    }
+  }
+  const hash = await recoveryCodeHash(code);
+  const row = await first<any>(c.env.DB,
+    `SELECT id FROM nexus_recovery_codes
+     WHERE nexus_user_id=? AND code_hash=? AND used_at IS NULL`, user.id, hash);
+  if (!row) return null;
+  if (consumeRecovery)
+    await run(c.env.DB, "UPDATE nexus_recovery_codes SET used_at=? WHERE id=?",
+      nowIso(), row.id);
+  return "recovery";
+}
+app.post("/api/v1/nexus/auth/login/2fa", async (c) => {
+  const input = await body(c, z.object({
+    challengeToken: z.string().min(20).max(200),
+    code: z.string().trim().min(6).max(40),
+  }));
+  if (isResponse(input)) return input;
+  const challenge = await first<any>(c.env.DB,
+    "SELECT * FROM nexus_login_challenges WHERE token_hash=?",
+    await sha256Hex(input.challengeToken));
+  const invalid = () => c.json({ error: "invalid_2fa",
+    message: "Code is wrong, expired or already used. Sign in again if this keeps failing." }, 401);
+  if (!challenge || challenge.consumed_at || challenge.expires_at <= nowIso() ||
+      challenge.attempts >= 5) return invalid();
+  const user = await first<any>(c.env.DB,
+    "SELECT * FROM nexus_users WHERE id=? AND status='active'", challenge.nexus_user_id);
+  if (!user?.totp_enabled_at) return invalid();
+  const method = await verifyNexusSecondFactor(c, user, input.code);
+  if (!method) {
+    await run(c.env.DB,
+      "UPDATE nexus_login_challenges SET attempts=attempts+1 WHERE id=?", challenge.id);
+    return invalid();
+  }
+  const consumed: any = await run(c.env.DB,
+    `UPDATE nexus_login_challenges SET consumed_at=?
+     WHERE id=? AND consumed_at IS NULL AND expires_at>?`,
+    nowIso(), challenge.id, nowIso());
+  if ((consumed?.meta?.changes ?? 0) !== 1) return invalid();
+  await audit(c.env.DB, user.id, "nexus_login_2fa", "nexus_user", user.id, null,
+    method === "recovery" ? "Recovery code used" : "Authenticator code verified");
+  const token = await createSession(c, { nexusUserId: user.id });
+  return c.json({ nexus: { id: user.id, name: user.name, role: user.role,
+    mustChangePassword: !!user.must_change_password }, token,
+    ...(method === "recovery"
+      ? { warning: "Recovery code used. Generate fresh recovery codes in Settings -> My account." }
+      : {}) });
 });
 
 app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
@@ -2683,6 +3130,21 @@ app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
   const pending = await all<any>(c.env.DB,
     `SELECT id, business_name, email, mobile, category, created_at FROM vendors
      WHERE status='pending_approval' AND deleted_at IS NULL ORDER BY created_at`);
+  const contractQueue = await all<any>(c.env.DB,
+    `SELECT v.id, v.vendor_number, v.business_name, v.status, v.email, v.mobile,
+            ca.signer_name, ca.accepted_at
+     FROM contract_acceptances ca
+     JOIN contracts ct ON ct.id = ca.contract_id
+     JOIN vendors v ON v.id = ca.vendor_id
+     WHERE ct.kind = ? AND ct.version = ? AND ca.acknowledged_at IS NULL
+       AND v.deleted_at IS NULL
+     ORDER BY ca.accepted_at ASC LIMIT 25`, CONTRACT_KIND, CONTRACT_VERSION);
+  const contractNeedsAck = await count(
+    `SELECT COUNT(*) n FROM contract_acceptances ca
+     JOIN contracts ct ON ct.id = ca.contract_id
+     JOIN vendors v ON v.id = ca.vendor_id
+     WHERE ct.kind = ? AND ct.version = ? AND ca.acknowledged_at IS NULL
+       AND v.deleted_at IS NULL`, CONTRACT_KIND, CONTRACT_VERSION);
   await sweepActivity(c.env.DB);
   // Overview shows only what needs Nexus: critical + important, unarchived.
   const feed = await all<any>(c.env.DB,
@@ -2698,13 +3160,20 @@ app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
        SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END) archived
      FROM activity_events`);
   return c.json({
-    kpis: { vendors, pendingVendors, liveDeals, customers, claims, redeemed, openTickets },
+    kpis: { vendors, pendingVendors, liveDeals, customers, claims, redeemed, openTickets,
+      contractNeedsAck },
     exceptions: {
       pendingVendorApprovals: pending.map((v) => ({
         id: v.id, businessName: v.business_name, email: v.email, mobile: v.mobile,
         category: v.category, createdAt: v.created_at,
       })),
       openSupportTickets: openTickets,
+      contractSignings: contractQueue.map((v) => ({
+        id: v.id, vendorNumber: vendorNumberLabel(v.vendor_number),
+        businessName: v.business_name, status: v.status, email: v.email, mobile: v.mobile,
+        signerName: v.signer_name, acceptedAt: v.accepted_at,
+        nextAction: partnerNextAction(v, { acknowledgedAt: null }),
+      })),
     },
     activity: feed.map(activityRow),
     activityCounts: {
@@ -3022,8 +3491,14 @@ async function invalidateResetTokens(db: D1Database, account: PasswordAccount, e
 }
 async function setAccountPassword(db: D1Database, account: PasswordAccount, newPassword: string) {
   const table = account.kind === "customer" ? "users" : account.kind === "vendor" ? "vendor_staff" : "nexus_users";
-  await run(db, `UPDATE ${table} SET password_hash=?, updated_at=? WHERE id=?`,
-    await hashPassword(newPassword), nowIso(), account.id);
+  const now = nowIso();
+  if (account.kind === "nexus")
+    await run(db, `UPDATE nexus_users SET password_hash=?, must_change_password=0,
+      password_changed_at=?, updated_at=? WHERE id=?`,
+      await hashPassword(newPassword), now, now, account.id);
+  else
+    await run(db, `UPDATE ${table} SET password_hash=?, updated_at=? WHERE id=?`,
+      await hashPassword(newPassword), now, account.id);
 }
 async function passwordAudit(db: D1Database, actorKind: string, actorId: string, action: string,
   account: PasswordAccount, reason: string | null, details?: unknown) {
@@ -3409,16 +3884,226 @@ app.post("/api/v1/nexus/users/:id/password-reset-token", requireKind("nexus"), a
   return issueResetToken(c, account, input.reason);
 });
 app.get("/api/v1/nexus/me", requireKind("nexus"), async (c) => {
-  const account = await passwordAccountById(c.env.DB, "nexus", c.get("session")!.nexusUserId!);
-  if (!account) return c.json({ error: "not_found" }, 404);
-  return c.json({ nexus: { id: account.id, name: account.name, email: account.email, role: account.role } });
+  const user = await first<any>(c.env.DB,
+    "SELECT * FROM nexus_users WHERE id=?", c.get("session")!.nexusUserId);
+  if (!user) return c.json({ error: "not_found" }, 404);
+  return c.json({ nexus: { id: user.id, name: user.name, email: user.email,
+    role: user.role, mustChangePassword: !!user.must_change_password,
+    passwordChangedAt: user.password_changed_at ?? null,
+    twoFactorEnabled: !!user.totp_enabled_at } });
 });
 app.get("/api/v1/nexus/users", requireKind("nexus"), async (c) => {
   const denied = superAdminOnly(c); if (denied) return denied;
   const rows = await all<any>(c.env.DB,
-    "SELECT id, name, email, role, status, created_at FROM nexus_users ORDER BY created_at");
+    `SELECT u.id, u.name, u.email, u.role, u.status, u.created_at,
+            u.must_change_password, u.password_changed_at, u.totp_enabled_at,
+            (SELECT MAX(s.last_seen_at) FROM sessions s
+              WHERE s.nexus_user_id=u.id AND s.revoked_at IS NULL) last_seen_at,
+            (SELECT COUNT(*) FROM sessions s
+              WHERE s.nexus_user_id=u.id AND s.revoked_at IS NULL
+                AND s.expires_at > ?) active_sessions
+     FROM nexus_users u ORDER BY u.created_at`, nowIso());
   return c.json({ users: rows.map((u) => ({ id: u.id, name: u.name, email: u.email,
-    role: u.role, status: u.status, createdAt: u.created_at })) });
+    role: u.role, status: u.status, createdAt: u.created_at,
+    mustChangePassword: !!u.must_change_password,
+    passwordChangedAt: u.password_changed_at ?? null,
+    twoFactorEnabled: !!u.totp_enabled_at,
+    lastSeenAt: u.last_seen_at ?? null, activeSessions: u.active_sessions ?? 0 })) });
+});
+
+// ------------------------------------------------ My account: company standard
+// Password: personal, 12+, current password required, other sessions revoked,
+// no routine expiry (change when temporary/shared/suspected, not by calendar).
+// 2FA: authenticator TOTP + one-time recovery codes. Sessions: see + revoke.
+async function nexusSecurityPayload(c: AppContext) {
+  const s = c.get("session")!;
+  const user = await first<any>(c.env.DB,
+    "SELECT * FROM nexus_users WHERE id=?", s.nexusUserId);
+  const sessions = await all<any>(c.env.DB,
+    `SELECT id, device_info, created_at, last_seen_at, expires_at
+     FROM sessions WHERE nexus_user_id=? AND revoked_at IS NULL AND expires_at>?
+     ORDER BY last_seen_at DESC, created_at DESC`, s.nexusUserId, nowIso());
+  const recovery = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM nexus_recovery_codes
+     WHERE nexus_user_id=? AND used_at IS NULL`, s.nexusUserId).catch(() => null);
+  return {
+    account: { id: user.id, name: user.name, email: user.email, role: user.role,
+      status: user.status, mustChangePassword: !!user.must_change_password,
+      passwordChangedAt: user.password_changed_at ?? null },
+    twoFactor: { enabled: !!user.totp_enabled_at, enabledAt: user.totp_enabled_at ?? null,
+      pendingSetup: !!user.totp_pending_secret_encrypted,
+      recoveryCodesLeft: recovery?.n ?? 0,
+      setupAvailable: accountEncryptionConfigured(c.env),
+      setupNote: accountEncryptionConfigured(c.env)
+        ? "Authenticator app (Google/Microsoft/Authy/1Password). Secret is encrypted in D1."
+        : "2FA setup needs the PAYOUT_ENCRYPTION_KEY (or ACCOUNT_ENCRYPTION_KEY) secret, 32+ characters, in Cloudflare." },
+    sessions: sessions.map((row) => ({ id: row.id, current: row.id === s.sessionId,
+      device: row.device_info ?? "Unknown device", createdAt: row.created_at,
+      lastSeenAt: row.last_seen_at ?? row.created_at, expiresAt: row.expires_at })),
+    policy: [
+      "Change password here yourself with your current password. Nobody at SaveGara can see it.",
+      "No routine password expiry: change it if it was temporary, shared, reused or you suspect anything.",
+      "Turn on 2FA for every Nexus admin. Keep recovery codes offline, not in chat or email.",
+      "Revoke any session/device you do not recognise. Password change and 2FA changes sign out other sessions.",
+      "Locked out: forgot-password email first; another Super Admin can reset password/2FA after identity check; sole-owner break-glass is last resort.",
+    ],
+  };
+}
+app.get("/api/v1/nexus/me/security", requireKind("nexus"), async (c) =>
+  c.json(await nexusSecurityPayload(c)));
+app.post("/api/v1/nexus/me/sessions/:id/revoke", requireKind("nexus"), async (c) => {
+  const s = c.get("session")!;
+  const r: any = await run(c.env.DB,
+    `UPDATE sessions SET revoked_at=? WHERE id=? AND nexus_user_id=? AND revoked_at IS NULL`,
+    nowIso(), c.req.param("id"), s.nexusUserId);
+  if (!(r?.meta?.changes)) return c.json({ error: "not_found", message: "Session not found" }, 404);
+  await audit(c.env.DB, s.nexusUserId!, "nexus_session_revoked", "nexus_user",
+    s.nexusUserId!, null, c.req.param("id") === s.sessionId ? "Current session" : "Other session");
+  return c.json({ ok: true, current: c.req.param("id") === s.sessionId,
+    message: "Session signed out." });
+});
+app.post("/api/v1/nexus/me/sessions/revoke-others", requireKind("nexus"), async (c) => {
+  const s = c.get("session")!;
+  const r: any = await run(c.env.DB,
+    `UPDATE sessions SET revoked_at=? WHERE nexus_user_id=? AND id<>? AND revoked_at IS NULL`,
+    nowIso(), s.nexusUserId, s.sessionId);
+  await audit(c.env.DB, s.nexusUserId!, "nexus_sessions_revoked_others", "nexus_user",
+    s.nexusUserId!, null, `${r?.meta?.changes ?? 0} session(s)`);
+  return c.json({ ok: true, revoked: r?.meta?.changes ?? 0,
+    message: "All other sessions signed out. This device stays signed in." });
+});
+async function requireNexusPassword(c: AppContext, password: string) {
+  const user = await first<any>(c.env.DB,
+    "SELECT * FROM nexus_users WHERE id=? AND status='active'", c.get("session")!.nexusUserId);
+  if (!user || !(await verifyPassword(password, user.password_hash))) return null;
+  return user;
+}
+app.post("/api/v1/nexus/me/2fa/setup", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({ currentPassword: z.string().min(1).max(128) }));
+  if (isResponse(input)) return input;
+  const user = await requireNexusPassword(c, input.currentPassword);
+  if (!user) return c.json({ error: "unauthorized", message: "Current password is wrong" }, 401);
+  if (user.totp_enabled_at)
+    return c.json({ error: "already_enabled", message: "2FA is already on. Disable it first to set up a new authenticator." }, 409);
+  if (!accountEncryptionConfigured(c.env))
+    return c.json({ error: "encryption_not_configured",
+      message: "Add PAYOUT_ENCRYPTION_KEY or ACCOUNT_ENCRYPTION_KEY (32+ characters) as a Cloudflare secret first. Nothing was stored." }, 503);
+  const secret = newTotpSecret();
+  const encrypted = await encryptAccountSecret(c.env, secret);
+  if (!encrypted) return c.json({ error: "encryption_failed", message: "Could not encrypt 2FA secret" }, 503);
+  await run(c.env.DB,
+    "UPDATE nexus_users SET totp_pending_secret_encrypted=?, updated_at=? WHERE id=?",
+    encrypted, nowIso(), user.id);
+  const label = encodeURIComponent(`SaveGara Nexus:${user.email}`);
+  return c.json({ ok: true, secret,
+    otpauthUrl: `otpauth://totp/${label}?secret=${secret}&issuer=SaveGara%20Nexus&digits=6&period=30`,
+    message: "Scan the QR in your authenticator app, then confirm with the 6-digit code. The secret is shown once here." });
+});
+async function issueRecoveryCodes(db: any, userId: string) {
+  const codes = newRecoveryCodes(10);
+  await run(db, "DELETE FROM nexus_recovery_codes WHERE nexus_user_id=?", userId);
+  for (const code of codes)
+    await run(db,
+      `INSERT INTO nexus_recovery_codes (id, nexus_user_id, code_hash, created_at)
+       VALUES (?, ?, ?, ?)`, newId("nrc"), userId, await recoveryCodeHash(code), nowIso());
+  return codes;
+}
+app.post("/api/v1/nexus/me/2fa/confirm", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({ code: z.string().trim().min(6).max(20) }));
+  if (isResponse(input)) return input;
+  const s = c.get("session")!;
+  const user = await first<any>(c.env.DB,
+    "SELECT * FROM nexus_users WHERE id=?", s.nexusUserId);
+  const secret = await decryptAccountSecret(c.env, user?.totp_pending_secret_encrypted);
+  if (!user || !secret)
+    return c.json({ error: "setup_required", message: "Start 2FA setup first, then confirm the code." }, 409);
+  const step = await verifyTotp(secret, input.code);
+  if (step === null)
+    return c.json({ error: "invalid_2fa", message: "That code does not match. Check phone time and try the next code." }, 401);
+  const now = nowIso();
+  await run(c.env.DB,
+    `UPDATE nexus_users SET totp_secret_encrypted=totp_pending_secret_encrypted,
+       totp_pending_secret_encrypted=NULL, totp_enabled_at=?, totp_last_used_step=?,
+       updated_at=? WHERE id=?`, now, step, now, user.id);
+  const recoveryCodes = await issueRecoveryCodes(c.env.DB, user.id);
+  const revoked: any = await run(c.env.DB,
+    `UPDATE sessions SET revoked_at=? WHERE nexus_user_id=? AND id<>? AND revoked_at IS NULL`,
+    now, user.id, s.sessionId);
+  await audit(c.env.DB, user.id, "nexus_totp_enabled", "nexus_user", user.id, null,
+    `Other sessions revoked: ${revoked?.meta?.changes ?? 0}`);
+  await notify(c.env.DB, "nexus", "nexus", "password_security", "Nexus 2FA turned on",
+    `${user.name} enabled authenticator 2FA. Other sessions were signed out.`,
+    "nexus_user", user.id);
+  return c.json({ ok: true, recoveryCodes, otherSessionsRevoked: revoked?.meta?.changes ?? 0,
+    message: "2FA is on. Save these recovery codes offline now - they are shown once." });
+});
+app.post("/api/v1/nexus/me/2fa/disable", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    currentPassword: z.string().min(1).max(128), code: z.string().trim().min(6).max(40) }));
+  if (isResponse(input)) return input;
+  const user = await requireNexusPassword(c, input.currentPassword);
+  if (!user) return c.json({ error: "unauthorized", message: "Current password is wrong" }, 401);
+  if (!user.totp_enabled_at)
+    return c.json({ error: "not_enabled", message: "2FA is not on." }, 409);
+  if (!(await verifyNexusSecondFactor(c, user, input.code)))
+    return c.json({ error: "invalid_2fa", message: "Authenticator/recovery code is wrong." }, 401);
+  const s = c.get("session")!, now = nowIso();
+  await run(c.env.DB,
+    `UPDATE nexus_users SET totp_secret_encrypted=NULL, totp_pending_secret_encrypted=NULL,
+       totp_enabled_at=NULL, totp_last_used_step=NULL, updated_at=? WHERE id=?`, now, user.id);
+  await run(c.env.DB, "DELETE FROM nexus_recovery_codes WHERE nexus_user_id=?", user.id);
+  await run(c.env.DB,
+    `UPDATE sessions SET revoked_at=? WHERE nexus_user_id=? AND id<>? AND revoked_at IS NULL`,
+    now, user.id, s.sessionId);
+  await audit(c.env.DB, user.id, "nexus_totp_disabled", "nexus_user", user.id, null,
+    "Disabled with password + second factor");
+  await notify(c.env.DB, "nexus", "nexus", "password_security", "Nexus 2FA turned off",
+    `${user.name} disabled authenticator 2FA. If this was not expected, investigate now.`,
+    "nexus_user", user.id);
+  return c.json({ ok: true, message: "2FA is off. Other sessions were signed out." });
+});
+app.post("/api/v1/nexus/me/2fa/recovery-codes", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    currentPassword: z.string().min(1).max(128), code: z.string().trim().min(6).max(40) }));
+  if (isResponse(input)) return input;
+  const user = await requireNexusPassword(c, input.currentPassword);
+  if (!user) return c.json({ error: "unauthorized", message: "Current password is wrong" }, 401);
+  if (!user.totp_enabled_at)
+    return c.json({ error: "not_enabled", message: "Turn on 2FA first." }, 409);
+  if (!(await verifyNexusSecondFactor(c, user, input.code)))
+    return c.json({ error: "invalid_2fa", message: "Authenticator/recovery code is wrong." }, 401);
+  const recoveryCodes = await issueRecoveryCodes(c.env.DB, user.id);
+  await audit(c.env.DB, user.id, "nexus_recovery_codes_regenerated", "nexus_user",
+    user.id, null, "Old recovery codes invalidated");
+  return c.json({ ok: true, recoveryCodes,
+    message: "New recovery codes issued. Old codes no longer work. Save these offline now." });
+});
+// Another Super Admin resets a team member's 2FA after identity check.
+app.post("/api/v1/nexus/users/:id/2fa/reset", requireKind("nexus"), async (c) => {
+  const denied = superAdminOnly(c); if (denied) return denied;
+  const input = await body(c, issueTokenSchema);
+  if (isResponse(input)) return input;
+  if (c.req.param("id") === c.get("session")!.nexusUserId)
+    return c.json({ error: "forbidden",
+      message: "You cannot reset your own 2FA here. Use My account, or ask another Super Admin." }, 403);
+  const target = await first<any>(c.env.DB,
+    "SELECT * FROM nexus_users WHERE id=?", c.req.param("id"));
+  if (!target) return c.json({ error: "not_found", message: "Nexus user not found" }, 404);
+  const now = nowIso();
+  await run(c.env.DB,
+    `UPDATE nexus_users SET totp_secret_encrypted=NULL, totp_pending_secret_encrypted=NULL,
+       totp_enabled_at=NULL, totp_last_used_step=NULL, updated_at=? WHERE id=?`, now, target.id);
+  await run(c.env.DB, "DELETE FROM nexus_recovery_codes WHERE nexus_user_id=?", target.id);
+  const revoked: any = await run(c.env.DB,
+    "UPDATE sessions SET revoked_at=? WHERE nexus_user_id=? AND revoked_at IS NULL",
+    now, target.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_totp_reset_by_admin",
+    "nexus_user", target.id, null, input.reason);
+  await notify(c.env.DB, "nexus", "nexus", "password_security", "Nexus 2FA reset by Super Admin",
+    `${target.name}'s 2FA was reset after an identity check. They must sign in and turn 2FA on again.`,
+    "nexus_user", target.id);
+  return c.json({ ok: true, sessionsRevoked: revoked?.meta?.changes ?? 0,
+    message: "2FA reset and sessions signed out. They sign in with password, then set up 2FA again." });
 });
 
 /** Sole-owner break-glass: only while a strong SETUP_TOKEN secret is
@@ -4761,15 +5446,41 @@ app.get("/api/v1/nexus/crm/vendors/:id", requireKind("nexus"), async (c) => {
   const auditRows = await all<any>(c.env.DB, "SELECT * FROM audit_log WHERE vendor_id=? ORDER BY created_at DESC LIMIT 50", id);
   const staff = await all<any>(c.env.DB,
     "SELECT id, name, email, role, status FROM vendor_staff WHERE vendor_id=? ORDER BY role='owner' DESC, created_at", id);
-  return c.json({ vendor: { id: vendor.id, businessName: vendor.business_name, ownerName: vendor.owner_name,
+  const contract = await contractAcceptance(c.env.DB, id);
+  const setup = await vendorSetup(c.env.DB, id);
+  return c.json({ vendor: { id: vendor.id, vendorNumber: vendorNumberLabel(vendor.vendor_number),
+      businessName: vendor.business_name, ownerName: vendor.owner_name,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category, status: vendor.status, createdAt: vendor.created_at },
+    contract, setup, nextAction: partnerNextAction(vendor, contract, setup),
     crm: crm ? { stage: crm.stage, assignee: crm.assignee, followUpAt: crm.follow_up_at } : { stage: "lead" },
     notes: notes.map((n: any) => ({ id: n.id, author: n.author, body: n.body, createdAt: n.created_at })),
     deals, claims, staff, audit: auditRows.map(mapAudit) });
 });
+function auditCategory(action: string) {
+  if (/password|break_glass|totp|2fa|session|nexus_user|takeover/.test(action)) return "security";
+  if (/payout|refund|invoice|plus|payment|commission/.test(action)) return "money";
+  if (/contract|vendor|document|price_proof|deal|offer/.test(action)) return "vendors";
+  if (/support|guarantee|community|review|report/.test(action)) return "support";
+  if (/activity|site_text|company|category|settings|coming_soon/.test(action)) return "settings";
+  return "system";
+}
+function auditSeverity(action: string) {
+  if (/break_glass|takeover|vendor_status|password_reset|totp_disabled|session_revoked/.test(action))
+    return "critical";
+  if (/payout|refund|invoice|contract|password|totp|nexus_user|document|price_proof/.test(action))
+    return "important";
+  return "routine";
+}
 function mapAudit(a: any) {
-  return { id: a.id, actorKind: a.actor_kind, actorId: a.actor_id, action: a.action, entityKind: a.entity_kind,
-    entityId: a.entity_id, vendorId: a.vendor_id, reason: a.reason, vendorVisible: !!a.vendor_visible, createdAt: a.created_at };
+  let details: unknown = null;
+  try { details = a.details_json ? JSON.parse(a.details_json) : null; } catch { details = a.details_json; }
+  return { id: a.id, actorKind: a.actor_kind, actorId: a.actor_id,
+    actorName: a.actor_name ?? null, action: a.action,
+    actionLabel: a.action.replaceAll("_", " "),
+    category: auditCategory(a.action), severity: auditSeverity(a.action),
+    entityKind: a.entity_kind, entityId: a.entity_id, vendorId: a.vendor_id,
+    vendorName: a.vendor_name ?? null, vendorNumber: vendorNumberLabel(a.vendor_number),
+    reason: a.reason, details, vendorVisible: !!a.vendor_visible, createdAt: a.created_at };
 }
 app.patch("/api/v1/nexus/crm/vendors/:id", requireKind("nexus"), async (c) => {
   const input = await body(c, z.object({ stage: z.enum(["lead", "contacted", "onboarded", "active", "at_risk", "churned"]).optional(),
@@ -4993,9 +5704,105 @@ app.get("/api/v1/vendor/audit", requireKind("vendor"), async (c) => {
     c.get("session")!.vendorId);
   return c.json({ audit: rows.map(mapAudit) });
 });
+// Audit log: immutable evidence of who did what. It is never auto-deleted;
+// scale comes from server filters + pagination + facets, not hiding rows.
+function auditFilter(q: Record<string, string | undefined>) {
+  const where: string[] = [], params: unknown[] = [];
+  if (q.q?.trim()) {
+    where.push(`(a.action LIKE ? OR a.reason LIKE ? OR a.entity_id LIKE ?
+      OR nu.name LIKE ? OR nu.email LIKE ? OR v.business_name LIKE ?)`);
+    const like = `%${q.q.trim()}%`;
+    params.push(like, like, like, like, like, like);
+  }
+  if (q.action) { where.push("a.action = ?"); params.push(q.action); }
+  if (q.actorKind) { where.push("a.actor_kind = ?"); params.push(q.actorKind); }
+  if (q.actorId) { where.push("a.actor_id = ?"); params.push(q.actorId); }
+  if (q.entityKind) { where.push("a.entity_kind = ?"); params.push(q.entityKind); }
+  if (q.vendorId) { where.push("a.vendor_id = ?"); params.push(q.vendorId); }
+  if (q.vendorVisible === "1" || q.vendorVisible === "0") {
+    where.push("a.vendor_visible = ?"); params.push(Number(q.vendorVisible));
+  }
+  if (q.from) { where.push("a.created_at >= ?"); params.push(q.from); }
+  if (q.to) { where.push("a.created_at <= ?"); params.push(q.to); }
+  // Category/severity are derived from action in code; filter in SQL with
+  // the same patterns so counts and pages stay exact at scale.
+  const categoryPatterns: Record<string, string> = {
+    security: "(a.action LIKE '%password%' OR a.action LIKE '%break_glass%' OR a.action LIKE '%totp%' OR a.action LIKE '%session%' OR a.action LIKE '%nexus_user%' OR a.action LIKE '%takeover%')",
+    money: "(a.action LIKE '%payout%' OR a.action LIKE '%refund%' OR a.action LIKE '%invoice%' OR a.action LIKE '%plus%' OR a.action LIKE '%payment%' OR a.action LIKE '%commission%')",
+    vendors: "(a.action LIKE '%contract%' OR a.action LIKE '%vendor%' OR a.action LIKE '%document%' OR a.action LIKE '%price_proof%' OR a.action LIKE '%deal%' OR a.action LIKE '%offer%')",
+    support: "(a.action LIKE '%support%' OR a.action LIKE '%guarantee%' OR a.action LIKE '%community%' OR a.action LIKE '%review%' OR a.action LIKE '%report%')",
+    settings: "(a.action LIKE '%activity%' OR a.action LIKE '%site_text%' OR a.action LIKE '%company%' OR a.action LIKE '%category%' OR a.action LIKE '%settings%')",
+  };
+  if (q.category && categoryPatterns[q.category]) where.push(categoryPatterns[q.category]);
+  if (q.severity === "critical")
+    where.push("(a.action LIKE '%break_glass%' OR a.action LIKE '%takeover%' OR a.action = 'vendor_status' OR a.action LIKE '%password_reset%' OR a.action LIKE '%totp_disabled%' OR a.action LIKE '%session_revoked%')");
+  else if (q.severity === "important")
+    where.push("(a.action LIKE '%payout%' OR a.action LIKE '%refund%' OR a.action LIKE '%invoice%' OR a.action LIKE '%contract%' OR a.action LIKE '%password%' OR a.action LIKE '%totp%' OR a.action LIKE '%nexus_user%' OR a.action LIKE '%document%' OR a.action LIKE '%price_proof%')");
+  return { where: where.length ? `WHERE ${where.join(" AND ")}` : "", params };
+}
+const AUDIT_FROM = `FROM audit_log a
+  LEFT JOIN nexus_users nu ON nu.id = a.actor_id AND a.actor_kind = 'nexus'
+  LEFT JOIN vendors v ON v.id = a.vendor_id`;
 app.get("/api/v1/nexus/audit", requireKind("nexus"), async (c) => {
-  const rows = await all<any>(c.env.DB, "SELECT * FROM audit_log ORDER BY created_at DESC LIMIT 200");
-  return c.json({ audit: rows.map(mapAudit) });
+  const q = c.req.query();
+  const { where, params } = auditFilter(q);
+  const page = Math.max(1, parseInt(q.page ?? "1") || 1);
+  const pageSize = Math.min(100, Math.max(10, parseInt(q.pageSize ?? "25") || 25));
+  const total = (await first<any>(c.env.DB,
+    `SELECT COUNT(*) n ${AUDIT_FROM} ${where}`, ...params))?.n ?? 0;
+  const rows = await all<any>(c.env.DB,
+    `SELECT a.*, nu.name AS actor_name, v.business_name AS vendor_name,
+            v.vendor_number ${AUDIT_FROM} ${where}
+     ORDER BY a.created_at DESC LIMIT ? OFFSET ?`,
+    ...params, pageSize, (page - 1) * pageSize);
+  const [byAction, byActor, byDay, summary] = await Promise.all([
+    all<any>(c.env.DB,
+      `SELECT a.action, COUNT(*) n ${AUDIT_FROM} ${where}
+       GROUP BY a.action ORDER BY n DESC LIMIT 30`, ...params),
+    all<any>(c.env.DB,
+      `SELECT a.actor_kind, a.actor_id, nu.name actor_name, COUNT(*) n ${AUDIT_FROM} ${where}
+       GROUP BY a.actor_kind, a.actor_id ORDER BY n DESC LIMIT 30`, ...params),
+    all<any>(c.env.DB,
+      `SELECT substr(a.created_at, 1, 10) day, COUNT(*) n ${AUDIT_FROM} ${where}
+       GROUP BY day ORDER BY day DESC LIMIT 31`, ...params),
+    first<any>(c.env.DB,
+      `SELECT COUNT(*) total,
+         SUM(CASE WHEN a.created_at >= datetime('now','-1 day') THEN 1 ELSE 0 END) last_24h,
+         SUM(CASE WHEN a.vendor_visible = 1 THEN 1 ELSE 0 END) vendor_visible,
+         MIN(a.created_at) oldest, MAX(a.created_at) newest
+       FROM audit_log a`),
+  ]);
+  return c.json({
+    audit: rows.map(mapAudit), total, page, pageSize,
+    pages: Math.max(1, Math.ceil(total / pageSize)),
+    summary: { total: summary?.total ?? 0, last24h: summary?.last_24h ?? 0,
+      vendorVisible: summary?.vendor_visible ?? 0,
+      oldest: summary?.oldest ?? null, newest: summary?.newest ?? null },
+    facets: {
+      actions: byAction.map((r) => ({ action: r.action,
+        label: r.action.replaceAll("_", " "), count: r.n,
+        category: auditCategory(r.action), severity: auditSeverity(r.action) })),
+      actors: byActor.map((r) => ({ actorKind: r.actor_kind, actorId: r.actor_id,
+        actorName: r.actor_name ?? null, count: r.n })),
+      days: byDay.map((r) => ({ day: r.day, count: r.n })),
+    },
+    retention: "Audit rows are evidence and are never auto-deleted. Use filters/export; archive old exports outside SaveGara if your accountant/lawyer asks.",
+  });
+});
+app.get("/api/v1/nexus/export/audit.csv", requireKind("nexus"), async (c) => {
+  const { where, params } = auditFilter(c.req.query());
+  const rows = await all<any>(c.env.DB,
+    `SELECT a.*, nu.name AS actor_name, v.business_name AS vendor_name,
+            v.vendor_number ${AUDIT_FROM} ${where}
+     ORDER BY a.created_at DESC LIMIT 10000`, ...params);
+  return csvResponse("savegara-audit-log.csv",
+    ["created_at", "severity", "category", "action", "actor_kind", "actor_name",
+     "actor_id", "entity_kind", "entity_id", "vendor_number", "vendor_name",
+     "vendor_visible", "reason", "details_json"],
+    rows.map((r) => [r.created_at, auditSeverity(r.action), auditCategory(r.action),
+      r.action, r.actor_kind, r.actor_name, r.actor_id, r.entity_kind, r.entity_id,
+      vendorNumberLabel(r.vendor_number), r.vendor_name, r.vendor_visible,
+      r.reason, r.details_json]));
 });
 app.get("/api/v1/nexus/analytics", requireKind("nexus"), async (c) => {
   // Filtered Insights: every number respects the same date/category/vendor/
@@ -6778,11 +7585,14 @@ app.post("/api/v1/nexus/users", requireKind("nexus"), async (c) => {
   if (await first(c.env.DB, "SELECT id FROM nexus_users WHERE email=?", input.email))
     return c.json({ error: "conflict", message: "Email already has a Nexus account" }, 409);
   const id = newId("nex"), now = nowIso();
-  await run(c.env.DB, `INSERT INTO nexus_users (id, name, email, password_hash, role, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`, id, input.name, input.email,
+  await run(c.env.DB, `INSERT INTO nexus_users
+      (id, name, email, password_hash, role, status, must_change_password, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'active', 1, ?, ?)`, id, input.name, input.email,
     await hashPassword(input.password), input.role ?? "support_admin", now, now);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_user_create", "nexus_user", id, null, input.role ?? "support_admin");
-  return c.json({ user: { id, name: input.name, email: input.email, role: input.role ?? "support_admin", status: "active" } }, 201);
+  return c.json({ user: { id, name: input.name, email: input.email,
+    role: input.role ?? "support_admin", status: "active", mustChangePassword: true },
+    message: "Temporary password only: they must set their own password at first sign-in, then turn on 2FA." }, 201);
 });
 app.patch("/api/v1/nexus/users/:id", requireKind("nexus"), async (c) => {
   if (nexusRole(c) !== "nexus_super_admin")
@@ -6802,6 +7612,10 @@ app.patch("/api/v1/nexus/users/:id", requireKind("nexus"), async (c) => {
   }
   await run(c.env.DB, "UPDATE nexus_users SET role=?, status=?, updated_at=? WHERE id=?",
     input.role ?? target.role, input.status ?? target.status, nowIso(), target.id);
+  if (input.status === "disabled")
+    await run(c.env.DB,
+      "UPDATE sessions SET revoked_at=? WHERE nexus_user_id=? AND revoked_at IS NULL",
+      nowIso(), target.id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_user_update", "nexus_user", target.id, null,
     JSON.stringify(input));
   return c.json({ ok: true });

@@ -13,6 +13,9 @@ export interface Env {
   EMAIL_FROM?: string;
   /** Encrypts vendor payout details at rest (AES-GCM). Cloudflare secret only, 32+ chars. */
   PAYOUT_ENCRYPTION_KEY?: string;
+  /** Optional dedicated key for Nexus TOTP secrets; falls back to the
+   *  payout encryption secret with domain-separated derivation. */
+  ACCOUNT_ENCRYPTION_KEY?: string;
   /** Optional later: Google Maps Platform key. Free-pin works without it. */
   GOOGLE_MAPS_API_KEY?: string;
 }
@@ -27,6 +30,7 @@ export interface SessionUser {
   vendorRole?: string;
   nexusUserId?: string;
   nexusRole?: string;
+  mustChangePassword?: boolean;
 }
 
 export const nowIso = () => new Date().toISOString();

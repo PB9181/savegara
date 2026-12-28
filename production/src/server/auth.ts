@@ -16,13 +16,17 @@ export async function createSession(
 ): Promise<string> {
   const token = randomToken(32);
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
+  const now = nowIso();
+  const ip = c.req.header("cf-connecting-ip") ??
+    c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
   await run(
     c.env.DB,
-    `INSERT INTO sessions (id, user_id, vendor_staff_id, nexus_user_id, token_hash, device_info, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sessions (id, user_id, vendor_staff_id, nexus_user_id, token_hash, device_info, expires_at, created_at, last_seen_at, ip_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     newId("ses"), fields.userId ?? null, fields.vendorStaffId ?? null,
     fields.nexusUserId ?? null, await sha256Hex(token),
-    c.req.header("user-agent") ?? null, expires, nowIso(),
+    c.req.header("user-agent") ?? null, expires, now, now,
+    ip ? await sha256Hex(`savegara-session-ip-v1:${ip}`) : null,
   );
   setCookie(c, COOKIE, token, {
     httpOnly: true,
@@ -40,8 +44,9 @@ async function loadSession(c: AppContext): Promise<SessionUser | null> {
   if (!token) return null;
   const row = await first<any>(
     c.env.DB,
-    `SELECT s.id, s.user_id, s.vendor_staff_id, s.nexus_user_id,
-            vs.vendor_id, vs.role AS vendor_role, nu.role AS nexus_role
+    `SELECT s.id, s.user_id, s.vendor_staff_id, s.nexus_user_id, s.last_seen_at,
+            vs.vendor_id, vs.role AS vendor_role, nu.role AS nexus_role,
+            nu.must_change_password AS nexus_must_change_password
      FROM sessions s
      LEFT JOIN vendor_staff vs ON vs.id = s.vendor_staff_id
      LEFT JOIN nexus_users nu ON nu.id = s.nexus_user_id
@@ -49,8 +54,14 @@ async function loadSession(c: AppContext): Promise<SessionUser | null> {
     await sha256Hex(token), nowIso(),
   );
   if (!row) return null;
+  // Session activity for My account, throttled so normal requests do not
+  // become a database write every time.
+  if (!row.last_seen_at || Date.now() - Date.parse(row.last_seen_at) > 15 * 60_000)
+    await run(c.env.DB, "UPDATE sessions SET last_seen_at = ? WHERE id = ?", nowIso(), row.id)
+      .catch(() => {});
   if (row.nexus_user_id)
-    return { sessionId: row.id, kind: "nexus", nexusUserId: row.nexus_user_id, nexusRole: row.nexus_role };
+    return { sessionId: row.id, kind: "nexus", nexusUserId: row.nexus_user_id,
+      nexusRole: row.nexus_role, mustChangePassword: !!row.nexus_must_change_password };
   if (row.vendor_staff_id)
     return {
       sessionId: row.id, kind: "vendor", vendorStaffId: row.vendor_staff_id,
