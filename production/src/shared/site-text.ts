@@ -208,6 +208,23 @@ export const SITE_TEXT_DEFS: SiteTextDef[] = [
   t("vendor.sales", "Vendor nav — Sales", "Vendor portal", "Sales"),
   t("vendor.business", "Vendor nav — Business", "Vendor portal", "Business"),
   t("vendor.whyTitle", "Vendor contract — Why heading", "Vendor portal", "Why SaveGara?"),
+  // ---- Nexus Admin (Settings -> My account etc.) ----
+  t("nexus.accountTitle", "Nexus account — heading (Your Nexus account)", "Nexus Admin", "Your Nexus account"),
+  t("nexus.accountIntro", "Nexus account — text under heading", "Nexus Admin",
+    "Current passwords can never be shown — only secure hashes are stored. Locked out? \"Forgot password?\" on the Nexus login emails a one-time reset link. Another Super Admin can issue a one-time token below as fallback.", true),
+  t("nexus.changePasswordTitle", "Nexus account — Change password heading", "Nexus Admin", "Change password"),
+  t("nexus.changePasswordHelp", "Nexus account — Change password help", "Nexus Admin",
+    "You stay signed in here; every other session is signed out. Your current password cannot be shown — it is stored only as a secure hash.", true),
+  t("nexus.sessionsTitle", "Nexus account — Sessions heading", "Nexus Admin", "Signed-in sessions & devices"),
+  t("nexus.sessionsHelp", "Nexus account — Sessions help", "Nexus Admin",
+    "Only open this if a device looks wrong. Revoking signs that device out immediately.", true),
+  t("nexus.auditTitle", "Nexus — Audit log heading", "Nexus Admin", "Audit log — who did what"),
+  t("nexus.auditHelp", "Nexus — Audit log help", "Nexus Admin",
+    "Proof for money, contracts, takeover, password/2FA and vendor-status actions. Kept in the database (not Git), never auto-deleted; filters load one page at a time.", true),
+  t("nexus.moneyTitle", "Nexus — Money heading", "Nexus Admin", "Money — accounting"),
+  t("nexus.supportTitle", "Nexus — Support heading", "Nexus Admin", "Support"),
+  t("nexus.customersTitle", "Nexus — Customers heading", "Nexus Admin", "Customers"),
+  t("nexus.reviewTitle", "Nexus — Vendor review heading", "Nexus Admin", "Review: documents & price proof"),
 ];
 
 export const SITE_TEXT_KEYS = new Set(SITE_TEXT_DEFS.map((d) => d.key));

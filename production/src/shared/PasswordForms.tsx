@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, post } from "./portal-api";
+import { useText } from "./SiteText";
 
 /** Shared password change / forgot-password forms for Vendor Portal + Nexus.
  *  Self-service first: forgot-password emails a one-time reset link via
@@ -10,6 +11,7 @@ import { api, post } from "./portal-api";
 
 export function PortalChangePassword({ minLength = 8, onChanged }:
   { minLength?: number; onChanged?: () => void }) {
+  const t = useText();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -27,9 +29,8 @@ export function PortalChangePassword({ minLength = 8, onChanged }:
       onChanged?.();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
-  return <section className="pt-card"><h2>Change password</h2>
-    <p className="pt-muted">You stay signed in here; every other session is signed out.
-      Your current password cannot be shown — it is stored only as a secure hash.</p>
+  return <section className="pt-card"><h2>{t("nexus.changePasswordTitle")}</h2>
+    <p className="pt-muted">{t("nexus.changePasswordHelp")}</p>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
     {error && <p className="pt-error" role="alert">{error}</p>}
     <form className="pt-form" onSubmit={submit}>
