@@ -1335,11 +1335,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-header-links .sg-admin-link { padding: 8px 6px; font-size: 13px; }
 }
 
-/* Nearby uses the real deal card: distance line + Grab/Directions row */
+/* Nearby uses the real deal card: distance line, Grab deal is the only CTA */
 .sg-deal-distance { margin: 0; font-size: 13.5px; font-weight: 800; color: var(--sg-brand); }
 .sg-deal-card-actions { display: flex; gap: 10px; align-items: stretch; margin-top: auto; }
 .sg-deal-card-actions .sg-btn-grab { flex: 1; }
-.sg-deal-directions { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .sg-footer-company{display:grid;gap:4px;margin-top:14px;font-style:normal;font-size:13px;line-height:1.45;color:#E9E5F5}
 .sg-footer-company a{color:#fff;text-decoration:underline;text-underline-offset:2px}
 
@@ -1349,3 +1348,39 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-search-live button { min-height: 36px; padding: 6px 12px; border-radius: 999px;
   border: 1px solid var(--sg-border, #E3DEF0); background: #fff;
   color: var(--sg-brand, #443B78); font: inherit; font-weight: 700; cursor: pointer; }
+
+/* ---------- deal card CTA cleanup + Where to redeem map (28 Dec 2026, Silver) ---------- */
+/* Save heart: no round background — plain heart over the photo. */
+.sg-save-btn { background: transparent; border: 0; box-shadow: none; border-radius: 0;
+  width: 44px; height: 44px; right: 4px; top: 4px; font-size: 24px; line-height: 1;
+  color: #fff; text-shadow: 0 1px 6px rgba(41,40,58,.65), 0 0 2px rgba(41,40,58,.8); }
+.sg-save-btn:hover { transform: scale(1.15); }
+/* Clickable title + photo on listings. */
+.sg-deal-title { font: inherit; color: inherit; letter-spacing: inherit; text-align: left;
+  background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
+.sg-deal-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sg-deal-title:focus-visible, .sg-deal-media-open:focus-visible {
+  outline: 3px solid var(--sg-brand, #443B78); outline-offset: 2px; }
+.sg-deal-media-open { position: absolute; inset: 0; width: 100%; height: 100%;
+  padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.sg-deal-media-open img { width: 100%; height: 100%; object-fit: cover; }
+.sg-featured-media { position: relative; }
+.sg-featured-media .sg-deal-media-open { position: relative; }
+/* Where to redeem: real map, pin centred, address under it. */
+.sg-redeem { margin: 18px 0; }
+.sg-redeem-map { position: relative; height: 300px; border-radius: 16px; overflow: hidden;
+  border: 1px solid var(--sg-border, #E3DEF0); background: #EEF3F0; }
+.sg-redeem-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.sg-redeem-pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%);
+  font-size: 34px; line-height: 1; pointer-events: none;
+  filter: drop-shadow(0 3px 5px rgba(41,40,58,.45)); }
+.sg-redeem-map small { position: absolute; left: 10px; bottom: 8px; z-index: 3;
+  background: rgba(255,255,255,.88); padding: 2px 8px; border-radius: 999px;
+  font-size: 11.5px; color: var(--sg-text-muted, #5F5B73); }
+.sg-redeem-map small a { color: inherit; }
+.sg-redeem-where { margin: 12px 0 4px; line-height: 1.55; }
+.sg-redeem-branches { margin: 8px 0; padding-left: 18px; line-height: 1.6; }
+.sg-redeem-directions { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+@media (max-width: 760px) {
+  .sg-redeem-map { height: 240px; border-radius: 14px; }
+}

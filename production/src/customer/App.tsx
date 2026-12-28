@@ -48,6 +48,7 @@ import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
+import { osmEmbedUrl } from "../shared/location-input";
 
 type Tab = "home" | "deals" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -650,19 +651,21 @@ export default function App() {
               </div></div>
               <article className="sg-featured">
                 <div className="sg-featured-media">
-                  {(featured.photoUrl || featured.imageUrl)
-                    ? <img src={featured.photoUrl || featured.imageUrl} alt={featured.title} width={800} height={600} decoding="async" fetchPriority="high" />
-                    : <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>}
+                  <button type="button" className="sg-deal-media-open" onClick={() => void openDeal(featured)}
+                    aria-label={`Open deal: ${featured.title}`}>
+                    {(featured.photoUrl || featured.imageUrl)
+                      ? <img src={featured.photoUrl || featured.imageUrl} alt="" width={800} height={600} decoding="async" fetchPriority="high" />
+                      : <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>}
+                  </button>
                   {discountPct(featured) > 0 && <span className="sg-off-badge">{discountPct(featured)}% OFF</span>}
                 </div>
                 <div className="sg-featured-body">
                   <p className="sg-deal-vendor">{featured.vendorName}{featured.area ? ` · 📍 ${featured.area}` : ""}
                     {featured.rating ? <> · <span className="sg-rating">★ {featured.rating}</span> ({featured.reviewCount ?? 0} verified)</> : ""}</p>
-                  <h3>{featured.title}</h3>
+                  <h3><button type="button" className="sg-deal-title" onClick={() => void openDeal(featured)}>{featured.title}</button></h3>
                   {featured.description && <p className="sg-featured-desc">{featured.description}</p>}
                   <p className="sg-price-row"><s>{formatNpr(featured.normalPricePaisa)}</s>{" "}
-                    <strong>{formatNpr(featured.dealPricePaisa)}</strong>
-                    <span className="sg-save-amt">You save {formatNpr(featured.normalPricePaisa - featured.dealPricePaisa)}</span></p>
+                    <strong>{formatNpr(featured.dealPricePaisa)}</strong></p>
                   <p className="sg-deal-meta"><span className={featured.quantityLeft <= 5 ? "sg-urgent" : undefined}>{featured.quantityLeft} left</span>
                     {featured.expiresAt ? <> · <Countdown expiresAt={featured.expiresAt} /></> : ""}</p>
                   <button className="sg-btn-grab" onClick={() => void openDeal(featured)}>Grab this deal</button>
@@ -1402,6 +1405,55 @@ function OpeningHours({ deal }: { deal: Deal }) {
     {deal.holidays?.length ? <><br />Holidays: {deal.holidays.join("; ")}</> : null}</p>;
 }
 
+/** "Where to redeem" — real map with the shop pin, like Groupon's
+ *  (Silver, 28 Dec 2026). OpenStreetMap embed, no API key/billing.
+ *  No pin saved yet = no fake map: address + directions search only. */
+function WhereToRedeem({ deal }: { deal: Deal }) {
+  const lat = deal.address?.latitude ?? deal.latitude;
+  const lng = deal.address?.longitude ?? deal.longitude;
+  const hasPin = lat != null && lng != null;
+  const addressText = deal.address?.formatted || deal.branchAddress || `${deal.area}, ${deal.city}`;
+  const directions = deal.address?.directionsUrl
+    || (hasPin ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}` : undefined);
+  return (
+    <section className="sg-redeem" aria-label="Where to redeem">
+      <h3>Where to redeem</h3>
+      {hasPin ? (
+        <div className="sg-redeem-map">
+          <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy"
+            src={osmEmbedUrl({ lat, lng, zoom: 16 }, 800, 420)} />
+          <span className="sg-redeem-pin" aria-hidden>📍</span>
+          <small>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></small>
+        </div>
+      ) : (
+        <p className="sg-muted">📍 Map pin not set by the vendor yet — use the address and directions below.</p>
+      )}
+      <p className="sg-redeem-where">
+        <strong>{deal.vendorName}</strong><br />
+        {addressText}
+        {deal.address?.landmark ? <><br />Near {deal.address.landmark}</> : null}
+        {deal.address?.directionsNote ? <><br />{deal.address.directionsNote}</> : null}
+        {deal.address?.plusCode ? <><br />Plus Code {deal.address.plusCode}</> : null}
+      </p>
+      {(deal.branches?.length ?? 0) > 1 && (
+        <ul className="sg-redeem-branches">
+          {deal.branches!.map((b) => (
+            <li key={b.id}><strong>{b.name}</strong> · {b.formatted}
+              {b.landmark ? ` · near ${b.landmark}` : ""}
+              {b.plusCode ? ` · ${b.plusCode}` : ""}{" "}
+              <a href={b.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></li>
+          ))}
+        </ul>
+      )}
+      {directions && (
+        <p><a className="sg-btn-ghost sg-redeem-directions" href={directions}
+          target="_blank" rel="noreferrer">Get directions ↗</a></p>
+      )}
+      <OpeningHours deal={deal} />
+    </section>
+  );
+}
+
 function DealDetail({
   deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal,
 }: {
@@ -1539,11 +1591,7 @@ function DealDetail({
               </div>
             )}
             {deal.redemptionMethod && (<><h3>How to redeem</h3><p>{deal.redemptionMethod}</p></>)}
-            <h3>Where &amp; when</h3>
-            <p className="sg-muted">{deal.address?.formatted || `${deal.area}, ${deal.city}`}
-              {deal.address?.plusCode ? ` · Plus Code ${deal.address.plusCode}` : ""}
-              {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Open directions ↗</a></>}</p>
-            <OpeningHours deal={deal} />
+            <WhereToRedeem deal={deal} />
             <DealReviews dealId={deal.id} />
             <h3>Questions</h3>
             <div className="sg-faqs">
@@ -1579,7 +1627,6 @@ function DealDetail({
               <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
               <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>
             </p>
-            <p className="sg-save-amt">You save {formatNpr(deal.normalPricePaisa - deal.dealPricePaisa)}</p>
             {deal.priceProof?.status === "verified" && <p><span className="sg-off-badge inline">✓ Price proof verified by SaveGara</span></p>}
             {deal.priceProof?.status === "attested" && <p className="sg-muted">Normal price attested by vendor{deal.priceProof.source ? ` (${deal.priceProof.source.replace("_", " ")})` : ""} — SaveGara verification pending.</p>}
             <p className="sg-deal-meta">

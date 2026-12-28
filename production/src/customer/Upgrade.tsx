@@ -202,10 +202,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
           <div className="sg-deal-grid">
             {deals.map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
-                distanceLabel={`📍 ${unit === "mi" ? `${d.distanceMiles} miles` : `${d.distanceKm} km`} away`}
-                directionsUrl={d.latitude != null
-                  ? `https://www.google.com/maps/dir/?api=1&destination=${d.latitude},${d.longitude}`
-                  : d.address?.directionsUrl} />
+                distanceLabel={`📍 ${unit === "mi" ? `${d.distanceMiles} miles` : `${d.distanceKm} km`} away`} />
             ))}
           </div>
         </>
@@ -223,12 +220,11 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
         <>
           <h2>Outside radius check — no map pin yet</h2>
           <p className="sg-muted">These vendors have not dropped a GPS pin yet, so no distance
-            is shown (never guessed). Area, landmark and directions still work.</p>
+            is shown (never guessed). Area and landmark still show; directions are on the deal page.</p>
           <div className="sg-deal-grid">
             {unlocatedDeals.map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
-                distanceLabel={d.areaMatch ? "📍 In this area · no map pin yet" : "📍 No map pin yet"}
-                directionsUrl={d.address?.directionsUrl} />
+                distanceLabel={d.areaMatch ? "📍 In this area · no map pin yet" : "📍 No map pin yet"} />
             ))}
           </div>
         </>

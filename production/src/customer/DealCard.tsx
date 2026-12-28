@@ -17,26 +17,31 @@ export function Countdown({ expiresAt }: { expiresAt?: string }) {
 }
 
 /** The one real deal card (photo, badge, price) used on Home, Deals and
- *  Nearby — Nearby adds distance + Directions, never a text-only card. */
+ *  Nearby. One CTA only — Grab deal (Silver, 28 Dec 2026): no Directions
+ *  button on listings (directions live on the deal page map), no "You save"
+ *  line (struck price + % OFF already show the saving), title and photo
+ *  are clickable, and the save heart has no round background. */
 export function DealCard({
-  deal, saved, onToggleSave, onOpen, distanceLabel, directionsUrl,
+  deal, saved, onToggleSave, onOpen, distanceLabel,
 }: {
   deal: Deal;
   saved?: boolean;
   onToggleSave?: () => void;
   onOpen: () => void;
   distanceLabel?: string;
-  directionsUrl?: string;
 }) {
   const pct = discountPct(deal);
   return (
     <article className="sg-deal-card">
       <div className="sg-deal-media">
-        {(deal.photoUrl || deal.imageUrl) ? (
-          <img src={deal.photoUrl || deal.imageUrl} alt={deal.title} loading="lazy" width={640} height={480} decoding="async" />
-        ) : (
-          <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>
-        )}
+        <button type="button" className="sg-deal-media-open" onClick={onOpen}
+          aria-label={`Open deal: ${deal.title}`}>
+          {(deal.photoUrl || deal.imageUrl) ? (
+            <img src={deal.photoUrl || deal.imageUrl} alt="" loading="lazy" width={640} height={480} decoding="async" />
+          ) : (
+            <span className="sg-deal-media-fallback" aria-hidden>🎟️</span>
+          )}
+        </button>
         {pct > 0 && <span className="sg-off-badge">{deal.isFlash ? "⚡ FLASH · " : ""}{pct}% OFF</span>}
         {onToggleSave && (
           <button
@@ -49,7 +54,7 @@ export function DealCard({
         )}
       </div>
       <div className="sg-deal-body">
-        <h3>{deal.title}</h3>
+        <h3><button type="button" className="sg-deal-title" onClick={onOpen}>{deal.title}</button></h3>
         <p className="sg-deal-vendor">
           {deal.vendorName}{deal.address?.formatted ? ` · 📍 ${deal.address.formatted}` : deal.area ? ` · 📍 ${deal.area}` : ""}
           {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} verified)</> : ""}
@@ -58,9 +63,6 @@ export function DealCard({
         <p className="sg-price-row">
           <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
           <strong>{formatNpr(deal.dealPricePaisa)}</strong>
-          <span className="sg-save-amt">
-            {" "}You save {formatNpr(deal.normalPricePaisa - deal.dealPricePaisa)}
-          </span>
         </p>
         <p className="sg-deal-meta">
           <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{deal.quantityLeft} left</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
@@ -70,13 +72,7 @@ export function DealCard({
               ? " · Token via SaveGara"
               : " · Prepay via SaveGara"}
         </p>
-        <div className="sg-deal-card-actions">
-          <button className="sg-btn-grab" onClick={onOpen}>Grab deal</button>
-          {directionsUrl && (
-            <a className="sg-btn-ghost sg-deal-directions" target="_blank" rel="noreferrer"
-              href={directionsUrl}>Directions ↗</a>
-          )}
-        </div>
+        <button className="sg-btn-grab" onClick={onOpen}>Grab deal</button>
       </div>
     </article>
   );
