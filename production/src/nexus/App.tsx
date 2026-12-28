@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, when, type Notification } from "../shared/portal-api";
 import { AccountSecurity, ApiMonitoring, AuditLog, VendorManage } from "./Extras";
 import { Analytics, CompanyProfile, Customers, Support } from "./Operations";
-import { PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
+import { PortalChangePassword, PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
 import { NexusExports, NexusReview, PayoutDetailsButton } from "./Batch2";
 import { DevQa } from "./DevQa";
 import { Categories, RefundQueue, TeamRoles } from "./Upgrade";
@@ -19,7 +19,7 @@ const TABS: { id: Tab; label: string; purpose: string }[] = [
   { id: "today", label: "Today", purpose: "What needs you now: pending approvals, exceptions inbox, headline numbers." },
   { id: "vendors", label: "Vendors", purpose: "Vendor registry (SG-V numbers). Manage = CRM stage, notes, suspend, takeover, password reset. Review = documents + price proof. Duplicate = copy an offer to a vendor." },
   { id: "customers", label: "Customers", purpose: "Filtered customer segments at scale, exceptions, password resets, Plus, scratch/wheel/prize controls." },
-  { id: "money", label: "Money", purpose: "All cash through SaveGara: vendor payouts, customer refunds, vendor invoices, CSV/PDF exports." },
+  { id: "money", label: "Money", purpose: "Cash desk: pay vendors, refund customers, verify Plus, collect invoices, accountant exports. Pay-at-venue never enters here." },
   { id: "support", label: "Support", purpose: "Assigned tickets with SLA/replies, Purchase Guarantee, community, reported reviews and deal reports." },
   { id: "insights", label: "Insights", purpose: "Filtered period/category/vendor/payment/place insights with previous-period comparison. Today has headline numbers." },
   { id: "settings", label: "Settings", purpose: "Company profile (legal/contact/bank/eSewa once), site text (your words everywhere), categories, team & roles, account, audit log." },
@@ -28,15 +28,32 @@ const TABS: { id: Tab; label: string; purpose: string }[] = [
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
+  const [mustChange, setMustChange] = useState(false);
   const [checked, setChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("today");
   const [settingsSub, setSettingsSub] = useState<"company" | "text" | "categories" | "team" | "account" | "audit">("company");
+  const [vendorFocus, setVendorFocus] = useState<{ id?: string; contract?: string }>({});
   const check = useCallback(async () => {
-    try { await api("/nexus/overview"); setNexus(true); } catch { setNexus(null); } finally { setChecked(true); }
+    try {
+      const me: any = await api("/nexus/me");
+      setMustChange(!!me.nexus?.mustChangePassword);
+      setNexus(true);
+    } catch { setNexus(null); setMustChange(false); } finally { setChecked(true); }
   }, []);
   useEffect(() => { check(); }, [check]);
   if (!checked) return <main className="pt-shell"><p className="pt-muted">Loading Nexus…</p></main>;
   if (!nexus) return <Login onDone={check} />;
+  if (mustChange) return <main className="pt-shell"><div className="pt-auth">
+    <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Nexus</a></header>
+    <section className="pt-card"><h1>Set your own password</h1>
+      <p className="pt-muted">A Super Admin gave you a temporary password. Company standard:
+        temporary passwords cannot open Nexus. Set a personal 12+ character password now,
+        then turn on 2FA in Settings → My account.</p>
+      <PortalChangePassword minLength={12} onChanged={check} />
+      <button className="pt-btn-ghost" onClick={async () => {
+        await post("/auth/logout", {}).catch(() => {}); setNexus(null); setMustChange(false);
+      }}>Sign out instead</button>
+    </section></div></main>;
   return (
     <main className="pt-shell">
       <header className="pt-header">
@@ -52,10 +69,14 @@ export default function App() {
           </button>))}
       </nav>
       <p className="pt-tab-purpose">{TABS.find((t) => t.id === tab)?.purpose}</p>
-      {tab === "today" && <Overview go={setTab} />}
-      {tab === "vendors" && <VendorsTab />}
+      {tab === "today" && <Overview go={setTab}
+        openPartner={(id: string) => { setVendorFocus({ id }); setTab("vendors"); }}
+        openContractQueue={() => { setVendorFocus({ contract: "needs_acknowledgement" }); setTab("vendors"); }} />}
+      {tab === "vendors" && <VendorsTab focus={vendorFocus} />}
       {tab === "customers" && <><Customers /><Rewards /></>}
-      {tab === "money" && <MoneyTab onEditCompany={() => { setSettingsSub("company"); setTab("settings"); }} />}
+      {tab === "money" && <MoneyTab
+        onEditCompany={() => { setSettingsSub("company"); setTab("settings"); }}
+        onCustomers={() => setTab("customers")} />}
       {tab === "support" && <Support />}
       {tab === "insights" && <Analytics />}
       {tab === "settings" && <SettingsTab sub={settingsSub} setSub={setSettingsSub} />}
@@ -72,27 +93,28 @@ function SubTabs<T extends string>({ items, value, onChange, label }:
   </div>;
 }
 
-function VendorsTab() {
+function VendorsTab({ focus }: { focus?: { id?: string; contract?: string } }) {
   const [sub, setSub] = useState<"registry" | "review" | "duplicate">("registry");
   return <>
     <SubTabs label="Vendors sections" value={sub} onChange={setSub} items={[
       { id: "registry", label: "Registry & manage" },
       { id: "review", label: "Review: documents & price proof" },
       { id: "duplicate", label: "Duplicate offer" }]} />
-    {sub === "registry" && <Vendors />}
+    {sub === "registry" && <Vendors focus={focus} />}
     {sub === "review" && <NexusReview />}
     {sub === "duplicate" && <NexusOffers />}
   </>;
 }
 
-function MoneyTab({ onEditCompany }: { onEditCompany: () => void }) {
+function MoneyTab({ onEditCompany, onCustomers }:
+  { onEditCompany: () => void; onCustomers: () => void }) {
   const [sub, setSub] = useState<"queues" | "invoices" | "exports">("queues");
   return <>
     <SubTabs label="Money sections" value={sub} onChange={setSub} items={[
-      { id: "queues", label: "Payouts & refunds" },
-      { id: "invoices", label: "Invoices" },
-      { id: "exports", label: "Exports" }]} />
-    {sub === "queues" && <><Money /><RefundQueue /></>}
+      { id: "queues", label: "Pay vendors & refunds" },
+      { id: "invoices", label: "Charge vendors (invoices)" },
+      { id: "exports", label: "Accountant exports" }]} />
+    {sub === "queues" && <><Money onGoSub={setSub} onCustomers={onCustomers} /><RefundQueue /></>}
     {sub === "invoices" && <NexusInvoices onEditCompany={onEditCompany} />}
     {sub === "exports" && <NexusExports />}
   </>;
@@ -125,10 +147,24 @@ function Login({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const [forgot, setForgot] = useState(false); const [notice, setNotice] = useState("");
+  const [challenge, setChallenge] = useState("");
+  const [code, setCode] = useState("");
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
-    try { await post("/nexus/auth/login", { email, password }); onDone(); }
-    catch (err: any) { setError(err.message); } finally { setBusy(false); }
+    try {
+      const r: any = await post("/nexus/auth/login", { email, password });
+      if (r.requires2fa) { setChallenge(r.challengeToken); setPassword(""); setNotice(r.message); }
+      else onDone();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+  async function submit2fa(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    try {
+      const r: any = await post("/nexus/auth/login/2fa", { challengeToken: challenge, code });
+      setChallenge(""); setCode("");
+      if (r.warning) setNotice(r.warning);
+      onDone();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
   if (setup?.setupRequired) return <Setup configured={setup.setupConfigured} onDone={onDone} />;
   return <main className="pt-shell"><div className="pt-auth">
@@ -137,13 +173,24 @@ function Login({ onDone }: { onDone: () => void }) {
       <p className="pt-muted">Owner/team accounts only. Every sensitive action is audited and vendor-visible where it touches a vendor.</p>
       {notice && <p className="pt-ok" role="status">{notice}</p>}
       {error && <p className="pt-error" role="alert">{error}</p>}
-      {!forgot && <form className="pt-form" onSubmit={submit}>
+      {!forgot && challenge && <form className="pt-form" onSubmit={submit2fa}>
+        <h2>Two-factor code</h2>
+        <p className="pt-muted">Password accepted. Enter the 6-digit authenticator code,
+          or one recovery code (SG2F-…). This challenge expires in 10 minutes.</p>
+        <label>Authenticator / recovery code
+          <input required autoFocus autoComplete="one-time-code" value={code}
+            onChange={(e) => setCode(e.target.value)} placeholder="123456 or SG2F-XXXXX-XXXXX" /></label>
+        <button className="pt-btn" disabled={busy}>{busy ? "Checking…" : "Verify and sign in"}</button>
+        <button type="button" className="pt-btn-ghost"
+          onClick={() => { setChallenge(""); setCode(""); setNotice(""); }}>Back to password</button>
+      </form>}
+      {!forgot && !challenge && <form className="pt-form" onSubmit={submit}>
         <label>Email<input required type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : "Sign in to Nexus"}</button>
       </form>}
-      <p><button className="pt-btn-ghost" onClick={() => setForgot(!forgot)}>
-        {forgot ? "Back to sign in" : "Forgot password?"}</button></p>
+      {!challenge && <p><button className="pt-btn-ghost" onClick={() => setForgot(!forgot)}>
+        {forgot ? "Back to sign in" : "Forgot password?"}</button></p>}
       {forgot && <>
         <PortalResetRequest kind="nexus" />
         <p className="pt-muted">No access to that inbox? Another Nexus Super Admin can
@@ -246,10 +293,23 @@ function useLoad<T>(path: string) {
   return { data, error, reload };
 }
 
-function Overview({ go }: { go: (t: Tab) => void }) {
+function Overview({ go, openPartner, openContractQueue }:
+  { go: (t: Tab) => void; openPartner: (id: string) => void; openContractQueue: () => void }) {
   const { data, error, reload } = useLoad<any>("/nexus/overview");
   const notes = useLoad<{ notifications: Notification[]; unread: number }>("/notifications");
   const [msg, setMsg] = useState("");
+  async function acknowledgeContract(v: any) {
+    const note = window.prompt(
+      `Acknowledge and park ${v.businessName}'s signed contract? Optional note:`, "");
+    if (note === null) return;
+    setMsg("");
+    try {
+      const r: any = await post(`/nexus/vendors/${v.id}/contract/acknowledge`,
+        { note: note || undefined });
+      setMsg(`${v.businessName}: ${r.message} Next: ${r.nextAction.label}.`);
+      reload();
+    } catch (e: any) { setMsg(e.message); }
+  }
   async function approve(id: string, name: string) {
     setMsg("");
     try { await post(`/nexus/vendors/${id}/approve`, {}); setMsg(`${name} approved ✓ — vendor notified, action audited.`); reload(); }
@@ -261,7 +321,8 @@ function Overview({ go }: { go: (t: Tab) => void }) {
   return <>
     <div className="pt-grid">
       {[["Vendors", k.vendors], ["Pending approval", k.pendingVendors], ["Live deals", k.liveDeals],
-        ["Customers", k.customers], ["Claims", k.claims], ["Redeemed", k.redeemed], ["Open support", k.openTickets]
+        ["Customers", k.customers], ["Claims", k.claims], ["Redeemed", k.redeemed], ["Open support", k.openTickets],
+        ["Contracts to acknowledge", k.contractNeedsAck ?? 0]
       ].map(([label, v]) => <div className="pt-kpi" key={label as string}><b>{v as number}</b><span>{label}</span></div>)}
     </div>
     {msg && <p className="pt-ok">{msg}</p>}
@@ -272,6 +333,33 @@ function Overview({ go }: { go: (t: Tab) => void }) {
             <button className="pt-btn" onClick={() => approve(v.id, v.businessName)}>Approve vendor</button></div>
             <p className="pt-muted">{v.category ?? "—"} · {v.email} · {v.mobile} · joined {when(v.createdAt)}</p></article>))}
       </div> : <p className="pt-empty">No pending approvals. Nothing needs Nexus right now.</p>}
+    </section>
+    <section className="pt-card pt-contract-queue">
+      <div className="pt-flex"><h2>🤝 Contract signed — acknowledge &amp; park partner</h2>
+        <button className="pt-btn-ghost" onClick={openContractQueue}>Open in Vendors</button></div>
+      <p className="pt-muted">When a company signs, it lands here once. Check the signed copy,
+        acknowledge it, and the partner record is parked in <strong>Vendors → Manage</strong> forever.
+        If they are still pending approval, approve/reject is the next step; if approved,
+        help them finish pin/first offer. Nothing else is needed from Admin.</p>
+      {data.exceptions.contractSignings?.length ? <div className="pt-list">
+        {data.exceptions.contractSignings.map((v: any) => (
+          <article className="pt-item" key={v.id}>
+            <div className="pt-flex"><strong>{v.vendorNumber ?? ""} {v.businessName}</strong>
+              <span className="pt-badge warn">{v.status.replaceAll("_", " ")}</span></div>
+            <p className="pt-muted">Signed by {v.signerName} · {when(v.acceptedAt)} · {v.email} · {v.mobile}</p>
+            <p><strong>Next:</strong> {v.nextAction.label}. <span className="pt-muted">{v.nextAction.detail}</span></p>
+            <div className="pt-flex">
+              <a className="pt-btn-ghost" href={`/api/v1/nexus/vendors/${v.id}/contract/signed-copy.pdf`}>
+                ⬇ Signed copy PDF</a>
+              <button className="pt-btn" onClick={() => void acknowledgeContract(v)}>
+                ✓ Acknowledge &amp; park partner</button>
+              <button className="pt-btn-ghost" onClick={() => openPartner(v.id)}>Open partner</button>
+              {v.status === "pending_approval" &&
+                <button className="pt-btn-ghost" onClick={() => approve(v.id, v.businessName)}>
+                  Approve vendor</button>}
+            </div>
+          </article>))}
+      </div> : <p className="pt-empty">No signed contracts waiting. New signatures appear here automatically.</p>}
     </section>
     <LiveActivity />
     <details className="pt-card pt-guide"><summary><strong>Where is everything? — Nexus guide</strong></summary>
@@ -424,14 +512,19 @@ function LiveActivity() {
   </section>;
 }
 
-function Vendors() {
+function Vendors({ focus }: { focus?: { id?: string; contract?: string } }) {
   const [q, setQ] = useState(""); const [status, setStatus] = useState("all");
-  const [category, setCategory] = useState("all"); const [contract, setContract] = useState("all");
+  const [category, setCategory] = useState("all");
+  const [contract, setContract] = useState(focus?.contract ?? "all");
   const [sort, setSort] = useState("number");
   const params = new URLSearchParams({ q, status, category, contract, sort });
   const { data, error, reload } = useLoad<any>(`/nexus/vendors?${params}`);
   const [msg, setMsg] = useState("");
-  const [manageId, setManageId] = useState<string | null>(null);
+  const [manageId, setManageId] = useState<string | null>(focus?.id ?? null);
+  useEffect(() => {
+    if (focus?.contract) setContract(focus.contract);
+    if (focus?.id) setManageId(focus.id);
+  }, [focus?.contract, focus?.id]);
   async function approve(id: string, name: string) {
     try { await post(`/nexus/vendors/${id}/approve`, {}); setMsg(`${name} approved ✓`); reload(); }
     catch (e: any) { setMsg(e.message); }
@@ -439,7 +532,11 @@ function Vendors() {
   const exportHref = `/api/v1/nexus/export/vendors.csv?${new URLSearchParams({ q, status, category })}`;
   return <section className="pt-card pt-registry">
     <div className="pt-flex"><h2>Vendor registry</h2>
-      <span className="pt-badge">{data ? `${data.vendors.length} of ${data.total} vendors` : "…"}</span></div>
+      <span className="pt-badge">{data ? `${data.vendors.length} of ${data.total} vendors` : "…"}</span>
+      {!!data?.counts?.contractNeedsAck &&
+        <span className="pt-badge warn">{data.counts.contractNeedsAck} contract(s) to acknowledge</span>}</div>
+    <p className="pt-muted">Business Partners live here. Signed contract → acknowledge once →
+      signed copy parked in Manage. Unsigned vendors can draft, but cannot publish.</p>
     {error && <p className="pt-error">{error}</p>}{msg && <p className="pt-ok" role="status">{msg}</p>}
     <div className="pt-filter-grid">
       <label className="pt-filter-search">Search
@@ -453,7 +550,9 @@ function Vendors() {
         <option value="all">All categories</option>
         {(data?.categories ?? []).map((c: string) => <option key={c} value={c}>{c}</option>)}</select></label>
       <label>Contract<select value={contract} onChange={(e) => setContract(e.target.value)}>
-        <option value="all">Signed or not</option><option value="signed">Signed</option>
+        <option value="all">Signed or not</option>
+        <option value="needs_acknowledgement">Signed — needs acknowledgement</option>
+        <option value="acknowledged">Signed — acknowledged &amp; parked</option>
         <option value="unsigned">Not signed</option></select></label>
       <label>Sort<select value={sort} onChange={(e) => setSort(e.target.value)}>
         <option value="number">Vendor number</option><option value="newest">Newest first</option>
@@ -468,7 +567,13 @@ function Vendors() {
         <td><strong>{v.businessName}</strong><br />
           <span className="pt-muted">{v.category ?? "—"} · joined {when(v.createdAt)}</span></td>
         <td><span className={`pt-badge ${v.status === "active" ? "" : "warn"}`}>{v.status.replace("_", " ")}</span></td>
-        <td>{v.contractSigned ? <>Signed ✓<br /><span className="pt-muted">{v.contractSigner} · {when(v.contractAcceptedAt)}</span></> : "Not signed"}</td>
+        <td>{v.contractStatus === "acknowledged"
+          ? <>🤝 Partner parked ✓<br /><span className="pt-muted">{v.contractSigner} · acknowledged {when(v.contractAcknowledgedAt)}{v.contractAcknowledgedByName ? ` by ${v.contractAcknowledgedByName}` : ""}</span></>
+          : v.contractStatus === "needs_acknowledgement"
+          ? <><span className="pt-badge warn">Signed — acknowledge</span><br />
+              <span className="pt-muted">{v.contractSigner} · {when(v.contractAcceptedAt)}</span></>
+          : "Not signed"}
+          {v.nextAction && <><br /><span className="pt-muted">Next: {v.nextAction.label}</span></>}</td>
         <td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
         <td>{v.email}<br /><span className="pt-muted">{v.mobile}</span></td>
         <td><div className="pt-flex">
@@ -485,48 +590,127 @@ function Vendors() {
   </section>;
 }
 
-function Money() {
-  const { data, error, reload } = useLoad<any>("/nexus/money");
+function Money({ onGoSub, onCustomers }:
+  { onGoSub: (v: "queues" | "invoices" | "exports") => void; onCustomers: () => void }) {
+  const [q, setQ] = useState("");
+  const [ledgerKind, setLedgerKind] = useState("all");
+  const [page, setPage] = useState(1);
+  const params = new URLSearchParams({ q, ledgerKind, page: String(page), pageSize: "25" });
+  const { data, error, reload } = useLoad<any>(`/nexus/money?${params}`);
   const [msg, setMsg] = useState("");
   const [forms, setForms] = useState<Record<string, { method: string; reference: string }>>({});
-  async function markPaid(q: any) {
-    const f = forms[q.claimId] ?? { method: "bank", reference: "" };
-    if (!window.confirm(`Confirm you actually sent ${npr(q.vendorPayablePaisa)} to ${q.vendorName} via ${f.method}, ref ${f.reference}?`)) return;
+  async function markPaid(item: any) {
+    const f = forms[item.claimId] ?? { method: "bank", reference: "" };
+    if (!window.confirm(`Confirm you actually sent ${npr(item.vendorPayablePaisa)} to ${item.vendorName} via ${f.method}, ref ${f.reference}?`)) return;
     try {
-      await post(`/nexus/payouts/${q.claimId}/mark-paid`, { method: f.method, reference: f.reference, confirmSent: true });
-      setMsg(`Paid out ✓ ${q.vendorName} notified with reference`); reload();
+      await post(`/nexus/payouts/${item.claimId}/mark-paid`,
+        { method: f.method, reference: f.reference, confirmSent: true });
+      setMsg(`Paid out ✓ ${item.vendorName} notified with reference`); reload();
     } catch (e: any) { setMsg(e.message); }
   }
-  return <section className="pt-card"><h2>Money / payout queue</h2>
+  const sum = data?.summary;
+  const cards = sum ? [
+    ["Held safely", npr(sum.held.vendorPayablePaisa),
+      `${sum.held.count} token/prepay claim(s) waiting for redemption. Do not pay yet.`],
+    ["Ready to pay vendors", npr(sum.released.vendorPayablePaisa),
+      `${sum.released.count} redeemed claim(s). Send money, then mark paid with reference.`],
+    ["Refunds due", npr(sum.refundDue.customerPaidPaisa),
+      `${sum.refundDue.count} customer(s) waiting for money back.`],
+    ["Commission earned", npr(sum.commissionEarnedPaisa),
+      "Only from token/prepay through SaveGara. Pay-at-venue commission is zero."],
+    ["Plus to verify", npr(sum.plusPendingPaisa),
+      `${sum.plusPendingCount} payment(s) · ${sum.plusActiveMembers} active member(s).`],
+    ["Invoices outstanding", npr(sum.invoiceOutstandingPaisa),
+      `${sum.invoiceOpenCount} open · ${sum.invoiceOverdueCount} overdue · received ${npr(sum.invoiceReceivedPaisa)}.`],
+  ] : [];
+  return <section className="pt-card pt-money">
+    <h2>Money — SaveGara cash desk</h2>
+    <p className="pt-muted"><strong>What is this?</strong> Every rupee SaveGara must hold, pay,
+      refund, verify or collect. It is <strong>not</strong> vendor sales reporting and it does
+      not move money by itself: Admin sends bank/wallet money, then records method + reference here.</p>
+    <div className="pt-money-flow" aria-label="How money moves">
+      <span>Customer token/prepay</span><b>→</b><span>Held</span><b>→</b>
+      <span>Customer redeems</span><b>→</b><span>Released</span><b>→</b>
+      <span>Admin pays vendor</span><b>→</b><span>Paid out</span>
+    </div>
+    <p className="pt-muted">Pay at venue is different: customer pays the shop directly,
+      SaveGara takes no commission and Admin sends nothing
+      {sum ? ` (${sum.payAtVenueClaims} claim(s), ${sum.payAtVenueRedeemed} redeemed so far)` : ""}.</p>
     {error && <p className="pt-error">{error}</p>}
     {msg && <p className="pt-ok" role="status">{msg}</p>}
+    {!data && !error && <p className="pt-muted">Loading Money…</p>}
     {data && <>
-      <div className="pt-grid">{data.byPayoutStatus.length ? data.byPayoutStatus.map((r: any) => (
-        <div className="pt-kpi" key={r.status}><b>{npr(r.vendorPayablePaisa)}</b>
-          <span>{r.status.replaceAll("_", " ")} · {r.count} claim(s) · commission {npr(r.commissionPaisa)}</span></div>
-      )) : <p className="pt-empty">No payout activity yet — held → released on redemption → paid out.</p>}</div>
-      <p className="pt-alert">{data.note}</p>
-      <h3>Released — ready to pay vendor</h3>
-      {data.payoutQueue?.length ? <div className="pt-list">{data.payoutQueue.map((q: any) => {
-        const f = forms[q.claimId] ?? { method: "bank", reference: "" };
-        const set = (patch: any) => setForms({ ...forms, [q.claimId]: { ...f, ...patch } });
-        return <article className="pt-item" key={q.claimId}>
-          <div className="pt-flex"><strong>{q.vendorName}</strong><span className="pt-badge">{npr(q.vendorPayablePaisa)}</span></div>
-          <p className="pt-muted">{q.dealTitle} · code {q.claimCode} · redeemed {when(q.redeemedAt)} · commission {npr(q.commissionPaisa)}</p>
+      <h3>Do these first</h3>
+      <div className="pt-grid pt-money-actions">
+        {data.actions.map((a: any) => <button key={a.code}
+          className={`pt-kpi pt-action-card ${a.count ? "needs-action" : ""}`}
+          onClick={() => a.tab === "customers" ? onCustomers() : onGoSub(a.tab)}>
+          <b>{a.count}</b><span>{a.label} · {npr(a.amountPaisa)}</span>
+          <small>{a.detail}</small>
+        </button>)}
+      </div>
+      <div className="pt-grid">
+        {cards.map(([label, value, detail]) => <div className="pt-kpi" key={label}>
+          <b>{value}</b><span>{label}</span><small>{detail}</small></div>)}
+      </div>
+      <details className="pt-guide">
+        <summary><strong>How Money works, step by step</strong></summary>
+        <ol>{data.guide.flows.map((f: string) => <li key={f}>{f}</li>)}</ol>
+        <p className="pt-alert">{data.guide.dailyRule} {data.note}</p>
+      </details>
+      <div className="pt-filter-grid pt-money-filters">
+        <label className="pt-filter-search">Search vendor, deal, claim code or reference
+          <input value={q} placeholder="SG-V-0001, Thamel, SG-123456, bank ref…"
+            onChange={(e) => { setQ(e.target.value); setPage(1); }} /></label>
+        <label>Ledger entry<select value={ledgerKind}
+          onChange={(e) => { setLedgerKind(e.target.value); setPage(1); }}>
+          <option value="all">All entries</option>
+          {["held", "released", "paid_out", "refund_due", "refunded", "forfeited", "adjustment"]
+            .map((k) => <option key={k} value={k}>{k.replaceAll("_", " ")}</option>)}
+        </select></label>
+      </div>
+      <h3>Released — ready to pay vendor ({data.queueTotal})</h3>
+      {data.payoutQueue?.length ? <div className="pt-list">{data.payoutQueue.map((item: any) => {
+        const f = forms[item.claimId] ?? { method: "bank", reference: "" };
+        const set = (patch: any) => setForms({ ...forms, [item.claimId]: { ...f, ...patch } });
+        return <article className="pt-item" key={item.claimId}>
+          <div className="pt-flex"><strong>{item.vendorNumber ?? ""} {item.vendorName}</strong>
+            <span className="pt-badge">{npr(item.vendorPayablePaisa)}</span></div>
+          <p className="pt-muted">{item.dealTitle} · code {item.claimCode} · redeemed {when(item.redeemedAt)} ·
+            SaveGara commission {npr(item.commissionPaisa)} already separated</p>
           <div className="pt-row">
             <label>Method<select value={f.method} onChange={(e) => set({ method: e.target.value })}>
-              <option value="bank">Bank</option><option value="esewa">eSewa</option><option value="khalti">Khalti</option>
-              <option value="fonepay">FonePay</option><option value="cash">Cash</option></select></label>
-            <label>Reference<input value={f.reference} onChange={(e) => set({ reference: e.target.value })} placeholder="Bank/wallet txn ref" /></label>
+              <option value="bank">Bank</option><option value="esewa">eSewa</option>
+              <option value="khalti">Khalti</option><option value="fonepay">FonePay</option>
+              <option value="cash">Cash</option></select></label>
+            <label>Reference<input value={f.reference}
+              onChange={(e) => set({ reference: e.target.value })}
+              placeholder="Bank/wallet txn ref" /></label>
           </div>
-          <div className="pt-flex"><PayoutDetailsButton vendorId={q.vendorId} vendorName={q.vendorName} />
-          <button className="pt-btn" disabled={f.reference.trim().length < 3} onClick={() => void markPaid(q)}>Mark paid out</button></div>
+          <div className="pt-flex">
+            <PayoutDetailsButton vendorId={item.vendorId} vendorName={item.vendorName} />
+            <button className="pt-btn" disabled={f.reference.trim().length < 3}
+              onClick={() => void markPaid(item)}>I sent it — mark paid out</button>
+          </div>
         </article>;
-      })}</div> : <p className="pt-empty">No released payouts waiting.</p>}
-      {data.ledger?.length ? <><h3>Recent ledger</h3>
-        <table className="pt-table"><thead><tr><th>When</th><th>Vendor</th><th>Entry</th><th>Amount</th><th>Ref</th></tr></thead>
-        <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td><td>{l.vendorName}</td>
-          <td>{l.kind}</td><td>{npr(l.amountPaisa)}</td><td>{l.method ?? ""} {l.reference ?? l.note ?? ""}</td></tr>)}</tbody></table></> : null}
+      })}</div> : <p className="pt-empty">No released payouts match. Held money stays held until redemption.</p>}
+      <h3>Money ledger ({data.ledgerTotal})</h3>
+      <p className="pt-muted">Permanent record of held/released/paid/refunded entries.
+        Filter it; do not edit history — corrections are new adjustment entries.</p>
+      {data.ledger?.length ? <div className="pt-table-wrap"><table className="pt-table">
+        <thead><tr><th>When</th><th>Vendor</th><th>Entry</th><th>Amount</th><th>Method / reference</th></tr></thead>
+        <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td>
+          <td>{l.vendorNumber ?? ""} {l.vendorName}</td>
+          <td><span className="pt-badge grey">{l.kind.replaceAll("_", " ")}</span></td>
+          <td>{npr(l.amountPaisa)}</td>
+          <td>{l.method ?? ""} {l.reference ?? l.note ?? ""}</td></tr>)}</tbody>
+      </table></div> : <p className="pt-empty">No ledger entries match these filters.</p>}
+      {data.pages > 1 && <div className="pt-flex">
+        <button className="pt-btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
+        <span className="pt-muted">Ledger page {data.page} of {data.pages}</span>
+        <button className="pt-btn-ghost" disabled={page >= data.pages}
+          onClick={() => setPage(page + 1)}>Next →</button>
+      </div>}
     </>}
   </section>;
 }

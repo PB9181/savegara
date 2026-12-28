@@ -133,7 +133,7 @@ export function TeamRoles() {
         <div className="pt-row">
           <label>Name<input value={member.name} onChange={(e) => setMember({ ...member, name: e.target.value })} /></label>
           <label>Email<input type="email" value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} /></label>
-          <label>Temporary password (12+)<input type="password" value={member.password}
+          <label>Temporary password (12+, they must replace it at first sign-in)<input type="password" value={member.password}
             onChange={(e) => setMember({ ...member, password: e.target.value })} /></label>
           <label>Role<select value={member.role} onChange={(e) => setMember({ ...member, role: e.target.value })}>
             {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
@@ -142,7 +142,7 @@ export function TeamRoles() {
         <button className="pt-btn" onClick={() => void act(async () => {
           await post("/nexus/users", member);
           setMember({ name: "", email: "", password: "", role: "support_admin" });
-        }, "Nexus admin created ✓ They should change the password after first login")}>Create admin</button>
+        }, "Nexus admin created ✓ Temporary password only: first sign-in forces their own password, then they turn on 2FA in My account")}>Create admin</button>
       </div>
     </section>
   </>;

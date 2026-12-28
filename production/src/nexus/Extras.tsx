@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, when } from "../shared/portal-api";
 import { PortalChangePassword, ResetTokenIssuer } from "../shared/PasswordForms";
+import { QrCode } from "../shared/QrCode";
 
 /** Nexus sections: vendor manage (CRM/takeover), API monitoring (Dev/QA),
  *  audit log (Settings), account. Company/customers/insights/support live
@@ -44,6 +45,52 @@ export function VendorManage({ vendorId, onClose, onChanged }:
     {detail && <div className="pt-form pt-manage">
         <h3>{detail.vendor.businessName} — stage: {detail.crm.stage}</h3>
         <p className="pt-muted">Claims {detail.claims.total} · redeemed {detail.claims.redeemed ?? 0} · commission {npr(detail.claims.commission)} · payable {npr(detail.claims.payable)}</p>
+        <section className="pt-contract-park">
+          <div className="pt-flex"><h3>🤝 Business Partner contract</h3>
+            <span className={`pt-badge ${detail.contract && !detail.contract.acknowledgedAt ? "warn" : ""}`}>
+              {!detail.contract ? "Not signed"
+                : detail.contract.acknowledgedAt ? "Acknowledged & parked ✓"
+                : "Signed — needs acknowledgement"}</span></div>
+          {detail.contract ? <>
+            <p className="pt-muted">Signed by <strong>{detail.contract.signerName}</strong> · {when(detail.contract.acceptedAt)} ·
+              version {detail.contract.version} · hash {detail.contract.contentHash.slice(0, 12)}…
+              {detail.contract.acknowledgedAt && <> · acknowledged {when(detail.contract.acknowledgedAt)}
+                {detail.contract.acknowledgedByName ? ` by ${detail.contract.acknowledgedByName}` : ""}
+                {detail.contract.acknowledgementNote ? ` — ${detail.contract.acknowledgementNote}` : ""}</>}</p>
+            <div className="pt-flex">
+              <a className="pt-btn-ghost"
+                href={`/api/v1/nexus/vendors/${detail.vendor.id}/contract/signed-copy.pdf`}>
+                ⬇ Signed copy PDF</a>
+              {!detail.contract.acknowledgedAt &&
+                <button className="pt-btn" onClick={async () => {
+                  const note = window.prompt("Acknowledge and park this signed contract? Optional note:", "");
+                  if (note === null) return;
+                  try {
+                    const r: any = await post(
+                      `/nexus/vendors/${detail.vendor.id}/contract/acknowledge`,
+                      { note: note || undefined });
+                    setMsg(`${r.message} Next: ${r.nextAction.label}.`);
+                    open(detail.vendor.id); onChanged?.();
+                  } catch (e: any) { setMsg(e.message); }
+                }}>✓ Acknowledge &amp; park partner</button>}
+            </div>
+          </> : <>
+            <p className="pt-muted">Vendor signs in Vendor Portal → Business. Draft offers are allowed;
+              publishing needs Nexus approval + signed agreement.</p>
+            <button className="pt-btn-ghost" onClick={async () => {
+              try {
+                const r: any = await post(`/nexus/vendors/${detail.vendor.id}/contract/remind`, {});
+                setMsg(r.message);
+              } catch (e: any) { setMsg(e.message); }
+            }}>Remind vendor to sign</button>
+          </>}
+          {detail.nextAction && <p><strong>Next step:</strong> {detail.nextAction.label}.{" "}
+            <span className="pt-muted">{detail.nextAction.detail}</span></p>}
+          {detail.setup && <p className="pt-muted">Setup: map pin {detail.setup.pinnedBranches ? "✓" : "missing"} ·
+            live offers {detail.setup.liveDeals} · verified documents {detail.setup.verifiedDocuments}
+            {detail.setup.submittedDocuments ? ` (${detail.setup.submittedDocuments} waiting review)` : ""} ·
+            payout details {detail.setup.payoutConfigured ? "saved ✓" : "not saved (token/prepay only)"}</p>}
+        </section>
         {detail.notes.map((n: any) => <p key={n.id} className="pt-muted">📝 {n.body} · {when(n.createdAt)}</p>)}
         <div className="pt-row">
           <label>Stage<select value={stage} onChange={(e) => setStage(e.target.value)}>
@@ -118,45 +165,306 @@ export function ApiMonitoring() {
     </section>;
 }
 
-/** Immutable admin action log — Settings. */
+/** Immutable admin action log — Settings. Evidence, not a message inbox:
+ *  rows are never auto-deleted. Scale = filters, facets, pagination, export. */
 export function AuditLog() {
-  const audit = useLoad<any>("/nexus/audit");
-  return     <section className="pt-card"><h2>Audit log</h2>
-      {audit.data?.audit.length ? audit.data.audit.slice(0, 30).map((a: any) => (
-        <p key={a.id} className="pt-muted">{a.action} · {a.entityKind} {a.entityId} · {a.reason ?? ""} · {when(a.createdAt)}</p>
-      )) : <p className="pt-empty">No audited actions yet.</p>}
-    </section>;
+  const [q, setQ] = useState("");
+  const [category, setCategory] = useState("");
+  const [severity, setSeverity] = useState("");
+  const [action, setAction] = useState("");
+  const [actorId, setActorId] = useState("");
+  const [range, setRange] = useState("all");
+  const [vendorVisible, setVendorVisible] = useState("");
+  const [page, setPage] = useState(1);
+  const from = range === "all" ? ""
+    : new Date(Date.now() - ({ "24h": 1, "7d": 7, "30d": 30, "365d": 365 } as any)[range] * 86400000)
+      .toISOString();
+  const params = new URLSearchParams({
+    page: String(page), pageSize: "25",
+    ...(q ? { q } : {}), ...(category ? { category } : {}),
+    ...(severity ? { severity } : {}), ...(action ? { action } : {}),
+    ...(actorId ? { actorId } : {}), ...(from ? { from } : {}),
+    ...(vendorVisible ? { vendorVisible } : {}),
+  });
+  const audit = useLoad<any>(`/nexus/audit?${params}`);
+  const reset = (fn: () => void) => () => { fn(); setPage(1); };
+  const data = audit.data;
+  let lastDay = "";
+  return <section className="pt-card pt-audit">
+    <div className="pt-flex"><h2>Audit log — who did what</h2>
+      <a className="pt-btn-ghost" href={`/api/v1/nexus/export/audit.csv?${params}`}>
+        ⬇ Export filtered CSV</a></div>
+    <p className="pt-muted"><strong>Why:</strong> proof for money, contracts, takeover, password/2FA,
+      vendor status and other sensitive Admin actions. If a vendor or customer disputes something,
+      this is the record. <strong>It will grow forever by design</strong> — rows are never
+      auto-deleted. Use search/filters below; you only ever load one page.</p>
+    {audit.error && <p className="pt-error">{audit.error}</p>}
+    {data && <>
+      <div className="pt-grid">
+        <div className="pt-kpi"><b>{data.summary.total}</b><span>All audit rows</span></div>
+        <div className="pt-kpi"><b>{data.summary.last24h}</b><span>Last 24 hours</span></div>
+        <div className="pt-kpi"><b>{data.total}</b><span>Matching filters</span></div>
+        <div className="pt-kpi"><b>{data.summary.vendorVisible}</b>
+          <span>Vendor-visible rows</span></div>
+      </div>
+      <div className="pt-activity-filters pt-audit-filters">
+        <input aria-label="Search audit log" placeholder="Search action, person, vendor, reason, ID…"
+          value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+        <select aria-label="Category" value={category}
+          onChange={(e) => reset(() => setCategory(e.target.value))()}>
+          <option value="">All categories</option>
+          <option value="security">🔐 Security</option>
+          <option value="money">💰 Money</option>
+          <option value="vendors">🤝 Vendors & contracts</option>
+          <option value="support">🎧 Support</option>
+          <option value="settings">⚙️ Settings</option>
+        </select>
+        <select aria-label="Severity" value={severity}
+          onChange={(e) => reset(() => setSeverity(e.target.value))()}>
+          <option value="">All severity</option>
+          <option value="critical">🔴 Critical</option>
+          <option value="important">🟠 Important</option>
+        </select>
+        <select aria-label="Action" value={action}
+          onChange={(e) => reset(() => setAction(e.target.value))()}>
+          <option value="">All actions</option>
+          {data.facets.actions.map((a: any) =>
+            <option key={a.action} value={a.action}>{a.label} ({a.count})</option>)}
+        </select>
+        <select aria-label="Actor" value={actorId}
+          onChange={(e) => reset(() => setActorId(e.target.value))()}>
+          <option value="">All people / system</option>
+          {data.facets.actors.map((a: any) =>
+            <option key={`${a.actorKind}-${a.actorId}`} value={a.actorId}>
+              {a.actorName ?? `${a.actorKind} ${String(a.actorId).slice(0, 14)}`} ({a.count})</option>)}
+        </select>
+        <select aria-label="Date range" value={range}
+          onChange={(e) => reset(() => setRange(e.target.value))()}>
+          <option value="all">All time</option><option value="24h">Last 24 hours</option>
+          <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option>
+          <option value="365d">Last year</option>
+        </select>
+        <select aria-label="Vendor visible" value={vendorVisible}
+          onChange={(e) => reset(() => setVendorVisible(e.target.value))()}>
+          <option value="">Vendor-visible or not</option>
+          <option value="1">Vendor can see it</option>
+          <option value="0">Nexus only</option>
+        </select>
+      </div>
+      {data.facets.days.length > 1 && <p className="pt-muted">Busiest recent days:{" "}
+        {data.facets.days.slice(0, 7).map((d: any) => `${d.day} (${d.count})`).join(" · ")}</p>}
+      {data.audit.length ? <div className="pt-audit-list">
+        {data.audit.map((a: any) => {
+          const day = String(a.createdAt).slice(0, 10);
+          const showDay = day !== lastDay; lastDay = day;
+          return <div key={a.id}>
+            {showDay && <h3 className="pt-audit-day">{day}</h3>}
+            <article className={`pt-audit-row sev-${a.severity}`}>
+              <span className={`pt-badge ${a.severity === "critical" ? "warn" : a.severity === "routine" ? "grey" : ""}`}>
+                {a.severity === "critical" ? "🔴" : a.severity === "important" ? "🟠" : "·"} {a.category}
+              </span>
+              <div>
+                <strong>{a.actionLabel}</strong>
+                <span className="pt-muted"> · {a.actorName ?? `${a.actorKind} ${String(a.actorId).slice(0, 14)}`}
+                  {a.vendorName ? ` · ${a.vendorNumber ?? ""} ${a.vendorName}` : ""}
+                  {a.entityKind ? ` · ${a.entityKind}` : ""} · {when(a.createdAt)}
+                  {a.vendorVisible ? " · vendor-visible" : ""}</span>
+                {a.reason && <p className="pt-muted">{a.reason}</p>}
+                {(a.details || a.entityId) && <details>
+                  <summary>Evidence details</summary>
+                  <code>{JSON.stringify({ entityId: a.entityId, details: a.details }, null, 2)}</code>
+                </details>}
+              </div>
+            </article>
+          </div>;
+        })}
+      </div> : <p className="pt-empty">No audit rows match these filters.</p>}
+      {data.pages > 1 && <div className="pt-flex">
+        <button className="pt-btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
+        <span className="pt-muted">Page {data.page} of {data.pages} · {data.total} rows</span>
+        <button className="pt-btn-ghost" disabled={page >= data.pages}
+          onClick={() => setPage(page + 1)}>Next →</button>
+      </div>}
+      <p className="pt-muted">{data.retention}</p>
+    </>}
+  </section>;
 }
 
 export function AccountSecurity() {
-  const me = useLoad<any>("/nexus/me");
+  const security = useLoad<any>("/nexus/me/security");
   const users = useLoad<any>("/nexus/users");
   const [resetUser, setResetUser] = useState<any>(null);
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [setup, setSetup] = useState<any>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const data = security.data;
+  async function act(key: string, fn: () => Promise<string>) {
+    setBusy(key); setMsg(""); setError("");
+    try { setMsg(await fn()); security.reload(); users.reload(); }
+    catch (e: any) { setError(e.message); } finally { setBusy(""); }
+  }
   return <>
-    <section className="pt-card"><h2>Your Nexus account</h2>
-      {me.error && <p className="pt-error">{me.error}</p>}
-      {me.data && <p className="pt-muted">
-        <strong>{me.data.nexus.name}</strong> · {me.data.nexus.email} · {me.data.nexus.role.replaceAll("_", " ")}
-      </p>}
-      <p className="pt-muted">Current passwords can never be shown — only secure hashes are stored.
-        Locked out? “Forgot password?” on the Nexus login emails a one-time reset link
-        (once Resend is configured — docs/EMAIL_PASSWORD_RESET.md); token issuance below is the fallback.</p>
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
+    {error && <p className="pt-error" role="alert">{error}</p>}
+    <section className="pt-card"><h2>My account — company standard</h2>
+      {security.error && <p className="pt-error">{security.error}</p>}
+      {data && <>
+        <p><strong>{data.account.name}</strong> · {data.account.email} ·{" "}
+          {data.account.role.replaceAll("_", " ")}</p>
+        <div className="pt-grid">
+          <div className="pt-kpi"><b>{data.account.mustChangePassword ? "Temporary" : "Personal"}</b>
+            <span>Password {data.account.passwordChangedAt
+              ? `· changed ${when(data.account.passwordChangedAt)}` : ""}</span></div>
+          <div className="pt-kpi"><b>{data.twoFactor.enabled ? "2FA on ✓" : "2FA off"}</b>
+            <span>{data.twoFactor.enabled
+              ? `${data.twoFactor.recoveryCodesLeft} recovery code(s) left`
+              : "Turn on authenticator below"}</span></div>
+          <div className="pt-kpi"><b>{data.sessions.length}</b><span>Active session(s)</span></div>
+        </div>
+        <details className="pt-guide" open>
+          <summary><strong>How other companies do admin passwords — and SaveGara rule</strong></summary>
+          <ul>{data.policy.map((line: string) => <li key={line}>{line}</li>)}</ul>
+          <p className="pt-muted">Yes: you change your own password here while signed in.
+            A Super Admin never sees or sets your personal password — they can only issue a
+            one-time reset, or create you with a temporary password you must replace at first sign-in.</p>
+        </details>
+      </>}
     </section>
-    <PortalChangePassword minLength={12} />
-    <section className="pt-card"><h2>Team password resets (Super Admin)</h2>
+
+    <PortalChangePassword minLength={12} onChanged={() => security.reload()} />
+
+    <section className="pt-card"><h2>Two-factor authentication (2FA)</h2>
+      {data && <>
+        <p className="pt-muted">{data.twoFactor.setupNote}</p>
+        {!data.twoFactor.enabled && !setup && <div className="pt-form">
+          <label>Current password<input type="password" autoComplete="current-password"
+            value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <div><button className="pt-btn" disabled={busy === "setup" || !password ||
+            !data.twoFactor.setupAvailable}
+            onClick={() => void act("setup", async () => {
+              const r: any = await post("/nexus/me/2fa/setup", { currentPassword: password });
+              setSetup(r); setPassword("");
+              return r.message;
+            })}>Start 2FA setup</button></div>
+        </div>}
+        {!data.twoFactor.enabled && setup && <div className="pt-form">
+          <p><strong>1.</strong> Scan with Google Authenticator / Microsoft Authenticator / Authy / 1Password.</p>
+          <QrCode value={setup.otpauthUrl} size={190} label="SaveGara Nexus 2FA setup QR" />
+          <p className="pt-muted">Cannot scan? Enter this secret manually once: <code>{setup.secret}</code></p>
+          <p><strong>2.</strong> Enter the 6-digit code to confirm.</p>
+          <label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code"
+            value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" /></label>
+          <div className="pt-flex">
+            <button className="pt-btn" disabled={busy === "confirm" || code.trim().length < 6}
+              onClick={() => void act("confirm", async () => {
+                const r: any = await post("/nexus/me/2fa/confirm", { code });
+                setRecoveryCodes(r.recoveryCodes); setSetup(null); setCode("");
+                return r.message;
+              })}>Confirm and turn on 2FA</button>
+            <button className="pt-btn-ghost" onClick={() => { setSetup(null); setCode(""); }}>
+              Cancel setup</button>
+          </div>
+        </div>}
+        {data.twoFactor.enabled && <div className="pt-form">
+          <p className="pt-ok">2FA is on since {when(data.twoFactor.enabledAt)}.
+            Recovery codes left: {data.twoFactor.recoveryCodesLeft}.</p>
+          <label>Current password<input type="password" autoComplete="current-password"
+            value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <label>Authenticator / recovery code<input autoComplete="one-time-code"
+            value={code} onChange={(e) => setCode(e.target.value)}
+            placeholder="123456 or SG2F-XXXXX-XXXXX" /></label>
+          <div className="pt-flex">
+            <button className="pt-btn-ghost" disabled={busy === "recovery" || !password || !code}
+              onClick={() => void act("recovery", async () => {
+                const r: any = await post("/nexus/me/2fa/recovery-codes",
+                  { currentPassword: password, code });
+                setRecoveryCodes(r.recoveryCodes); setPassword(""); setCode("");
+                return r.message;
+              })}>Generate new recovery codes</button>
+            <button className="pt-btn-accent" disabled={busy === "disable" || !password || !code}
+              onClick={() => {
+                if (!window.confirm("Turn off 2FA? Other sessions will be signed out.")) return;
+                void act("disable", async () => {
+                  const r: any = await post("/nexus/me/2fa/disable",
+                    { currentPassword: password, code });
+                  setRecoveryCodes([]); setPassword(""); setCode("");
+                  return r.message;
+                });
+              }}>Turn off 2FA</button>
+          </div>
+        </div>}
+        {recoveryCodes.length > 0 && <div className="pt-alert" role="alert">
+          <p><strong>Recovery codes — shown once.</strong> Save offline (password manager / printed).
+            Each works once if you lose your phone.</p>
+          <p>{recoveryCodes.map((c) => <code key={c} className="pt-recovery-code">{c}</code>)}</p>
+          <button className="pt-btn-ghost" onClick={async () => {
+            try { await navigator.clipboard.writeText(recoveryCodes.join("\n")); setMsg("Recovery codes copied ✓"); }
+            catch { setError("Copy failed — select and copy them manually."); }
+          }}>Copy codes</button>{" "}
+          <button className="pt-btn-ghost" onClick={() => setRecoveryCodes([])}>
+            I saved them — hide</button>
+        </div>}
+      </>}
+    </section>
+
+    <section className="pt-card"><h2>Signed-in sessions &amp; devices</h2>
+      <p className="pt-muted">Revoke anything you do not recognise. Revoking signs that device out immediately.</p>
+      {data?.sessions.length ? <div className="pt-list">{data.sessions.map((session: any) => (
+        <article className="pt-item" key={session.id}>
+          <div className="pt-flex"><strong>{session.current ? "This device ✓" : "Other device"}</strong>
+            {!session.current && <button className="pt-btn-ghost" disabled={busy === session.id}
+              onClick={() => void act(session.id, async () => {
+                const r: any = await post(`/nexus/me/sessions/${session.id}/revoke`, {});
+                return r.message;
+              })}>Sign out this device</button>}</div>
+          <p className="pt-muted">{session.device}</p>
+          <p className="pt-muted">Signed in {when(session.createdAt)} · last active {when(session.lastSeenAt)} ·
+            expires {when(session.expiresAt)}</p>
+        </article>))}</div> : <p className="pt-empty">No active sessions found.</p>}
+      {data && data.sessions.length > 1 &&
+        <button className="pt-btn" disabled={busy === "revoke-others"}
+          onClick={() => void act("revoke-others", async () => {
+            const r: any = await post("/nexus/me/sessions/revoke-others", {});
+            return r.message;
+          })}>Sign out all other devices</button>}
+    </section>
+
+    <section className="pt-card"><h2>Team password &amp; 2FA resets (Super Admin)</h2>
       {users.error && <p className="pt-muted">Team list/reset issuance is Super Admin only. {users.error}</p>}
-      {users.data?.users.map((u: any) => <p key={u.id}>
-        <strong>{u.name}</strong> · {u.email} · {u.role.replaceAll("_", " ")} · {u.status}{" "}
-        {me.data && u.id !== me.data.nexus.id &&
-          <button className="pt-btn-ghost" onClick={() => setResetUser(u)}>Issue reset token</button>}
-        {me.data && u.id === me.data.nexus.id && <span className="pt-muted">(you — change password above)</span>}
-      </p>)}
+      {users.data?.users.map((u: any) => <article className="pt-item" key={u.id}>
+        <div className="pt-flex"><strong>{u.name}</strong>
+          <span className="pt-badge grey">{u.twoFactorEnabled ? "2FA on" : "2FA off"}</span>
+          {u.mustChangePassword && <span className="pt-badge warn">Temporary password</span>}</div>
+        <p className="pt-muted">{u.email} · {u.role.replaceAll("_", " ")} · {u.status} ·
+          {u.activeSessions} session(s){u.lastSeenAt ? ` · last active ${when(u.lastSeenAt)}` : ""}</p>
+        {data && u.id !== data.account.id && <div className="pt-flex">
+          <button className="pt-btn-ghost" onClick={() => setResetUser(u)}>Issue password reset token</button>
+          {u.twoFactorEnabled && <button className="pt-btn-ghost" disabled={busy === `2fa-${u.id}`}
+            onClick={() => {
+              const reason = window.prompt(
+                `Identity-check note for resetting ${u.name}'s 2FA (required):`, "");
+              if (!reason || reason.trim().length < 5) return;
+              if (!window.confirm(`Reset ${u.name}'s 2FA and sign out all their sessions?`)) return;
+              void act(`2fa-${u.id}`, async () => {
+                const r: any = await post(`/nexus/users/${u.id}/2fa/reset`,
+                  { reason, identityVerified: true });
+                return r.message;
+              });
+            }}>Reset their 2FA</button>}
+        </div>}
+        {data && u.id === data.account.id &&
+          <span className="pt-muted">(you — use password/2FA sections above)</span>}
+      </article>)}
       {resetUser && <ResetTokenIssuer
         endpoint={`/nexus/users/${resetUser.id}/password-reset-token`}
         label={`${resetUser.name} (${resetUser.email})`} />}
-      <p className="pt-muted">Sole owner locked out? Sign out, use “Forgot password?” on the Nexus
-        login screen: break-glass with a temporarily re-added SETUP_TOKEN secret in Cloudflare,
-        then delete the secret again.</p>
+      <p className="pt-muted">Sole owner locked out? Forgot-password email first. Break-glass
+        (temporarily re-added SETUP_TOKEN in Cloudflare) resets password only — 2FA/recovery
+        code is still required at sign-in, then delete the secret again.</p>
     </section>
   </>;
 }

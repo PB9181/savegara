@@ -30,3 +30,7 @@ Future business admin only. Development/launch tooling stays separate
    categories, team & roles, account/password resets, audit log
 8. **Dev / QA** (owner) — Coming Soon, site text, system checks,
    launch gates, QA checklist, playbooks, vendor API keys & logs
+
+- Contract acknowledgement queue/parking, Money cash-desk actions/guide,
+  audit filters/export and My-account sessions/TOTP 2FA (28 Dec 2026;
+  migration 022). See `docs/NEXUS_GUIDE.md`.
