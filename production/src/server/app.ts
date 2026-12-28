@@ -832,10 +832,26 @@ app.get("/api/v1/deals/:id", async (c) => {
 });
 
 // ---------------------------------------------------------------- customer auth
+const SIGNUP_INTERESTS = ["dental", "health", "food", "spa", "stays", "education",
+  "schools", "recreation", "groceries", "salon", "fitness", "transport", "lifestyle",
+  "fashion", "beauty", "electronics", "entertainment", "travel"] as const;
 const customerSignup = z.object({
   name: z.string().trim().min(2).max(80),
   mobile: mobileSchema,
   email: emailSchema.optional(),
+  address: z.object({
+    label: z.string().trim().min(1).max(40).default("Home"),
+    area: z.string().trim().max(80).optional(),
+    municipality: z.string().trim().max(80).optional(),
+    ward: z.string().trim().max(20).optional(),
+    tole: z.string().trim().max(80).optional(),
+    landmark: z.string().trim().max(160).optional(),
+    directionsNote: z.string().trim().max(300).optional(),
+    city: z.string().trim().max(80).default("Kathmandu Valley"),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
+  }).optional(),
+  interestCategorySlugs: z.array(z.enum(SIGNUP_INTERESTS)).max(18).default([]),
   password: passwordSchema,
   consent: z.literal(true, { message: "Terms/privacy consent required" }),
   referralCode: z.string().trim().max(20).optional(),
@@ -854,6 +870,27 @@ app.post("/api/v1/auth/customer/signup", async (c) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, input.name, input.mobile, input.email ?? null, await hashPassword(input.password),
     `SG${randomDigits(6)}`, now, now, now);
+  const signupAddress = input.address;
+  if (signupAddress && (signupAddress.area || signupAddress.municipality || signupAddress.ward ||
+      signupAddress.tole || signupAddress.landmark || signupAddress.directionsNote ||
+      signupAddress.lat != null)) {
+    await run(c.env.DB, `INSERT INTO customer_addresses
+      (id, user_id, label, recipient, mobile, municipality, ward, tole, area, city,
+       landmark, directions_note, address, lat, lng, plus_code, is_default, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?, ?)`,
+      newId("adr"), id, signupAddress.label, input.name, input.mobile,
+      signupAddress.municipality ?? null, signupAddress.ward ?? null,
+      signupAddress.tole ?? null, signupAddress.area ?? null, signupAddress.city,
+      signupAddress.landmark ?? null, signupAddress.directionsNote ?? null,
+      signupAddress.lat ?? null, signupAddress.lng ?? null,
+      signupAddress.lat != null && signupAddress.lng != null
+        ? encodePlusCode(signupAddress.lat, signupAddress.lng) : null, now, now);
+  }
+  for (const slug of [...new Set(input.interestCategorySlugs)]) {
+    await run(c.env.DB, `INSERT INTO deal_alerts
+      (id, user_id, keyword, category_slug, max_price_paisa, quiet_hours, created_at)
+      VALUES (?, ?, NULL, ?, NULL, NULL, ?)`, newId("alr"), id, slug, now);
+  }
   if (input.referralCode) {
     const referrer = await first<any>(c.env.DB,
       "SELECT id FROM users WHERE referral_code=? AND status='active'", input.referralCode.toUpperCase());
@@ -863,6 +900,9 @@ app.post("/api/v1/auth/customer/signup", async (c) => {
         (id, referrer_user_id, referred_user_id, code, status, points_each, created_at)
         VALUES (?, ?, ?, ?, 'pending', 100, ?)`,
         newId("ref"), referrer.id, id, input.referralCode.toUpperCase(), now).catch(() => {});
+      await notify(c.env.DB, "customer", referrer.id, "referral_joined", "Your friend joined 🎉",
+        `${input.name} joined with your invite. You both get 100 points after their first redemption.`,
+        "referral", id);
     }
   }
   const token = await createSession(c, { userId: id });
@@ -3497,6 +3537,12 @@ const rewardsConfigSchema = z.object({
   scratchDrawEntries: z.number().int().min(0).max(100).default(1),
   maxEntriesPerUser: z.number().int().min(1).max(10000).default(100),
   prizeBudgetPaisa: z.number().int().min(0).max(10000000000).default(0),
+  weeklyDropEnabled: z.boolean().default(true),
+  weeklyDropTitle: z.string().trim().max(120).default("Weekly Drop"),
+  weeklyDropPrize: z.string().trim().max(300).default(""),
+  monthlyDropEnabled: z.boolean().default(true),
+  monthlyDropTitle: z.string().trim().max(120).default("Monthly Drop"),
+  monthlyDropPrize: z.string().trim().max(300).default(""),
   sponsorName: z.string().trim().max(160).default(""),
   terms: z.string().trim().max(2000).default(
     "Free entry, no purchase necessary. One scratch per customer per Nepal day. Points/draw entries only unless a real sponsored prize is shown. Winner is drawn randomly from real entries and notified in-app."),
@@ -3530,14 +3576,17 @@ export function rewardsEconomics(cfg: RewardsConfig) {
 function kathmanduDate(d = new Date()): string {
   return new Date(d.getTime() + (5 * 60 + 45) * 60_000).toISOString().slice(0, 10);
 }
-async function currentDraw(db: D1Database) {
+async function currentDraw(db: D1Database, cadence?: string) {
   return first<any>(db,
     `SELECT * FROM lucky_draws WHERE status = 'open' AND (ends_at IS NULL OR ends_at > ?)
-     ORDER BY created_at DESC`, nowIso()).catch(() => null);
+       AND (? IS NULL OR COALESCE(cadence, 'special') = ?)
+     ORDER BY CASE COALESCE(cadence, 'special') WHEN 'weekly' THEN 0 WHEN 'monthly' THEN 1 ELSE 2 END,
+       created_at DESC`, nowIso(), cadence ?? null, cadence ?? null).catch(() => null);
 }
 function mapDraw(d: any, myEntries?: number) {
   return d ? {
     id: d.id, title: d.title, prizeDescription: d.prize_description, status: d.status,
+    cadence: d.cadence ?? "special",
     startsAt: d.starts_at, endsAt: d.ends_at, winnerUserId: d.winner_user_id ?? undefined,
     drawnAt: d.drawn_at ?? undefined, sponsorName: d.sponsor_name ?? null,
     prizeValuePaisa: d.prize_value_paisa ?? null, terms: d.terms ?? null,
@@ -3566,6 +3615,18 @@ app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
     : 0;
   const active = await activePlus(c.env.DB, userId);
   const cfg = await rewardsConfig(c.env.DB);
+  const dropFor = async (cadence: "weekly" | "monthly") => {
+    const enabled = cadence === "weekly" ? cfg.weeklyDropEnabled : cfg.monthlyDropEnabled;
+    const row = enabled ? await currentDraw(c.env.DB, cadence) : null;
+    const mine = row ? (await first<any>(c.env.DB,
+      "SELECT COUNT(*) n FROM draw_entries WHERE draw_id=? AND user_id=?", row.id, userId).catch(() => null))?.n ?? 0 : 0;
+    return { cadence, enabled,
+      title: row?.title ?? (cadence === "weekly" ? cfg.weeklyDropTitle : cfg.monthlyDropTitle),
+      prizeDescription: row?.prize_description ??
+        (cadence === "weekly" ? cfg.weeklyDropPrize : cfg.monthlyDropPrize),
+      draw: row ? mapDraw(row, mine) : null };
+  };
+  const drops = { weekly: await dropFor("weekly"), monthly: await dropFor("monthly") };
   return c.json({
     pointsBalance: user?.points_balance ?? 0,
     scratch: { enabled: cfg.scratchEnabled, playedToday: !!today, today: today ? {
@@ -3577,7 +3638,7 @@ app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
         : "Scratch is paused by SaveGara right now." },
     wheel: { enabled: cfg.wheelEnabled, freeEntries: cfg.freeWheelEntries,
       plusEntries: cfg.plusWheelEntries, terms: cfg.terms },
-    draw: mapDraw(draw, entries),
+    draw: mapDraw(draw, entries), drops,
     plus: { isMember: !!active, expiresAt: active?.expires_at ?? null },
     pointsCatalogue: { ...POINTS_RULES,
       redeemableNowPaisa: Math.floor((user?.points_balance ?? 0) / POINTS_RULES.pointsPer10Npr) * POINTS_RULES.paisaPer100Points,
@@ -3656,10 +3717,18 @@ app.post("/api/v1/rewards/scratch", requireKind("customer"), async (c) => {
 
 app.post("/api/v1/rewards/draw/enter", requireKind("customer"), async (c) => {
   const userId = c.get("session")!.userId!;
+  const input = await body(c, z.object({ drawId: z.string().trim().max(120).optional() }));
+  if (isResponse(input)) return input;
   const cfg = await rewardsConfig(c.env.DB);
   if (!cfg.wheelEnabled)
     return c.json({ error: "disabled", message: "Lucky wheel is paused by SaveGara right now." }, 409);
-  const draw = await currentDraw(c.env.DB);
+  const draw = input.drawId
+    ? await first<any>(c.env.DB, `SELECT * FROM lucky_draws WHERE id=? AND status='open'
+        AND (ends_at IS NULL OR ends_at > ?)`, input.drawId, nowIso()).catch(() => null)
+    : await currentDraw(c.env.DB);
+  if (draw && ((draw.cadence === "weekly" && !cfg.weeklyDropEnabled) ||
+      (draw.cadence === "monthly" && !cfg.monthlyDropEnabled)))
+    return c.json({ error: "disabled", message: "This drop is paused right now." }, 409);
   if (!draw)
     return c.json({ error: "no_open_draw", message: "No lucky draw is open right now. Scratch daily for points and entries when a draw opens." }, 404);
   const free = await first<any>(c.env.DB,
@@ -3744,17 +3813,18 @@ app.post("/api/v1/nexus/draws", requireKind("nexus"), async (c) => {
     prizeValuePaisa: z.number().int().min(0).max(10000000000).optional(),
     terms: z.string().trim().max(2000).optional(),
     maxEntriesPerUser: z.number().int().min(1).max(10000).optional(),
+    cadence: z.enum(["weekly", "monthly", "special"]).default("special"),
   }));
   if (isResponse(input)) return input;
   const id = newId("draw"), now = nowIso();
   await run(c.env.DB,
     `INSERT INTO lucky_draws (id, title, prize_description, status, starts_at, ends_at,
-       sponsor_name, prize_value_paisa, terms, max_entries_per_user, created_at)
-     VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
+       sponsor_name, prize_value_paisa, terms, max_entries_per_user, cadence, created_at)
+     VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, input.title, input.prizeDescription, input.startsAt ?? now, input.endsAt ?? null,
     input.sponsorName ?? cfg.sponsorName ?? null,
     input.prizeValuePaisa ?? cfg.prizeBudgetPaisa ?? null,
-    input.terms ?? cfg.terms, input.maxEntriesPerUser ?? cfg.maxEntriesPerUser, now);
+    input.terms ?? cfg.terms, input.maxEntriesPerUser ?? cfg.maxEntriesPerUser, input.cadence, now);
   await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId!, "draw_created", "lucky_draw", id, input.title);
   const created = await first<any>(c.env.DB, "SELECT * FROM lucky_draws WHERE id=?", id);
   return c.json({ ok: true, draw: mapDraw(created) }, 201);
@@ -4086,7 +4156,7 @@ app.patch("/api/v1/vendor/orders/:id/delivery", requireKind("vendor"), async (c)
 });
 
 
-// ---------------------------------------------------------------- Batch B: reviews/alerts/community/cashback
+// ---------------------------------------------------------------- Batch B: reviews/alerts/community
 app.get("/api/v1/deals/:id/reviews", async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT r.*, u.name AS customer_name FROM reviews r JOIN users u ON u.id=r.user_id
@@ -4250,63 +4320,6 @@ app.post("/api/v1/deals/:id/report", requireKind("customer"), async (c) => {
   await notify(c.env.DB, "nexus", "nexus", "deal_reported", "Deal reported", input.reason, "deal", c.req.param("id"));
   return c.json({ ok: true, reports: count?.n ?? 1 }, 201);
 });
-
-// Bill-upload cashback (vendor-funded points, duplicate bill guard)
-app.post("/api/v1/cashback/bill", requireKind("customer"), async (c) => {
-  const input = await body(c, z.object({ vendorId: z.string().min(1), billRef: z.string().trim().min(3).max(80),
-    billAmountPaisa: z.number().int().positive().max(100000000),
-    photoUrl: z.string().trim().max(2048).refine((u) => u.startsWith("https://") || u.startsWith("/media/"), "https photo URL").optional() }));
-  if (isResponse(input)) return input;
-  const vendor = await first<any>(c.env.DB, "SELECT id, business_name FROM vendors WHERE id=? AND status='active'", input.vendorId);
-  if (!vendor) return c.json({ error: "not_found", message: "Vendor not found/active" }, 404);
-  const dup = await first(c.env.DB, "SELECT id FROM bill_cashback_claims WHERE vendor_id=? AND bill_ref=?", input.vendorId, input.billRef);
-  if (dup) return c.json({ error: "conflict", message: "This bill was already submitted" }, 409);
-  const id = newId("bill"), now = nowIso();
-  const points = Math.min(500, Math.floor(input.billAmountPaisa / 100 * 0.05)); // 5% of NPR, cap 500 pts
-  await run(c.env.DB, `INSERT INTO bill_cashback_claims (id, user_id, vendor_id, bill_ref, bill_amount_paisa, photo_url, points_awarded, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, id, c.get("session")!.userId, input.vendorId,
-    input.billRef, input.billAmountPaisa, input.photoUrl ?? null, points, now, now);
-  await notify(c.env.DB, "vendor", input.vendorId, "bill_cashback", "Bill cashback to verify",
-    `Bill ${input.billRef} · ${points} points if approved`, "bill_cashback", id);
-  return c.json({ ok: true, id, status: "pending", pointsIfApproved: points }, 201);
-});
-app.get("/api/v1/cashback/mine", requireKind("customer"), async (c) => {
-  const rows = await all<any>(c.env.DB,
-    `SELECT b.*, v.business_name FROM bill_cashback_claims b JOIN vendors v ON v.id=b.vendor_id
-     WHERE b.user_id=? ORDER BY b.created_at DESC`, c.get("session")!.userId);
-  return c.json({ claims: rows.map((r) => ({ id: r.id, vendorName: r.business_name, billRef: r.bill_ref,
-    billAmountPaisa: r.bill_amount_paisa, pointsAwarded: r.points_awarded, status: r.status, createdAt: r.created_at })) });
-});
-async function reviewBill(c: AppContext, id: string, approve: boolean, vendorId?: string) {
-  const row = await first<any>(c.env.DB, "SELECT * FROM bill_cashback_claims WHERE id=?", id);
-  if (!row) return c.json({ error: "not_found" }, 404);
-  if (vendorId && row.vendor_id !== vendorId) return c.json({ error: "forbidden" }, 403);
-  if (row.status !== "pending") return c.json({ error: "conflict", message: `Already ${row.status}` }, 409);
-  const now = nowIso();
-  await run(c.env.DB, "UPDATE bill_cashback_claims SET status=?, reviewed_by=?, updated_at=? WHERE id=?",
-    approve ? "approved" : "rejected", vendorId ?? c.get("session")!.nexusUserId, now, id);
-  if (approve && row.points_awarded > 0) {
-    await run(c.env.DB, "UPDATE users SET points_balance=points_balance+?, updated_at=? WHERE id=?", row.points_awarded, now, row.user_id);
-    await run(c.env.DB, `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
-      VALUES (?, ?, ?, 'bill_cashback', 'bill_cashback', ?, ?)`, newId("pts"), row.user_id, row.points_awarded, id, now);
-  }
-  await notify(c.env.DB, "customer", row.user_id, "bill_cashback_reviewed",
-    approve ? `Bill cashback approved: +${row.points_awarded} points` : "Bill cashback rejected", row.bill_ref, "bill_cashback", id);
-  return c.json({ ok: true, status: approve ? "approved" : "rejected", pointsAwarded: approve ? row.points_awarded : 0 });
-}
-app.get("/api/v1/vendor/cashback", requireKind("vendor"), async (c) => {
-  const rows = await all<any>(c.env.DB,
-    `SELECT b.*, u.name AS customer_name FROM bill_cashback_claims b JOIN users u ON u.id=b.user_id
-     WHERE b.vendor_id=? ORDER BY b.created_at DESC`, c.get("session")!.vendorId);
-  return c.json({ claims: rows.map((r) => ({ id: r.id, customerName: r.customer_name, billRef: r.bill_ref,
-    billAmountPaisa: r.bill_amount_paisa, photoUrl: r.photo_url, pointsAwarded: r.points_awarded, status: r.status })) });
-});
-app.post("/api/v1/vendor/cashback/:id/review", requireKind("vendor"), async (c) => {
-  const input = await body(c, z.object({ approve: z.boolean() }));
-  if (isResponse(input)) return input;
-  return reviewBill(c, c.req.param("id")!, input.approve, c.get("session")!.vendorId!);
-});
-
 
 // ---------------------------------------------------------------- Batch C: Nexus CRM/takeover/analytics/support
 async function audit(db: D1Database, actorId: string, action: string, entityKind: string, entityId: string,
@@ -4986,11 +4999,6 @@ app.post("/api/v1/nexus/deal-reports/:id/resolve", requireKind("nexus"), async (
   await notify(c.env.DB, "customer", row.user_id, "deal_report_resolved",
     "Deal report checked", input.resolution, "deal_report", row.id);
   return c.json({ ok: true, status: input.action });
-});
-app.post("/api/v1/nexus/cashback/:id/review", requireKind("nexus"), async (c) => {
-  const input = await body(c, z.object({ approve: z.boolean() }));
-  if (isResponse(input)) return input;
-  return reviewBill(c, c.req.param("id")!, input.approve);
 });
 
 
