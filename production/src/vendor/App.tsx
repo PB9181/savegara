@@ -8,10 +8,24 @@ import { ContractPanel } from "./ContractPanel";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { QrCode, downloadPoster } from "../shared/QrCode";
 import { Copywriter, PriceProof, BusinessDetails } from "./Batch2";
+import { SiteTextProvider, useText } from "../shared/SiteText";
 
 type Tab = "bookings" | "offers" | "sales" | "business";
 
 export default function App() {
+  const [texts, setTexts] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    api<any>("/site-status").then((d) => setTexts(d.texts ?? null)).catch(() => {});
+  }, []);
+  return (
+    <SiteTextProvider texts={texts}>
+      <VendorApp />
+    </SiteTextProvider>
+  );
+}
+
+function VendorApp() {
+  const t = useText();
   const [me, setMe] = useState<VendorMe | null>(null);
   const [checked, setChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("bookings");
@@ -28,7 +42,7 @@ export default function App() {
   return (
     <main className="pt-shell">
       <header className="pt-header">
-        <a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a>
+        <a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> {t("vendor.portalTitle")}</a>
         <div className="pt-flex">
           <span className={`pt-badge ${me.vendor.status === "active" ? "" : "warn"}`}>{me.vendor.vendorNumber ? `${me.vendor.vendorNumber} · ` : ""}{me.vendor.businessName} · {me.vendor.status.replace("_", " ")}</span>
           <a className="pt-btn-ghost" href="/nexus">🔐 Admin</a>
@@ -41,9 +55,10 @@ export default function App() {
         signed vendor agreement {(me.vendor as any).publishGate?.contractSigned ? "✓" : "— sign in the Business tab"}.
         You can prepare offers, photos and prices as drafts meanwhile.</p>}
       <nav className="pt-tabs" aria-label="Vendor Portal">
-        {(["bookings", "offers", "sales", "business"] as Tab[]).map((t) => (
-          <button key={t} className={`pt-tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {{ bookings: "Bookings", offers: "Offers", sales: "Sales", business: "Business" }[t]}
+        {(["bookings", "offers", "sales", "business"] as Tab[]).map((id) => (
+          <button key={id} className={`pt-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
+            {{ bookings: t("vendor.bookings"), offers: t("vendor.offers"),
+               sales: t("vendor.sales"), business: t("vendor.business") }[id]}
           </button>
         ))}
       </nav>
@@ -68,6 +83,7 @@ export default function App() {
 }
 
 function Auth({ onDone }: { onDone: () => void }) {
+  const t = useText();
   const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
   const [notice, setNotice] = useState("");
   const [f, setF] = useState({ businessName: "", ownerName: "", email: "", mobile: "", password: "", category: "spa", area: "", signerName: "" });
@@ -87,10 +103,10 @@ function Auth({ onDone }: { onDone: () => void }) {
   }
   return (
     <main className="pt-shell"><div className="pt-auth">
-      <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Vendor Portal</a>
+      <header className="pt-header"><a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> {t("vendor.portalTitle")}</a>
         <a className="pt-btn-ghost" href="/nexus">🔐 Admin</a></header>
       <section className="pt-card">
-        <h1>{mode === "login" ? "Vendor login" : mode === "register" ? "Join as a vendor" : "Forgot vendor password"}</h1>
+        <h1>{mode === "login" ? t("vendor.loginTitle") : mode === "register" ? "Join as a vendor" : "Forgot vendor password"}</h1>
         <p className="pt-muted">Join free. No lock-in. Sell anywhere.</p>
         {notice && <p className="pt-ok" role="status">{notice}</p>}
         {error && <p className="pt-error" role="alert">{error}</p>}
@@ -121,7 +137,7 @@ function Auth({ onDone }: { onDone: () => void }) {
           <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create vendor account"}</button>
         </form>}
         <p><button className="pt-btn-ghost" onClick={() => setMode(mode === "login" ? "register" : "login")}>
-          {mode === "login" ? "New vendor? Join SaveGara" : "Already registered? Sign in"}</button>
+          {mode === "login" ? t("vendor.apply") : "Already registered? Sign in"}</button>
         {mode === "login" && <button className="pt-btn-ghost" onClick={() => setMode("forgot")}>
           Forgot password?</button>}</p>
       </section>

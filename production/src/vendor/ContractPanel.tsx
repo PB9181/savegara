@@ -3,6 +3,7 @@ import {
   CONTRACT_DOWNLOADS, CONTRACT_FULL_CLAUSES, CONTRACT_ONE_PAGE,
   CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_VERSION, CONTRACT_WHY_US,
 } from "../shared/vendor-contract";
+import { useText } from "../shared/SiteText";
 
 export interface ContractAcceptance {
   signerName: string; acceptedAt: string; version: string; contentHash: string;
@@ -17,12 +18,13 @@ export function ContractPanel({ acceptance, signer, setSigner, ticked, setTicked
   ticked?: boolean[]; setTicked?: (v: boolean[]) => void;
   showSignForm?: boolean;
 }) {
+  const t = useText();
   const [view, setView] = useState<"one" | "full">("one");
   return (
     <div className="pt-contract">
       <div className="pt-contract-head">
         <div>
-          <h3>Why SaveGara?</h3>
+          <h3>{t("vendor.whyTitle")}</h3>
           <p className="pt-muted">Vendor agreement v{CONTRACT_VERSION} · growth-first draft for Nepal lawyer review.</p>
         </div>
         {acceptance && <span className="pt-badge">Signed ✓</span>}
