@@ -4014,7 +4014,27 @@ async function liveDeals(db: D1Database, where = "", params: unknown[] = [], ord
 app.post("/api/v1/chat", async (c) => {
   const input = await body(c, z.object({ message: z.string().trim().min(1).max(500) }));
   if (isResponse(input)) return input;
-  const msg = input.message.toLowerCase();
+  // Nepali voice arrives in Devanagari; map the everyday words to the same
+  // Roman keywords English/Roman-Nepali questions use, so one rule set
+  // answers both languages (mixed "spa deal छ?" included).
+  const DEVANAGARI_WORDS: Record<string, string> = {
+    "सस्तो": "sasto", "डिल": "deal", "डिल्स": "deals", "अफर": "offer",
+    "स्पा": "spa", "मसाज": "massage", "खाना": "food", "रेस्टुरेन्ट": "restaurant",
+    "दाँत": "dental", "दात": "dental", "कसरी": "kasari", "कति": "kati",
+    "छ": "chha", "चाहियो": "chahiyo", "मान्छे": "manche", "सहयोग": "help",
+    "समस्या": "problem", "कोड": "code", "दाबी": "claim", "प्लस": "plus",
+    "पोइन्ट": "points", "प्वाइन्ट": "points", "स्क्र्याच": "scratch",
+    "फिर्ता": "refund", "पैसा": "payment", "भुक्तानी": "payment",
+    "लगइन": "login", "खाता": "account", "विक्रेता": "vendor", "बेच्ने": "sell",
+    "आज": "aaja", "अहिले": "ahile", "मेरो": "mero", "वालेट": "wallet",
+    "चिपेस्ट": "cheapest", "सबैभन्दा": "sabai bhanda", "नजिक": "near",
+    "ठमेल": "thamel", "काठमाडौं": "kathmandu", "पोखरा": "pokhara",
+    "अस्वीकार": "refused", "बन्द": "closed", "चलेन": "not working",
+    "आएन": "aayena", "दुईपटक": "twice", "काटियो": "charged",
+  };
+  let msg = input.message.toLowerCase();
+  for (const [dev, roman] of Object.entries(DEVANAGARI_WORDS))
+    msg = msg.split(dev).join(` ${roman} `);
   const has = (...words: string[]) => words.some((w) => msg.includes(w));
   const session = c.get("session");
   const userId = session?.kind === "customer" ? session.userId : undefined;
@@ -4025,9 +4045,16 @@ app.post("/api/v1/chat", async (c) => {
 
   if (has("talk to a person", "human", "manche") &&
       !has("refund", "refused", "dishonour", "charged", "payment", "code", "login", "otp"))
-    return reply("I can usually solve it here first. Tell me exactly what happened — deal/vendor, claim code if you have one, and what went wrong. If my answer does not solve it, tap “Still need a person” and only then will a ticket be created.",
+    return reply("I can usually solve it here first. Tell me exactly what happened — deal/vendor, claim code if you have one, and what went wrong.",
       [], { resolved: false, needsHuman: false, intent: "needs_detail",
         suggestedAction: "describe_issue" });
+  if (has("refused", "dishonour", "charged twice", "money deducted", "payment failed",
+      "code not working", "code not accepted", "vendor closed", "shop closed",
+      "booking missing", "cannot login", "can't login", "account locked",
+      "not working", "error aayo"))
+    return reply("I can't fix that from here — a person needs to look at your account/claim. Email or call us below, or open a ticket if you are signed in; add your claim code if you have one.",
+      [], { resolved: false, needsHuman: true, intent: "genuine_problem",
+        suggestedAction: "contact_human" });
   if (has("wallet", "my code", "mero code", "claim code", "entitled", "booked")) {
     if (!userId) return reply("Sign in first (Profile tab), then your codes live in Wallet. Grab a deal and the code appears there instantly — show it at the venue.");
     const claims = await all<any>(c.env.DB,
@@ -4063,9 +4090,9 @@ app.post("/api/v1/chat", async (c) => {
   if (has("vendor", "sell", "business", "list my", "join as"))
     return reply("Vendors: open Vendor Portal (/vendor), register, tick the contract sections, and Nexus approves you. Then publish offers with photo, prices, quantity, terms and redemption method. Pay-at-venue deals carry no commission; token/prepay money passes through SaveGara first and is released on redemption — nobody chases commission afterwards.");
   if (has("refund", "guarantee", "dishonour", "cancel", "no-show", "no show"))
-    return reply("Purchase Guarantee: if a vendor dishonours your deal, SaveGara refunds your token or rebooks you free. Cancel rules are on each deal. Did that solve it? If not, tap “Still need a person”, add your claim code and what the vendor said — Nexus will handle the genuine case.",
+    return reply("Purchase Guarantee: if a vendor dishonours your deal, SaveGara refunds your token or rebooks you free. Cancel rules are on each deal. If that has happened to you, email or call us below, or open a ticket if you are signed in — add your claim code and what the vendor said.",
       [], { resolved: false, needsHuman: true, intent: "guarantee",
-        suggestedAction: "confirm_unresolved" });
+        suggestedAction: "contact_human" });
   if (has("otp", "verify", "verification", "sms", "code aayena"))
     return reply("Mobile OTP: pay-at-venue deals can be claimed with just your free account. Token/prepay deals need a verified mobile — the SMS provider is not connected yet, so those claims open once it is. We never ask for your password or OTP in chat.");
   if (has("pay", "esewa", "khalti", "fonepay", "payment", "token"))
@@ -4125,37 +4152,24 @@ app.post("/api/v1/chat/escalate", async (c) => {
     return c.json({ ok: false, error: assessment.code, ticketCreated: false,
       assessment, message: assessment.guidance }, 422);
 
-  // Contact route is required so Nexus can actually reply or phone back.
-  let contactName = input.contactName ?? null;
-  let contactPhone = input.contactPhone?.replace(/[^+0-9]/g, "") || null;
-  let contactEmail = input.contactEmail ?? null;
-  if (session?.kind === "customer" && session.userId) {
-    const u = await first<any>(c.env.DB,
-      "SELECT name,mobile,email FROM users WHERE id=?", session.userId).catch(() => null);
-    contactName ??= u?.name ?? null; contactPhone ??= u?.mobile ?? null;
-    contactEmail ??= u?.email ?? null;
+  // Tickets are for registered customers only. Everyone else gets the
+  // email/call route from the company profile — no guest tickets.
+  if (session?.kind !== "customer" || !session.userId) {
+    const company = publicCompanyProfile(await companyProfile(c.env.DB));
+    return c.json({ ok: false, error: "registered_customers_only",
+      ticketCreated: false,
+      supportEmail: company.supportEmail || null,
+      supportPhone: company.supportPhone || company.whatsapp || null,
+      message: "Tickets are for registered customers. Sign in to open one, or email/call us and we will help." }, 401);
   }
-  if (session?.kind === "vendor" && session.vendorId) {
-    const v = await first<any>(c.env.DB,
-      "SELECT business_name,owner_name,mobile,email FROM vendors WHERE id=?",
-      session.vendorId).catch(() => null);
-    contactName ??= v?.owner_name ?? v?.business_name ?? null;
-    contactPhone ??= v?.mobile ?? null; contactEmail ??= v?.email ?? null;
-  }
-  if (!session && !contactPhone && !contactEmail)
-    return c.json({ ok: false, error: "contact_required", ticketCreated: false,
-      message: "Add a phone number or email so Nexus can reply. No ticket was created yet." }, 422);
-  if (contactPhone && !/^\+?[0-9]{7,15}$/.test(contactPhone))
-    return c.json({ ok: false, error: "validation", ticketCreated: false,
-      message: "Check the phone number — Nexus needs a real number to call back." }, 422);
+  const account = await first<any>(c.env.DB,
+    "SELECT name,mobile,email FROM users WHERE id=?", session.userId).catch(() => null);
+  const contactName = account?.name ?? null;
+  const contactPhone = account?.mobile ?? null;
+  const contactEmail = account?.email ?? null;
 
   const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  const ownerWhere = session?.kind === "customer" && session.userId
-    ? { sql: "user_id=?", value: session.userId }
-    : session?.kind === "vendor" && session.vendorId
-      ? { sql: "vendor_id=?", value: session.vendorId }
-      : contactPhone ? { sql: "contact_phone=?", value: contactPhone }
-        : { sql: "contact_email=?", value: contactEmail };
+  const ownerWhere = { sql: "user_id=?", value: session.userId };
   const recent = await all<any>(c.env.DB,
     `SELECT id,subject,body,status,created_at FROM support_tickets
      WHERE deleted_at IS NULL AND source='chatbot' AND ${ownerWhere.sql}
@@ -4176,15 +4190,15 @@ app.post("/api/v1/chat/escalate", async (c) => {
       message: "You already have 3 open Ask SaveGara tickets from the last 24 hours, so no new ticket was created. Nexus will work those first; add the new detail when they reply or phone you." }, 429);
 
   let claimId: string | null = null;
-  if (input.claimCode && session?.kind === "customer") {
+  if (input.claimCode) {
     const claim = await first<any>(c.env.DB,
       "SELECT id FROM claims WHERE claim_code=? AND user_id=?",
       input.claimCode, session.userId).catch(() => null);
     claimId = claim?.id ?? null;
   }
   const created = await createSupportTicket(c.env.DB, {
-    userId: session?.kind === "customer" ? session.userId : null,
-    vendorId: session?.kind === "vendor" ? session.vendorId : null,
+    userId: session.userId,
+    vendorId: null,
     claimId, source: "chatbot", subject: input.message.slice(0, 120), body: detail,
     transcript: input.transcript ?? null, category: input.category,
     contactName, contactPhone, contactEmail,
@@ -4192,7 +4206,7 @@ app.post("/api/v1/chat/escalate", async (c) => {
   const id = created.id;
   await notify(c.env.DB, "nexus", "nexus", "support_ticket", "New genuine support ticket (Ask SaveGara)",
     input.message.slice(0, 200), "support_ticket", id);
-  await activity(c.env.DB, "customer", session?.userId ?? null, "support_escalated", "support_ticket", id, "Chatbot escalation after self-service attempt");
+  await activity(c.env.DB, "customer", session.userId, "support_escalated", "support_ticket", id, "Chatbot escalation after self-service attempt");
   return c.json({ ok: true, ticketCreated: true, duplicate: false, ticketId: id,
     assessment, assignedName: created.assignedName, dueAt: created.dueAt,
     message: `Ticket created for Nexus${created.assignedName ? ` and assigned to ${created.assignedName}` : ""}. We reply in-app${contactPhone ? ` or phone ${contactPhone}` : contactEmail ? ` or email ${contactEmail}` : ""}.` }, 201);
