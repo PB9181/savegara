@@ -161,11 +161,18 @@ export default function App() {
       .includes(t as Tab) ? t as Tab : "home";
   });
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tab") === "nearby")
-      window.setTimeout(() =>
-        document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth" }), 400);
+    if (new URLSearchParams(window.location.search).get("tab") === "nearby") goNearby();
   }, []);
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("search") ?? "");
+  // Live search: input updates instantly, API/URL follow after a short
+  // pause (250 ms) so results filter while typing without a request per
+  // keystroke or needing Enter/Search.
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
   const [category, setCategory] = useState(() => {
     const slug = new URLSearchParams(window.location.search).get("category") ?? "all";
     const parts = slug.split(",").filter((x) => CATEGORIES.some((c) => c.slug === x));
@@ -196,6 +203,17 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [site, setSite] = useState<SiteStatus | null>(null);
   const [ownerPreview, setOwnerPreview] = useState(false);
+  // Footer/old-link Nearby must always land on the visible homepage
+  // section: clear filters first (Nearby is hidden while filtering),
+  // then scroll with retries while Home renders.
+  const goNearby = () => {
+    setSearch(""); setDebouncedSearch(""); setCategory("all"); setSort("trending");
+    setDeliveryOnly(false); setPlusOnly(false); setArea(""); setMaxPrice("");
+    setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
+    setEndingHours(""); setMinRating(""); setSelected(null); setTab("home");
+    [120, 400, 800].forEach((ms) => window.setTimeout(() =>
+      document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth", block: "start" }), ms));
+  };
   useEffect(() => { fetchSiteStatus().then(setSite).catch(() => setSite(null)); }, []);
   // Owner bypass for Coming Soon: a signed-in Nexus session previews the
   // real site; visitors see the gate. No secret in the URL.
@@ -213,27 +231,26 @@ export default function App() {
     const q = new URLSearchParams();
     if (tab !== "home") q.set("tab", tab);
     if (category !== "all") q.set("category", category);
-    if (search) q.set("search", search);
+    if (debouncedSearch) q.set("search", debouncedSearch);
     if (sort !== "trending") q.set("sort", sort);
     if (selectedId) q.set("deal", selectedId);
     const url = q.toString() ? `/?${q.toString()}` : "/";
     if (urlSyncSkip.current) { urlSyncSkip.current = false; return; }
     if (url === window.location.pathname + window.location.search) return;
     // Push on view changes (Back returns), replace while typing search.
-    if (search && document.activeElement?.getAttribute("aria-label") === "Search deals")
+    if (debouncedSearch && document.activeElement?.getAttribute("aria-label") === "Search deals")
       window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
-  }, [tab, category, search, sort, selectedId]);
+  }, [tab, category, debouncedSearch, sort, selectedId]);
   useEffect(() => {
     const onPop = () => {
       const q = new URLSearchParams(window.location.search);
       const t = q.get("tab");
       setTab((["home","deals","categories","rewards","wallet","profile"] as Tab[])
         .includes(t as Tab) ? t as Tab : "home");
-      if (t === "nearby") window.setTimeout(() =>
-        document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth" }), 300);
+      if (t === "nearby") { goNearby(); return; }
       setCategory(q.get("category") ?? "all");
-      setSearch(q.get("search") ?? "");
+      setSearch(q.get("search") ?? ""); setDebouncedSearch(q.get("search") ?? "");
       const sq = q.get("sort");
       setSort(QUICK_FILTERS.some((f) => f.id === sq)
         ? sq as (typeof QUICK_FILTERS)[number]["id"] : "trending");
@@ -248,16 +265,17 @@ export default function App() {
 
   useEffect(() => {
     let live = true;
-    fetchDeals({ search, category, sort, deliveryOnly, plusOnly, area: area || undefined,
+    setSearching(true);
+    fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: area || undefined,
       maxPricePaisa: maxPrice ? Math.round(parseFloat(maxPrice) * 100) : undefined,
       minDiscountPct: minDiscount ? parseFloat(minDiscount) : undefined,
       paymentMode: paymentMode || undefined, bookableOnly,
       minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
-      if (live) setResult(r);
+      if (live) { setResult(r); setSearching(false); }
     });
     return () => { live = false; };
-  }, [search, category, sort, deliveryOnly, plusOnly, area, maxPrice, minDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey]);
+  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, area, maxPrice, minDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey]);
 
   useEffect(() => {
     fetchMe()
@@ -323,7 +341,7 @@ export default function App() {
   const goHome = () => {
     setTab("home");
     setCategory("all");
-    setSearch("");
+    setSearch(""); setDebouncedSearch("");
     setSort("trending");
     setDeliveryOnly(false);
     setPlusOnly(false);
@@ -337,12 +355,12 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const clearAllFilters = () => {
-    setSearch(""); setCategory("all"); setSort("trending");
+    setSearch(""); setDebouncedSearch(""); setCategory("all"); setSort("trending");
     setDeliveryOnly(false); setPlusOnly(false); setArea(""); setMaxPrice("");
     setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
     setEndingHours(""); setMinRating("");
   };
-  const filtersActive = Boolean(search) || category !== "all" || deliveryOnly || plusOnly ||
+  const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
     sort !== "trending" || Boolean(minRating) ||
     Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
     bookableOnly || Boolean(endingHours);
@@ -356,6 +374,13 @@ export default function App() {
     totalLive: result?.totalLive ?? deals.length,
     biggest, flash, recommended: recommended.deals,
   });
+
+  const commitSearch = () => {
+    setDebouncedSearch(search.trim());
+    window.setTimeout(() => document.getElementById("sg-deals")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+  const searchPending = searching || search.trim() !== debouncedSearch;
 
   return (
     <main className="sg-shell">
@@ -431,9 +456,13 @@ export default function App() {
               <label className="sg-search sg-search-light">
                 <span aria-hidden>🔍</span>
                 <input value={search} onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") commitSearch(); }}
                   placeholder="Search spa, food, dental…" aria-label="Search deals" />
-                {search && <button type="button" onClick={() => setSearch("")}>Clear</button>}
+                {search && <button type="button" onClick={() => { setSearch(""); setDebouncedSearch(""); }}>Clear</button>}
               </label>
+              {search.trim() && <p className="sg-search-live" role="status" aria-live="polite">
+                {searchPending ? "Searching live…" : `${deals.length} matching deal${deals.length === 1 ? "" : "s"} for “${debouncedSearch}”`}
+              </p>}
             </section>
           )}
           {tab === "home" && (<>
@@ -450,13 +479,20 @@ export default function App() {
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") commitSearch(); }}
                     placeholder="Search spa, food, dental…"
                     aria-label="Search deals"
                   />
-                  <button type="button" onClick={() => document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" })}>
+                  <button type="button" onClick={commitSearch}>
                     Search
                   </button>
                 </label>
+                {search.trim() && <p className="sg-search-live" role="status" aria-live="polite">
+                  <span>{searchPending ? "Searching live…"
+                    : `${deals.length} matching deal${deals.length === 1 ? "" : "s"} for “${debouncedSearch}”`}</span>
+                  <button type="button" onClick={commitSearch}>View results ↓</button>
+                  <button type="button" onClick={() => { setSearch(""); setDebouncedSearch(""); }}>Clear</button>
+                </p>}
                 <div className="sg-trust-chips">
                   <span>✓ Verified redemption</span>
                   <span>✓ Purchase Guarantee</span>
@@ -648,7 +684,7 @@ export default function App() {
               </div>
               {tab === "home" && (
               <button type="button" className="sg-view-all"
-                onClick={() => { setCategory("all"); setSearch(""); setTab("deals"); }}>
+                onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setTab("deals"); }}>
                 View All Deals →
               </button>)}
             </div>
@@ -687,7 +723,7 @@ export default function App() {
               </div>
               {tab === "home" && !filtersActive && homeGrid.hiddenCount > 0 && (
                 <p className="sg-see-all"><button type="button" className="sg-view-all"
-                  onClick={() => { setCategory("all"); setSearch(""); setTab("deals"); }}>
+                  onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setTab("deals"); }}>
                   See all {result.totalLive ?? deals.length} deals →
                 </button></p>
               )}
@@ -889,9 +925,9 @@ export default function App() {
           ) : (
             <>
               <p>
+                Sign in to grab deals and see your Wallet codes. New here?
                 Create a free account with your Nepal mobile (98…) or
-                international number (+46…), then grab deals and get your code
-                in Wallet. No subscription needed for normal deals.
+                international number (+46…). No subscription needed for normal deals.
               </p>
               <AuthForm onDone={(u) => setUser(u)} />
             </>
@@ -954,9 +990,7 @@ export default function App() {
               <nav>
                 <button onClick={goVendor}>Sell on SaveGara</button>
                 <button onClick={goVendor}>Vendor Portal</button>
-                <button onClick={() => { setTab("home"); window.setTimeout(() =>
-                  document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth" }), 300);
-                }}>Deals near you</button>
+                <button onClick={goNearby}>Deals near you</button>
                 <a className="sg-footer-admin" href="/nexus">🔐 Admin (Nexus)</a>
                 <button onClick={() => setTab("categories")}>Categories</button>
               </nav>
@@ -1019,7 +1053,8 @@ export default function App() {
 }
 
 function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
-  const [mode, setMode] = useState<"signup" | "login" | "forgot">("signup");
+  // Sign-in is the default: "Sign in" must open sign-in, not signup.
+  const [mode, setMode] = useState<"signup" | "login" | "forgot">("login");
   const [name, setName] = useState("");
   const [mobile, setMobile] = useState("");
   const [email, setEmail] = useState("");
@@ -1055,11 +1090,11 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
   return (
     <div className="sg-form">
       <div className="sg-row" role="tablist" aria-label="Account">
+        <button className={mode === "login" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("login")}>
+          Sign in
+        </button>
         <button className={mode === "signup" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("signup")}>
           Create account
-        </button>
-        <button className={mode === "login" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("login")}>
-          I have an account
         </button>
         <button className={mode === "forgot" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("forgot")}>
           Forgot password

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createAddress, deleteAddress, fetchAddresses, fetchCategories, fetchLocationPresets,
   fetchNearby, fetchReferralMe, fetchSiteStatus,
@@ -7,6 +7,7 @@ import {
 import { encodePlusCode } from "../shared/address";
 import { CATEGORIES, NEARBY_HELP_DEFAULT } from "../shared/api";
 import { DealCard } from "./DealCard";
+import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
   parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
@@ -15,7 +16,7 @@ import {
 
 /** Nearby deals: GPS (permission-first, coordinates never stored by the
  *  server), preset areas for searching elsewhere, radius in miles or km,
- *  schematic pin map + list with distances + directions links. */
+ *  real OpenStreetMap frame + clustered deal pins + list/directions. */
 export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void; embedded?: boolean }) {
   const [presets, setPresets] = useState<{ id: string; label: string }[]>([]);
   const [preset, setPreset] = useState("thamel");
@@ -42,6 +43,20 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [unlocatedCount, setUnlocatedCount] = useState(0);
   // Owner-editable in Nexus (Dev/QA → Site text); short default otherwise.
   const [helpText, setHelpText] = useState(NEARBY_HELP_DEFAULT);
+  const [centre, setCentre] = useState<{ lat: number; lng: number; label?: string } | null>(null);
+  const [radiusKm, setRadiusKm] = useState(8.05);
+  const [openCluster, setOpenCluster] = useState<string | null>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [mapSize, setMapSize] = useState({ width: 1000, height: 320 });
+  useEffect(() => {
+    const el = mapRef.current;
+    if (!el) return;
+    const update = () => setMapSize({ width: Math.max(300, el.clientWidth), height: Math.max(220, el.clientHeight) });
+    update();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [deals?.length]);
   useEffect(() => {
     fetchSiteStatus().then((r) => { if (r.nearbyHelpText) setHelpText(r.nearbyHelpText); }).catch(() => {});
   }, []);
@@ -65,7 +80,9 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       const result = await fetchNearby(useCoords
         ? { ...useCoords, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
         : { preset: presetId, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
-      setDeals(result.deals); setUnlocated(result.unlocatedLiveDeals);
+      setDeals(result.deals); setCentre(result.centre ?? (useCoords ? { ...useCoords } : null));
+      setRadiusKm(result.radiusKm); setOpenCluster(null);
+      setUnlocated(result.unlocatedLiveDeals);
       setUnlocatedCount(result.unlocatedLiveDeals);
       setUnlocatedDeals(showUnlocated ? (result.unlocatedDeals ?? []) : []);
       const where = useCoords ? "your GPS location" : (result.centre?.label ?? presetId);
@@ -91,19 +108,14 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     );
   };
 
-  const pins = useMemo(() => {
-    const located = (deals ?? []).filter((d) => d.latitude != null && d.longitude != null);
-    if (!located.length) return [];
-    const lats = located.map((d) => d.latitude!), lngs = located.map((d) => d.longitude!);
-    const minLat = Math.min(...lats), maxLat = Math.max(...lats);
-    const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
-    const span = (a: number, b: number) => Math.max(0.01, b - a);
-    return located.map((d) => ({
-      deal: d,
-      x: 8 + ((d.longitude! - minLng) / span(minLng, maxLng)) * 84,
-      y: 92 - ((d.latitude! - minLat) / span(minLat, maxLat)) * 84,
-    }));
-  }, [deals]);
+  const located = useMemo(() => (deals ?? [])
+    .filter((d) => d.latitude != null && d.longitude != null)
+    .map((deal) => ({ deal, lat: deal.latitude!, lng: deal.longitude! })), [deals]);
+  const clusters = useMemo(() => clusterNearbyPins(located), [located]);
+  const mapView = centre && located.length
+    ? fitNearbyMapView(centre, located, radiusKm, mapSize.width, mapSize.height) : null;
+  const centrePos = mapView && centre
+    ? pinPositionInMap(mapView, centre, mapSize.width, mapSize.height) : null;
 
   return (
     <section className={embedded ? "sg-panel sg-nearby-home" : "sg-panel"} id="sg-nearby" aria-label="Nearby deals">
@@ -145,15 +157,48 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       {msg && <p className="sg-muted" role="status">{msg}</p>}
       {deals && deals.length > 0 && (
         <>
-          <div className="sg-nearby-map" role="img" aria-label="Schematic map of nearby deal pins">
-            <span className="sg-map-centre" title="Search centre">◎</span>
-            {pins.map(({ deal, x, y }) => (
-              <button key={deal.id} className="sg-map-pin" style={{ left: `${x}%`, top: `${y}%` }}
-                title={`${deal.title} · ${deal.distanceKm} km`}
-                onClick={() => onOpen(deal)}>📍</button>
-            ))}
-            <small>Schematic pin map — tap a pin, or Directions for the real map.</small>
-          </div>
+          {mapView && (
+            <div className="sg-nearby-map" ref={mapRef}>
+              <iframe title="Map of nearby SaveGara deals" loading="lazy"
+                src={osmEmbedUrl(mapView, mapSize.width, mapSize.height)} />
+              <div className="sg-nearby-map-overlay">
+                {centrePos && <span className="sg-map-centre" title="Search centre"
+                  style={{ left: `${centrePos.leftPct}%`, top: `${centrePos.topPct}%` }}>◎</span>}
+                {clusters.map((cluster) => {
+                  const pos = pinPositionInMap(mapView, cluster, mapSize.width, mapSize.height);
+                  if (!pos) return null;
+                  const key = `${cluster.lat.toFixed(5)},${cluster.lng.toFixed(5)}`;
+                  const first = cluster.items[0].deal;
+                  return <button key={key} type="button"
+                    className={"sg-map-pin" + (cluster.items.length > 1 ? " is-cluster" : "")}
+                    style={{ left: `${pos.leftPct}%`, top: `${pos.topPct}%` }}
+                    aria-label={cluster.items.length > 1
+                      ? `${cluster.items.length} deals at ${first.vendorName ?? "this place"}`
+                      : `${first.title}, ${first.distanceKm} kilometres away`}
+                    title={cluster.items.length > 1
+                      ? `${cluster.items.length} deals here — tap to choose`
+                      : `${first.title} · ${first.distanceKm} km`}
+                    onClick={() => cluster.items.length > 1
+                      ? setOpenCluster(openCluster === key ? null : key) : onOpen(first)}>
+                    <span aria-hidden>📍</span>
+                    {cluster.items.length > 1 && <b>{cluster.items.length}</b>}
+                  </button>;
+                })}
+              </div>
+              <small>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>
+                {" "}· ◎ search centre · tap a pin{clusters.some((c) => c.items.length > 1) ? " · numbered pin = several deals at one place" : ""}</small>
+            </div>
+          )}
+          {openCluster && (() => {
+            const cluster = clusters.find((c) => `${c.lat.toFixed(5)},${c.lng.toFixed(5)}` === openCluster);
+            if (!cluster) return null;
+            return <div className="sg-map-cluster-list" role="group" aria-label="Deals at this pin">
+              <strong>{cluster.items.length} deals at {cluster.items[0].deal.vendorName ?? "this place"}</strong>
+              {cluster.items.map(({ deal }) => <button key={deal.id} type="button" onClick={() => onOpen(deal)}>
+                {deal.title} · {unit === "mi" ? `${deal.distanceMiles} miles` : `${deal.distanceKm} km`} away →
+              </button>)}
+            </div>;
+          })()}
           <div className="sg-deal-grid">
             {deals.map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
