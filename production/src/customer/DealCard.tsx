@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { discountPct, formatNpr, type Deal } from "../shared/api";
+import { useText } from "../shared/SiteText";
 
 export function Countdown({ expiresAt }: { expiresAt?: string }) {
   const [now, setNow] = useState(Date.now());
@@ -30,6 +31,7 @@ export function DealCard({
   onOpen: () => void;
   distanceLabel?: string;
 }) {
+  const t = useText();
   const pct = discountPct(deal);
   return (
     <article className="sg-deal-card">
@@ -59,20 +61,23 @@ export function DealCard({
           {deal.vendorName}{deal.address?.formatted ? ` · 📍 ${deal.address.formatted}` : deal.area ? ` · 📍 ${deal.area}` : ""}
           {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} verified)</> : ""}
         </p>
-        {distanceLabel && <p className="sg-deal-distance">{distanceLabel}</p>}
+        {/* Distance row is always reserved so every card lines up,
+          with or without a distance label. */}
+        <p className="sg-deal-distance" aria-hidden={!distanceLabel}>
+          {distanceLabel ?? "\u00A0"}</p>
         <p className="sg-price-row">
           <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
           <strong>{formatNpr(deal.dealPricePaisa)}</strong>
         </p>
         <p className="sg-deal-meta">
-          <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{deal.quantityLeft} left</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
+          <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{t("deal.left", { count: deal.quantityLeft })}</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
           {deal.paymentMode === "pay_at_venue"
-            ? " · Pay at venue"
+            ? ` · ${t("deal.payAtVenue")}`
             : deal.paymentMode === "token"
-              ? " · Token via SaveGara"
-              : " · Prepay via SaveGara"}
+              ? ` · ${t("deal.token")}`
+              : ` · ${t("deal.fullPrepay")}`}
         </p>
-        <button className="sg-btn-grab" onClick={onOpen}>Grab deal</button>
+        <button className="sg-btn-grab" onClick={onOpen}>{t("deal.grab")}</button>
       </div>
     </article>
   );

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  fetchCategories, fetchLocationPresets, fetchNearby, fetchReferralMe, fetchSiteStatus,
+  fetchCategories, fetchLocationPresets, fetchNearby, fetchReferralMe,
   type ApiCategory, type Deal,
 } from "../shared/api";
-import { CATEGORIES, NEARBY_HELP_DEFAULT } from "../shared/api";
+import { CATEGORIES } from "../shared/api";
+import { useText } from "../shared/SiteText";
 import { DealCard } from "./DealCard";
 import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
 import {
@@ -16,6 +17,7 @@ import {
  *  server), preset areas for searching elsewhere, radius in miles or km,
  *  real OpenStreetMap frame + clustered deal pins + list/directions. */
 export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void; embedded?: boolean }) {
+  const t = useText();
   const [presets, setPresets] = useState<{ id: string; label: string }[]>([]);
   const [preset, setPreset] = useState("thamel");
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -39,8 +41,6 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   // Unpinned deals are hidden by default: radius results are strict.
   const [showUnlocated, setShowUnlocated] = useState(false);
   const [unlocatedCount, setUnlocatedCount] = useState(0);
-  // Owner-editable in Nexus (Dev/QA → Site text); short default otherwise.
-  const [helpText, setHelpText] = useState(NEARBY_HELP_DEFAULT);
   const [centre, setCentre] = useState<{ lat: number; lng: number; label?: string } | null>(null);
   const [radiusKm, setRadiusKm] = useState(8.05);
   const [openCluster, setOpenCluster] = useState<string | null>(null);
@@ -55,10 +55,6 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     observer?.observe(el);
     return () => observer?.disconnect();
   }, [deals?.length]);
-  useEffect(() => {
-    fetchSiteStatus().then((r) => { if (r.nearbyHelpText) setHelpText(r.nearbyHelpText); }).catch(() => {});
-  }, []);
-
   useEffect(() => {
     fetchLocationPresets().then((r) => setPresets(r.presets)).catch(() => {});
   }, []);
@@ -117,11 +113,11 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
 
   return (
     <section className={embedded ? "sg-panel sg-nearby-home" : "sg-panel"} id="sg-nearby" aria-label="Nearby deals">
-      {embedded ? <h2 className="sg-section-title">📍 Deals near you</h2> : <h1>📍 Nearby deals</h1>}
-      <p className="sg-muted">{helpText}</p>
+      {embedded ? <h2 className="sg-section-title">{t("nearby.title")}</h2> : <h1>{t("nearby.title")}</h1>}
+      <p className="sg-muted">{t("nearby.help")}</p>
       <div className="sg-row sg-nearby-controls">
         <button className="sg-btn-primary" disabled={busy} aria-busy={busy} onClick={useGps}>
-          {busy ? "Locating…" : "Use my GPS location"}
+          {busy ? "Locating…" : t("nearby.gpsButton")}
         </button>
         <label className="sg-nearby-area">Or area{" "}
           <select className="sg-nearby-select" value={preset} disabled={busy}
@@ -130,7 +126,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
           </select>
         </label>
         <button className="sg-btn-ghost" disabled={busy} aria-busy={busy}
-          onClick={() => void search(coords, preset)}>Search {coords ? "from my GPS" : "this area"}</button>
+          onClick={() => void search(coords, preset)}>{coords ? "Search from my GPS" : t("nearby.searchArea")}</button>
       </div>
       <div className="sg-chip-rail" aria-label="Radius">
         {RADIUS_PRESETS_MI.map((_, idx) => (
@@ -222,7 +218,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
           <div className="sg-deal-grid">
             {unlocatedDeals.map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
-                distanceLabel={d.areaMatch ? "📍 In this area · no map pin yet" : "📍 No map pin yet"} />
+                distanceLabel={d.areaMatch ? `📍 In this area · ${t("nearby.noPin").toLowerCase()}` : `📍 ${t("nearby.noPin")}`} />
             ))}
           </div>
         </>
@@ -287,6 +283,7 @@ export function CategoriesPage({ onPick }: { onPick: (slug: string) => void }) {
 }
 
 export function ReferralCard() {
+  const t = useText();
   const [data, setData] = useState<any>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => { fetchReferralMe().then(setData).catch(() => setData(null)); }, []);
@@ -302,9 +299,8 @@ export function ReferralCard() {
   };
   return (
     <section className="sg-panel sg-profile-card sg-invite-card">
-      <div className="sg-profile-head"><h2>🎁 Invite friends</h2><span>+100 pts each</span></div>
-      <p className="sg-muted">Friend redeems first deal → you both get 100 points.
-        We’ll notify you when they join and when points land.</p>
+      <div className="sg-profile-head"><h2>{t("invite.title")}</h2><span>+100 pts each</span></div>
+<p className="sg-muted">{t("invite.text")}</p>
       <div className="sg-invite-stats" aria-label="Invite progress">
         <div><b>{data.invited}</b><small>Joined</small></div>
         <div><b>{data.pending}</b><small>Waiting</small></div>

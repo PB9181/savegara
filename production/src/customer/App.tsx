@@ -49,6 +49,7 @@ import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsA
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
 import { osmEmbedUrl } from "../shared/location-input";
+import { SiteTextProvider, useText } from "../shared/SiteText";
 import { getSpeechRecognitionCtor, pickTranscript, recognitionLangFor, speakText,
   speechRecognitionSupported, speechSynthesisSupported, stopSpeaking,
   type SpeechRecognitionLike, type VoiceLanguageMode } from "./voice";
@@ -155,6 +156,17 @@ function Reveal({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  const [site, setSite] = useState<SiteStatus | null>(null);
+  useEffect(() => { fetchSiteStatus().then(setSite).catch(() => setSite(null)); }, []);
+  return (
+    <SiteTextProvider texts={site?.texts}>
+      <AppInner site={site} />
+    </SiteTextProvider>
+  );
+}
+
+function AppInner({ site }: { site: SiteStatus | null }) {
+  const t = useText();
   const goVendor = () => { window.location.href = "/vendor"; };
   const goNexus = () => { window.location.href = "/nexus"; };
   const [tab, setTab] = useState<Tab>(() => {
@@ -206,7 +218,6 @@ export default function App() {
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [claimsError, setClaimsError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [site, setSite] = useState<SiteStatus | null>(null);
   const [ownerPreview, setOwnerPreview] = useState(false);
   // Footer/old-link Nearby must always land on the visible homepage
   // section: clear filters first (Nearby is hidden while filtering),
@@ -219,7 +230,6 @@ export default function App() {
     [120, 400, 800].forEach((ms) => window.setTimeout(() =>
       document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth", block: "start" }), ms));
   };
-  useEffect(() => { fetchSiteStatus().then(setSite).catch(() => setSite(null)); }, []);
   // Owner bypass for Coming Soon: a signed-in Nexus session previews the
   // real site; visitors see the gate. No secret in the URL.
   useEffect(() => {
@@ -392,47 +402,47 @@ export default function App() {
       <header className="sg-header">
         <div className="sg-utility-bar">
           <div>
-            <span>📍 <b>Kathmandu Valley</b> · Nepal's deals marketplace</span>
-            <span className="sg-utility-right">✓ Verified redemption · ✓ Purchase Guarantee · No subscription for normal deals</span>
+            <span>{t("header.utilityLeft")}</span>
+            <span className="sg-utility-right">{t("header.utilityRight")}</span>
           </div>
         </div>
         <div className="sg-header-inner">
           <button className="sg-logo" onClick={goHome} aria-label="SaveGara home">
             <span className="sg-logo-mark">S</span>
-            <span>Save<em>Gara</em><small>Save gara · Nepal</small></span>
+            <span>Save<em>Gara</em><small>{t("header.tagline")}</small></span>
           </button>
           <nav className="sg-main-nav" aria-label="Main">
-            {([["home", "Home"], ["categories", "Categories"], ["deals", "Deals"], ["rewards", "Rewards & Plus"], ["wallet", "My Deals"]] as [Tab, string][]).map(([id, label]) => (
+            {([["home", t("nav.home")], ["categories", t("nav.categories")], ["deals", t("nav.deals")], ["rewards", t("nav.rewards")], ["wallet", t("nav.myDeals")]] as [Tab, string][]).map(([id, label]) => (
               <button key={id} className={tab === id ? "active" : ""} onClick={() => (id === "home" ? goHome() : setTab(id))}
                 aria-current={tab === id ? "page" : undefined}>{label}</button>
             ))}
           </nav>
           <nav className="sg-header-links">
-            <button className="sg-vendor-cta" onClick={goVendor}>Sell on SaveGara</button>
+            <button className="sg-vendor-cta" onClick={goVendor}>{t("nav.sell")}</button>
             <a className="sg-admin-link" href="/nexus">🔐 Admin</a>
-            <button className="sg-signin-cta" onClick={() => setTab("profile")}>{user ? user.name.split(" ")[0] : "Sign in"}</button>
+            <button className="sg-signin-cta" onClick={() => setTab("profile")}>{user ? user.name.split(" ")[0] : t("nav.signIn")}</button>
           </nav>
         </div>
       </header>
       <nav className="sg-mobile-links" aria-label="More">
-          <button className={tab === "deals" ? "active" : ""} onClick={() => setTab("deals")}>🎟️ Deals</button>
-          <button className={tab === "rewards" ? "active" : ""} onClick={() => setTab("rewards")}>⭐ Rewards &amp; Plus</button>
-          <button onClick={goVendor}>🏪 Sell on SaveGara</button>
+          <button className={tab === "deals" ? "active" : ""} onClick={() => setTab("deals")}>🎟️ {t("nav.deals")}</button>
+          <button className={tab === "rewards" ? "active" : ""} onClick={() => setTab("rewards")}>⭐ {t("nav.rewards")}</button>
+          <button onClick={goVendor}>🏪 {t("nav.sell")}</button>
           <a className="sg-mobile-admin" href="/nexus">🔐 Admin</a>
       </nav>
 
       {comingSoonGate ? (
         <section className="sg-panel" style={{ textAlign: "center", padding: 40 }}>
           <p style={{ fontSize: 44, margin: 0 }}>🎉</p>
-          <h1>SaveGara is coming soon</h1>
+          <h1>{t("comingSoon.title")}</h1>
           <p className="sg-muted">
             Nepal's last-minute deals — empty chairs, quiet tables and unsold
             slots, filled today for less. Kathmandu Valley first.
           </p>
-          <p className="sg-muted">Vendors: list your first deal now, free, no binding period.</p>
+          <p className="sg-muted">{t("comingSoon.text")}</p>
           <div className="sg-row" style={{ justifyContent: "center" }}>
-            <button className="sg-btn-primary" onClick={goVendor}>Join as Vendor</button>
-            <button className="sg-btn-ghost" onClick={goNexus}>Owner sign in</button>
+            <button className="sg-btn-primary" onClick={goVendor}>{t("comingSoon.vendorButton")}</button>
+            <button className="sg-btn-ghost" onClick={goNexus}>{t("comingSoon.ownerButton")}</button>
           </div>
         </section>
       ) : (<>
@@ -462,7 +472,7 @@ export default function App() {
                 <span aria-hidden>🔍</span>
                 <input value={search} onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") commitSearch(); }}
-                  placeholder="Search spa, food, dental…" aria-label="Search deals" />
+                  placeholder={t("hero.searchPlaceholder")} aria-label="Search deals" />
                 {search && <button type="button" onClick={() => { setSearch(""); setDebouncedSearch(""); }}>Clear</button>}
               </label>
               {search.trim() && <p className="sg-search-live" role="status" aria-live="polite">
@@ -475,17 +485,15 @@ export default function App() {
             <div className="sg-hero-inner">
               <div>
                 <p className="sg-eyebrow"><i aria-hidden /> Live in Kathmandu Valley</p>
-                <h1>Great days out,<br /><span className="sg-hero-accent">for less. Save gara!</span></h1>
-                <p className="sg-hero-sub">
-                  Real deals near you — grab, show your code, save.
-                </p>
+                <h1>{t("hero.title")}</h1>
+                <p className="sg-hero-sub">{t("hero.punch")}</p>
                 <label className="sg-search">
                   <span aria-hidden>🔍</span>
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") commitSearch(); }}
-                    placeholder="Search spa, food, dental…"
+                    placeholder={t("hero.searchPlaceholder")}
                     aria-label="Search deals"
                   />
                   <button type="button" onClick={commitSearch}>
@@ -495,7 +503,7 @@ export default function App() {
                 {search.trim() && <p className="sg-search-live" role="status" aria-live="polite">
                   <span>{searchPending ? "Searching live…"
                     : `${deals.length} matching deal${deals.length === 1 ? "" : "s"} for “${debouncedSearch}”`}</span>
-                  <button type="button" onClick={commitSearch}>View results ↓</button>
+                  <button type="button" onClick={commitSearch}>{t("search.viewResults")}</button>
                   <button type="button" onClick={() => { setSearch(""); setDebouncedSearch(""); }}>Clear</button>
                 </p>}
                 <div className="sg-trust-chips">
@@ -507,19 +515,19 @@ export default function App() {
               </div>
               <div className="sg-hero-visual" aria-hidden>
                 <div className="sg-hero-card">
-                  <small>Today on SaveGara</small>
+                  <small>{t("hero.todayLabel")}</small>
                   <strong>{result === null ? "Loading live deals…" : (result.totalLive ?? deals.length) > 0 ? `${result.totalLive ?? deals.length} live deal${(result.totalLive ?? deals.length) === 1 ? "" : "s"}` : "New deals landing"}</strong>
                   <p>{(result?.totalLive ?? 0) > 3 ? "Real vendor offers — quantity and slots update as people grab." : "Early days: new vendors are listing now, so check back often."}</p>
                 </div>
                 <div className="sg-hero-card">
-                  <small>How saving works</small>
-                  <strong className="sg-hero-save">Grab → Wallet code → Save</strong>
-                  <p>Show your code or QR at the venue. Accepted means entitled.</p>
+                  <small>{t("hero.howLabel")}</small>
+                  <strong className="sg-hero-save">{t("hero.howTitle")}</strong>
+                  <p>{t("hero.howText")}</p>
                 </div>
                 <div className="sg-hero-card">
-                  <small>SaveGara Plus</small>
-                  <strong>Deals sabai bhanda agadi ⭐</strong>
-                  <p>Members claim early. Normal deals never need a subscription.</p>
+                  <small>{t("hero.plusLabel")}</small>
+                  <strong>{t("hero.plusTitle")}</strong>
+                  <p>{t("hero.plusText")}</p>
                 </div>
               </div>
             </div>
@@ -557,8 +565,8 @@ export default function App() {
 
           <div className="sg-section-head">
             <div>
-              <h2 className="sg-section-title">Browse categories</h2>
-              <p className="sg-section-sub">Grocery, food, beauty, travel and more — tap to filter.</p>
+              <h2 className="sg-section-title">{t("home.categoriesTitle")}</h2>
+              <p className="sg-section-sub">{t("home.categoriesSub")}</p>
             </div>
             <button type="button" className="sg-view-all" onClick={() => setTab("categories")}>
               View All Categories →
@@ -581,7 +589,7 @@ export default function App() {
               >
                 <span className="sg-cat-icon" aria-hidden>{c.icon}</span>
                 {c.label}
-                {c.dealCount === 0 && <small className="sg-cat-soon">Coming soon</small>}
+                {c.dealCount === 0 && <small className="sg-cat-soon">{t("home.comingSoonCategory")}</small>}
               </button>
             ))}
           </ScrollRail>
@@ -594,30 +602,30 @@ export default function App() {
             <Reveal><section aria-label="Curated collections">
               <div className="sg-section-head">
                 <div>
-                  <h2 className="sg-section-title">Collections for today</h2>
-                  <p className="sg-section-sub">Curated ways in — tap one and the deals below follow.</p>
+                  <h2 className="sg-section-title">{t("home.collectionsTitle")}</h2>
+                  <p className="sg-section-sub">{t("home.collectionsSub")}</p>
                 </div>
               </div>
               <div className="sg-collections">
                 <button className="sg-collection c1" data-icon="⏳"
                   onClick={() => { setSort("ending"); setCategory("all"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
-                  <small>Last-minute</small><strong>Ending soon</strong>
-                  <span>Offers nearest their end date first</span>
+                  <small>{t("collection.endingKicker")}</small><strong>{t("collection.endingTitle")}</strong>
+                  <span>{t("collection.endingText")}</span>
                 </button>
                 <button className="sg-collection c2" data-icon="🦷"
                   onClick={() => { setCategory("dental,health"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
-                  <small>Big-ticket saving</small><strong>Dental &amp; health</strong>
-                  <span>Checkups and treatments for less</span>
+                  <small>{t("collection.dentalKicker")}</small><strong>{t("collection.dentalTitle")}</strong>
+                  <span>{t("collection.dentalText")}</span>
                 </button>
                 <button className="sg-collection c3" data-icon="🍽️"
                   onClick={() => { setCategory("food"); document.getElementById("sg-deals")?.scrollIntoView({ behavior: "smooth" }); }}>
-                  <small>Eat well</small><strong>Food &amp; drink</strong>
-                  <span>Food offers as vendors list them</span>
+                  <small>{t("collection.foodKicker")}</small><strong>{t("collection.foodTitle")}</strong>
+                  <span>{t("collection.foodText")}</span>
                 </button>
                 <button className="sg-collection c4" data-icon="⭐"
                   onClick={() => setTab("rewards")}>
-                  <small>Members first</small><strong>Plus early access</strong>
-                  <span>Claim before everyone else</span>
+                  <small>{t("collection.plusKicker")}</small><strong>{t("collection.plusTitle")}</strong>
+                  <span>{t("collection.plusText")}</span>
                 </button>
               </div>
             </section></Reveal>
@@ -630,28 +638,28 @@ export default function App() {
             <span className="sg-filter-chevron" aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
           </button>
           <div id="sg-filters" className={filtersOpen ? "sg-filter-grid is-open" : "sg-filter-grid"} aria-label="More filters">
-            <label className="sg-filter-area">Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
-            <label className="sg-filter-price">Max price<input type="number" inputMode="numeric" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
-            <label className="sg-filter-discount">Min discount %<input type="number" inputMode="numeric" min="0" max="99" value={minDiscount} onChange={(e) => setMinDiscount(e.target.value)} placeholder="Any" /></label>
-            <label className="sg-filter-payment">Payment<select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
-              <option value="">Any payment</option><option value="pay_at_venue">Pay at venue</option>
-              <option value="token">Token via SaveGara</option><option value="full_prepay">Full prepay</option></select></label>
-            <label className="sg-filter-ending">Ending<select value={endingHours} onChange={(e) => setEndingHours(e.target.value)}>
+            <label className="sg-filter-area">{t("filters.area")}<input value={area} onChange={(e) => setArea(e.target.value)} placeholder={t("filters.areaPlaceholder")} /></label>
+            <label className="sg-filter-price">{t("filters.maxPrice")}<input type="number" inputMode="numeric" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
+            <label className="sg-filter-discount">{t("filters.minDiscount")}<input type="number" inputMode="numeric" min="0" max="99" value={minDiscount} onChange={(e) => setMinDiscount(e.target.value)} placeholder="Any" /></label>
+            <label className="sg-filter-payment">{t("filters.payment")}<select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
+              <option value="">Any payment</option><option value="pay_at_venue">{t("deal.payAtVenue")}</option>
+              <option value="token">{t("deal.token")}</option><option value="full_prepay">{t("deal.fullPrepay")}</option></select></label>
+            <label className="sg-filter-ending">{t("filters.ending")}<select value={endingHours} onChange={(e) => setEndingHours(e.target.value)}>
               <option value="">Any time</option><option value="24">Next 24 hours</option>
               <option value="72">Next 3 days</option><option value="168">Next 7 days</option></select></label>
-            <label className="sg-filter-rating">Verified rating<select value={minRating} onChange={(e) => setMinRating(e.target.value)}>
+            <label className="sg-filter-rating">{t("filters.rating")}<select value={minRating} onChange={(e) => setMinRating(e.target.value)}>
               <option value="">Any rating</option><option value="3">★ 3 &amp; up</option>
               <option value="4">★ 4 &amp; up</option><option value="4.5">★ 4.5 &amp; up</option></select></label>
-            <label className="sg-check sg-filter-bookable"><input type="checkbox" checked={bookableOnly} onChange={(e) => setBookableOnly(e.target.checked)} /> Bookable slots</label>
+            <label className="sg-check sg-filter-bookable"><input type="checkbox" checked={bookableOnly} onChange={(e) => setBookableOnly(e.target.checked)} /> {t("filters.bookable")}</label>
             {filtersActive &&
-              <button className="sg-btn-ghost sg-filter-clear" aria-label="Clear all filters" onClick={clearAllFilters}>Clear</button>}
+              <button className="sg-btn-ghost sg-filter-clear" aria-label="Clear all filters" onClick={clearAllFilters}>{t("filters.clear")}</button>}
           </div>
 
           {featured && (
             <Reveal><section aria-label="Featured deal">
               <div className="sg-section-head"><div>
-                <h2 className="sg-section-title">⭐ Featured deal</h2>
-                <p className="sg-section-sub">Our pick right now — biggest saving, verified code.</p>
+                <h2 className="sg-section-title">{t("home.featuredTitle")}</h2>
+                <p className="sg-section-sub">{t("home.featuredSub")}</p>
               </div></div>
               <article className="sg-featured">
                 <div className="sg-featured-media">
@@ -672,7 +680,7 @@ export default function App() {
                     <strong>{formatNpr(featured.dealPricePaisa)}</strong></p>
                   <p className="sg-deal-meta"><span className={featured.quantityLeft <= 5 ? "sg-urgent" : undefined}>{featured.quantityLeft} left</span>
                     {featured.expiresAt ? <> · <Countdown expiresAt={featured.expiresAt} /></> : ""}</p>
-                  <button className="sg-btn-grab" onClick={() => void openDeal(featured)}>Grab this deal</button>
+                  <button className="sg-btn-grab" onClick={() => void openDeal(featured)}>{t("deal.grabThis")}</button>
                 </div>
               </article>
             </section></Reveal>
@@ -684,7 +692,7 @@ export default function App() {
                   ? "Live offers"
                   : category !== "all"
                     ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
-                    : "Today's best steals"}</h2>
+                    : t("home.todaysBestTitle")}</h2>
                 <p className="sg-section-sub sg-deals-sub"><span>{result === null ? "Loading live deals…"
                   : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}</span>
                   {category !== "all" && <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button>}</p>
@@ -692,7 +700,7 @@ export default function App() {
               {tab === "home" && (
               <button type="button" className="sg-view-all"
                 onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setTab("deals"); }}>
-                View All Deals →
+                {t("home.viewAll")}
               </button>)}
             </div>
             {result === null ? (
@@ -731,7 +739,7 @@ export default function App() {
               {tab === "home" && !filtersActive && homeGrid.hiddenCount > 0 && (
                 <p className="sg-see-all"><button type="button" className="sg-view-all"
                   onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setTab("deals"); }}>
-                  See all {result.totalLive ?? deals.length} deals →
+                  {t("home.seeAll", { count: result.totalLive ?? deals.length })}
                 </button></p>
               )}
               </>
@@ -741,12 +749,12 @@ export default function App() {
           {tab === "home" && rails.biggest.length > 0 && (
             <Reveal><section aria-label="Biggest discounts">
               <div className="sg-section-head"><div>
-                <h2 className="sg-section-title">🔥 Biggest discounts</h2>
-                <p className="sg-section-sub">Highest % off right now, calculated from real prices.</p>
+                <h2 className="sg-section-title">{t("home.biggestTitle")}</h2>
+                <p className="sg-section-sub">{t("home.biggestSub")}</p>
               </div>
               <button type="button" className="sg-view-all"
                 onClick={() => { setSort("discount"); setCategory("all"); setTab("deals"); }}>
-                View All Deals →
+                {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel="Biggest discounts">{rails.biggest.map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
@@ -757,12 +765,12 @@ export default function App() {
           {tab === "home" && rails.flash.length > 0 && (
             <Reveal><section aria-label="Flash deals">
               <div className="sg-section-head"><div>
-                <h2 className="sg-section-title">⚡ Flash deals</h2>
-                <p className="sg-section-sub">Short window, countdown running — when it's gone, it's gone.</p>
+                <h2 className="sg-section-title">{t("home.flashTitle")}</h2>
+                <p className="sg-section-sub">{t("home.flashSub")}</p>
               </div>
               <button type="button" className="sg-view-all"
                 onClick={() => { setSort("ending"); setCategory("all"); setTab("deals"); }}>
-                View All Deals →
+                {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel="Flash deals">{rails.flash.map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
@@ -773,13 +781,13 @@ export default function App() {
           {tab === "home" && rails.recommended.length > 0 && (
             <Reveal><section aria-label="Recommended for you">
               <div className="sg-section-head"><div>
-                <h2 className="sg-section-title">✨ {recommended.personalised ? "Recommended for you" : "You may like"}</h2>
+                <h2 className="sg-section-title">{recommended.personalised ? t("home.recommendedTitle") : "✨ You may like"}</h2>
                 <p className="sg-section-sub">{recommended.personalised
                   ? "From categories you saved or claimed." : "Biggest discounts and popular deals."}</p>
               </div>
               <button type="button" className="sg-view-all"
                 onClick={() => { setCategory("all"); setTab("deals"); }}>
-                View All Deals →
+                {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel="Recommended deals">{rails.recommended.slice(0, 6).map((deal) => (
                 <div key={deal.id}>{deal.reason && <p className="sg-muted">{deal.reason}</p>}
@@ -793,11 +801,11 @@ export default function App() {
               <div className="sg-section-head"><div>
                 <h2 className="sg-section-title">{CATEGORIES.find((c) => c.slug === rail.slug)?.icon ?? "🎟️"}{" "}
                   {CATEGORIES.find((c) => c.slug === rail.slug)?.label ?? rail.slug}</h2>
-                <p className="sg-section-sub">More in this category — swipe or use the arrows.</p>
+                <p className="sg-section-sub">{t("home.categoryRailSub")}</p>
               </div>
               <button type="button" className="sg-view-all"
                 onClick={() => { setCategory(rail.slug); setTab("deals"); }}>
-                View All →
+                {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel={`${rail.slug} deals`}>{rail.deals.map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
@@ -807,24 +815,20 @@ export default function App() {
           ))}
           {tab === "home" && (<>
           <Reveal><section className="sg-panel">
-            <h2>How it works</h2>
+            <h2>{t("home.howTitle")}</h2>
             <ol className="sg-steps">
-              <li>Find a deal near you</li>
-              <li>Grab it — pick your time slot</li>
-              <li>Get your code in Wallet</li>
-              <li>Show code, save money</li>
+              <li>{t("home.how1")}</li>
+              <li>{t("home.how2")}</li>
+              <li>{t("home.how3")}</li>
+              <li>{t("home.how4")}</li>
             </ol>
           </section></Reveal>
 
           <Reveal><section className="sg-plus-band">
-            <h2>⭐ SaveGara Plus</h2>
-            <p>
-              Deals sabai bhanda agadi — members get early access, member-only
-              deals and a show-&amp;-save QR card. NPR 299/month or
-              NPR 2,499/year. Normal deals never need a subscription.
-            </p>
+            <h2>⭐ {t("plus.title")}</h2>
+            <p>{t("plus.bandText")}</p>
             <button className="sg-btn-primary" onClick={() => setTab("rewards")}>
-              ⭐ SaveGara Plus — see benefits
+              {t("plus.bandButton")}
             </button>
           </section></Reveal>
           <Community user={user} onNeedAuth={() => setTab("profile")} />
@@ -843,12 +847,12 @@ export default function App() {
 
       {tab === "wallet" && (
         <section className="sg-panel">
-          <h1>My Deals</h1>
+          <h1>{t("wallet.title")}</h1>
           {!authChecked ? (
             <p className="sg-muted">Loading…</p>
           ) : !user ? (
             <>
-              <p>Sign in to see your claimed coupons, codes, slots and balances.</p>
+              <p>{t("wallet.signIn")}</p>
               <button className="sg-btn-primary" onClick={() => setTab("profile")}>
                 Sign in / create account
               </button>
@@ -859,7 +863,7 @@ export default function App() {
             <>
               {claimsError && <p className="sg-error" role="alert">{claimsError}</p>}
               {claims.length === 0 ? (
-                <p className="sg-muted">No claims yet — grab a deal and your code appears here.</p>
+                <p className="sg-muted">{t("wallet.empty")}</p>
               ) : (
                 claims.map((cl) => (
                   <article key={cl.id} className="sg-claim-card">
@@ -909,21 +913,21 @@ export default function App() {
                   <strong className="sg-profile-points">⭐ {user.pointsBalance ?? 0}<small>points</small></strong>
                 </div>
                 <div className="sg-profile-actions">
-                  <button className="sg-btn-grab" onClick={() => setTab("wallet")}>🎟️ My Deals</button>
+                  <button className="sg-btn-grab" onClick={() => setTab("wallet")}>🎟️ {t("nav.myDeals")}</button>
                   <button className="sg-btn-primary" onClick={() => setTab("rewards")}>🎁 Rewards</button>
                   {!user.mobileVerified && (
                     <button className="sg-btn-ghost" aria-expanded={showVerify}
-                      onClick={() => setShowVerify((v) => !v)}>📱 Verify mobile</button>)}
+                      onClick={() => setShowVerify((v) => !v)}>📱 {t("profile.verifyMobile")}</button>)}
                   <button className="sg-btn-ghost"
                     onClick={async () => { await customerLogout(); setUser(null); setClaims(null); }}>
-                    Sign out</button>
+                    {t("profile.signOut")}</button>
                 </div>
                 {showVerify && !user.mobileVerified &&
                   <OtpVerify user={user} onVerified={(u) => { setUser(u); setShowVerify(false); }} />}
               </>
             ) : (
               <>
-                <h1>Namaste 👋</h1>
+                <h1>{t("profile.title")}</h1>
                 <AuthForm onDone={(u) => setUser(u)} />
               </>
             )}
@@ -941,8 +945,7 @@ export default function App() {
                 <span className="sg-logo-mark">S</span>
                 <span>Save<em>Gara</em></span>
               </button>
-              <p>Nepal's deals &amp; coupons marketplace. Empty chairs, quiet tables
-                and unsold slots — filled today, for less. Kathmandu Valley first.</p>
+<p>{t("footer.about")}</p>
               <div className="sg-footer-trust">
                 <span>✓ Verified redemption</span>
                 <span>✓ Purchase Guarantee</span>
@@ -968,37 +971,36 @@ export default function App() {
                 </address>)}
             </div>
             <div>
-              <h3>Discover</h3>
+              <h3>{t("footer.discover")}</h3>
               <nav>
                 <button onClick={() => setTab("deals")}>All deals</button>
                 <button onClick={() => { setCategory("dental"); setTab("deals"); }}>Dental</button>
                 <button onClick={() => { setCategory("food"); setTab("deals"); }}>Food &amp; Drink</button>
                 <button onClick={() => { setCategory("spa"); setTab("deals"); }}>Spa &amp; Wellness</button>
-                <button onClick={() => setTab("rewards")}>Rewards &amp; Plus</button>
+                <button onClick={() => setTab("rewards")}>{t("nav.rewards")}</button>
               </nav>
             </div>
             <div>
-              <h3>For business</h3>
+              <h3>{t("footer.business")}</h3>
               <nav>
-                <button onClick={goVendor}>Sell on SaveGara</button>
+                <button onClick={goVendor}>{t("nav.sell")}</button>
                 <button onClick={goVendor}>Vendor Portal</button>
-                <button onClick={goNearby}>Deals near you</button>
+                <button onClick={goNearby}>{t("nearby.title").replace(/^📍\s*/, "")}</button>
                 <a className="sg-footer-admin" href="/nexus">🔐 Admin (Nexus)</a>
-                <button onClick={() => setTab("categories")}>Categories</button>
+                <button onClick={() => setTab("categories")}>{t("nav.categories")}</button>
               </nav>
             </div>
             <div className="sg-footer-alerts-col">
-              <h3>Never miss a steal</h3>
-              <p>Set keyword &amp; price alerts in your account and we will surface
-                matching deals — no spam, normal deals never need a subscription.</p>
+              <h3>{t("footer.alertsTitle")}</h3>
+<p>{t("footer.alertsText")}</p>
               <div className="sg-footer-alerts">
-                <button onClick={() => setTab("profile")}>Set deal alerts</button>
+                <button onClick={() => setTab("profile")}>{t("footer.alertsButton")}</button>
               </div>
             </div>
           </div>
           <div className="sg-footer-base">
-            <span>© {new Date().getFullYear()} SaveGara · savegara.com · Kathmandu Valley first</span>
-            <span>Save gara! 🇳🇵</span>
+            <span>{t("footer.base", { year: new Date().getFullYear() })}</span>
+            <span>{t("footer.slogan")}</span>
           </div>
         </div>
       </footer>
@@ -1024,11 +1026,11 @@ export default function App() {
       <nav className="sg-bottom-nav" aria-label="Main">
         {(
           [
-            ["home", "🏠", "Home"],
-            ["deals", "🎟️", "Deals"],
-            ["categories", "🧭", "Categories"],
-            ["wallet", "👛", "My Deals"],
-            ["profile", "👤", "Profile"],
+            ["home", "🏠", t("nav.home")],
+            ["deals", "🎟️", t("nav.deals")],
+            ["categories", "🧭", t("nav.categories")],
+            ["wallet", "👛", t("nav.myDeals")],
+            ["profile", "👤", t("nav.profile")],
           ] as [Tab, string, string][]
         ).map(([id, icon, label]) => (
           <button
@@ -1047,6 +1049,7 @@ export default function App() {
 }
 
 function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
+  const t = useText();
   // Sign-in is the default: "Sign in" must open sign-in, not signup.
   const [mode, setMode] = useState<"signup" | "login" | "forgot">("login");
   const [name, setName] = useState("");
@@ -1097,13 +1100,13 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
     <div className="sg-form">
       <div className="sg-row" role="tablist" aria-label="Account">
         <button className={mode === "login" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("login")}>
-          Sign in
+          {t("auth.signInTitle")}
         </button>
         <button className={mode === "signup" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("signup")}>
-          Create account
+          {t("auth.createTitle")}
         </button>
         <button className={mode === "forgot" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("forgot")}>
-          Forgot password
+          {t("auth.forgot")}
         </button>
       </div>
       {notice && <p className="sg-ok" role="status">{notice}</p>}
@@ -1139,7 +1142,7 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
       </label>
       {mode === "signup" && (<>
         <fieldset className="sg-signup-box">
-          <legend>🔔 What do you like?</legend>
+          <legend>{t("auth.interestsTitle")}</legend>
           <div className="sg-interest-grid">
             {CATEGORIES.filter((c) => c.slug !== "all").map((c) => {
               const on = interests.includes(c.slug);
@@ -1153,7 +1156,7 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
           </div>
         </fieldset>
         <details className="sg-signup-box">
-          <summary>📍 Enter your address <small>(optional)</small></summary>
+          <summary>📍 {t("auth.addressTitle")} <small>(optional)</small></summary>
           <div className="sg-filter-grid sg-signup-address">
             <label>Label<input value={address.label}
               onChange={(e) => setAddress({ ...address, label: e.target.value })} placeholder="Home" /></label>
@@ -1193,7 +1196,7 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
       {mode === "signup" && (
         <label className="sg-check">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          <span>I agree to SaveGara terms &amp; privacy policy.</span>
+          <span>{t("auth.agree")}</span>
         </label>
       )}
       {error && <p className="sg-error" role="alert">{error}</p>}
@@ -1416,6 +1419,7 @@ function OpeningHours({ deal }: { deal: Deal }) {
  *  (Silver, 28 Dec 2026). OpenStreetMap embed, no API key/billing.
  *  No pin saved yet = no fake map: address + directions search only. */
 function WhereToRedeem({ deal }: { deal: Deal }) {
+  const t = useText();
   const lat = deal.address?.latitude ?? deal.latitude;
   const lng = deal.address?.longitude ?? deal.longitude;
   const hasPin = lat != null && lng != null;
@@ -1423,8 +1427,8 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
   const directions = deal.address?.directionsUrl
     || (hasPin ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}` : undefined);
   return (
-    <section className="sg-redeem" aria-label="Where to redeem">
-      <h3>Where to redeem</h3>
+    <section className="sg-redeem" aria-label={t("deal.whereRedeem")}>
+      <h3>{t("deal.whereRedeem")}</h3>
       {hasPin ? (
         <div className="sg-redeem-map">
           <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy"
@@ -1454,7 +1458,7 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
       )}
       {directions && (
         <p><a className="sg-btn-ghost sg-redeem-directions" href={directions}
-          target="_blank" rel="noreferrer">Get directions ↗</a></p>
+          target="_blank" rel="noreferrer">{t("deal.getDirections")}</a></p>
       )}
       <OpeningHours deal={deal} />
     </section>
@@ -1474,6 +1478,7 @@ function DealDetail({
   onToggleSave: (d: Deal) => void;
   onOpenDeal: (d: Deal) => void;
 }) {
+  const t = useText();
   const [slotId, setSlotId] = useState<string | null>(null);
   const [step, setStep] = useState<"detail" | "auth" | "otp" | "done">("detail");
   const [busy, setBusy] = useState(false);
@@ -1584,23 +1589,23 @@ function DealDetail({
               {deal.address?.directionsUrl && <> · <a href={deal.address.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></>}
               {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} verified review{(deal.reviewCount ?? 0) === 1 ? "" : "s"})</>
                 : <> · No verified reviews yet — rating opens after a customer redeems</>}</p>
-            {deal.description && (<details className="sg-about" open><summary>About this deal</summary><p>{deal.description}</p></details>)}
+            {deal.description && (<details className="sg-about" open><summary>{t("deal.about")}</summary><p>{deal.description}</p></details>)}
             {(inclusions.included.length > 0 || inclusions.excluded.length > 0) && (
               <div className="sg-inclusions">
                 {inclusions.included.length > 0 && (
-                  <div><h3>What's included</h3>
+                  <div><h3>{t("deal.included")}</h3>
                     <ul>{inclusions.included.map((x) => <li key={x}>✓ {x}</li>)}</ul></div>
                 )}
                 {inclusions.excluded.length > 0 && (
-                  <div><h3>Not included</h3>
+                  <div><h3>{t("deal.notIncluded")}</h3>
                     <ul>{inclusions.excluded.map((x) => <li key={x}>✕ {x}</li>)}</ul></div>
                 )}
               </div>
             )}
-            {deal.redemptionMethod && (<><h3>How to redeem</h3><p>{deal.redemptionMethod}</p></>)}
+            {deal.redemptionMethod && (<><h3>{t("deal.howRedeem")}</h3><p>{deal.redemptionMethod}</p></>)}
             <WhereToRedeem deal={deal} />
             <DealReviews dealId={deal.id} />
-            <h3>Questions</h3>
+            <h3>{t("deal.questions")}</h3>
             <div className="sg-faqs">
               {faqs.map((f) => (
                 <details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>
@@ -1618,7 +1623,7 @@ function DealDetail({
             )}
             {similar.length > 0 && (
               <section aria-label="Similar deals">
-                <h3>Similar deals you may like</h3>
+                <h3>{t("deal.similar")}</h3>
                 <ScrollRail className="sg-deal-rail" ariaLabel="Similar deals">
                   {similar.map((d) => (
                     <DealCard key={d.id} deal={d} saved={saved.has(d.id)}
@@ -1693,7 +1698,7 @@ function DealDetail({
               <>
                 {needsSlot && (
                   <>
-                    <h3>Pick a time slot</h3>
+                    <h3>{t("deal.pickSlot")}</h3>
                     <div className="sg-slot-grid">
                       {slots.map((s) => (
                         <button
@@ -1759,10 +1764,7 @@ function DealDetail({
                 </button>
               </>
             )}
-            <p className="sg-muted sg-guarantee">
-              🛡 Purchase Guarantee: if the vendor dishonours this deal, SaveGara
-              refunds your token or rebooks you.
-            </p>
+<p className="sg-muted sg-guarantee">{t("deal.guarantee")}</p>
           </aside>
         </div>
         {step === "detail" && (
@@ -1770,7 +1772,7 @@ function DealDetail({
             <div><strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
               <s>{formatNpr(deal.normalPricePaisa)}</s>
               <small>{discountPct(deal)}% off · {deal.quantityLeft} left</small></div>
-            <button className="sg-btn-grab" disabled={busy} onClick={() => grab(user)}>Grab deal</button>
+            <button className="sg-btn-grab" disabled={busy} onClick={() => grab(user)}>{t("deal.grab")}</button>
           </div>
         )}
       </div>
@@ -1780,6 +1782,7 @@ function DealDetail({
 
 
 function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () => void }) {
+  const t = useText();
   const [plans, setPlans] = useState<PlusPlans | null>(null);
   const [me, setMe] = useState<PlusMe | null>(null);
   const [rewards, setRewards] = useState<RewardsMe | null>(null);
@@ -1815,7 +1818,7 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
     const drop = rewards?.drops?.[cadence];
     const draw = drop?.draw ?? (rewards?.draw?.cadence === cadence ? rewards.draw : null);
     const icon = cadence === "weekly" ? "🗓️" : "🏆";
-    const label = cadence === "weekly" ? "Weekly Drop" : "Monthly Drop";
+    const label = cadence === "weekly" ? t("rewards.weeklyTitle") : t("rewards.monthlyTitle");
     if (drop && !drop.enabled) return (
       <article className="sg-fun-card is-paused" key={cadence}>
         <span className="sg-fun-icon" aria-hidden>{icon}</span><small>{label}</small>
@@ -1853,8 +1856,8 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
     rewards?.drops?.monthly.draw ?? null;
   const wheelCard = (
     <article className="sg-fun-card sg-wheel-card">
-      <span className="sg-fun-icon" aria-hidden>🎡</span><small>Free entry</small>
-      <h2>Lucky Wheel</h2>
+      <span className="sg-fun-icon" aria-hidden>🎡</span><small>{t("rewards.wheelKicker")}</small>
+      <h2>{t("rewards.wheelTitle")}</h2>
       <p className="sg-fun-prize">{wheelDraw
         ? wheelDraw.prizeDescription || wheelDraw.title
         : "Prize dropping soon 🎁"}</p>
@@ -1882,7 +1885,7 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
   return (
     <>
       <section className="sg-rewards-hero">
-        <div><small>🎁 Rewards</small><h1>Play. Win. Save.</h1></div>
+        <div><small>{t("rewards.kicker")}</small><h1>{t("rewards.title")}</h1></div>
         <div className="sg-rewards-balance">
           <b>{user && rewards ? rewards.pointsBalance : "—"}</b><span>points</span>
           {me?.isMember && <em>⭐ Plus member</em>}
@@ -1893,8 +1896,8 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
 
       <div className="sg-fun-grid">
         <article className="sg-fun-card sg-scratch-card">
-          <span className="sg-fun-icon" aria-hidden>🎟️</span><small>Every day</small>
-          <h2>Scratch &amp; Win</h2>
+          <span className="sg-fun-icon" aria-hidden>🎟️</span><small>{t("rewards.scratchKicker")}</small>
+          <h2>{t("rewards.scratchTitle")}</h2>
           {rewards?.scratch.enabled === false ? <p>Paused right now.</p>
             : !user ? <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to scratch</button>
             : scratchPrize ? <ScratchCard prizeLabel={scratchPrize} onRevealed={() => { void load(); }} />
@@ -1935,9 +1938,9 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
         <div className="sg-profile-head"><h2>⭐ Your points</h2>
           <span>{rewards ? `${rewards.pointsBalance} pts · ${formatNpr(rewards.pointsSummary?.redeemableNowPaisa ?? rewards.pointsCatalogue?.redeemableNowPaisa ?? 0)} ready` : "Sign in to see points"}</span></div>
         <div className="sg-points-how">
-          <div><strong>Earn</strong><p>Daily scratch · invite friends (+100 each after their first redemption) · approved spotted deal (+25) · guarantee credit.</p></div>
-          <div><strong>Redeem</strong><p>Grab a deal → tick <b>Use points</b>. 100 pts = NPR 10 off, blocks of 100, max 20% of the deal. Vendor is paid in full.</p></div>
-          <div><strong>Returned</strong><p>Vendor declines or you cancel an eligible claim → redeemed points come back automatically.</p></div>
+          <div><strong>Earn</strong><p>{t("rewards.pointsEarn")}</p></div>
+          <div><strong>Redeem</strong><p>{t("rewards.pointsRedeem")}</p></div>
+          <div><strong>Returned</strong><p>{t("rewards.pointsReturned")}</p></div>
         </div>
         {user && rewards?.pointsSummary && <div className="sg-points-totals">
           <span>Earned <b>{rewards.pointsSummary.earned}</b></span>
@@ -1976,7 +1979,7 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
         </> : me?.plus?.status === "pending_payment"
           ? <p className="sg-banner">⏳ Payment checking — we’ll notify you.</p>
           : !user ? <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to join Plus</button>
-          : <details className="sg-plus-pay"><summary>Join Plus</summary>
+          : <details className="sg-plus-pay"><summary>{t("plus.join")}</summary>
               <div className="sg-form">
                 {plans?.payment.note && <p className="sg-muted">{plans.payment.note}</p>}
                 <label>Paid with<select value={provider} onChange={(e) => setProvider(e.target.value)}>
@@ -2012,11 +2015,12 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
   onSignIn: () => void;
   onOpenDeal: (d: ChatDeal) => void;
 }) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [msgs, setMsgs] = useState<ChatMsg[]>([
-    { from: "bot", text: "Namaste! Ask me about live deals, claiming, Plus, points or Scratch & Win — type, or tap 🎤 and speak Nepali or English." },
+    { from: "bot", text: t("chat.greeting") },
   ]);
   const [quick, setQuick] = useState<string[]>(["Cheapest deals", "Sasto deal chha?", "How do I claim?", "SaveGara Plus kati?"]);
   const [lastIssue, setLastIssue] = useState("");
@@ -2200,14 +2204,14 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
 
   if (!open)
     return (
-      <button className="sg-chat-fab" onClick={() => setOpen(true)} aria-label="Ask SaveGara">
-        <span aria-hidden>💬</span><span className="sg-chat-label">Ask SaveGara</span>
+      <button className="sg-chat-fab" onClick={() => setOpen(true)} aria-label={t("chat.title")}>
+        <span aria-hidden>💬</span><span className="sg-chat-label">{t("chat.title")}</span>
       </button>
     );
   return (
-    <section className="sg-chat" aria-label="Ask SaveGara">
+    <section className="sg-chat" aria-label={t("chat.title")}>
       <header>
-        <strong>Ask SaveGara</strong>
+        <strong>{t("chat.title")}</strong>
         <span className="sg-muted"> Solves first · real deals only</span>
         <button className="sg-sheet-close" onClick={closeChat}
           aria-label="Close chat">✕</button>
@@ -2247,12 +2251,12 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
             ))}
           </div>
         ))}
-        {busy && <p className="sg-muted">Checking live data…</p>}
+        {busy && <p className="sg-muted">{t("chat.checking")}</p>}
       </div>
       {showLatest && <button className="sg-chip sg-chat-latest"
         onClick={() => scrollToLatest()}>↓ Latest</button>}
       {needsHelp && <div className="sg-chat-escalation">
-        <strong>I can't fix this here — a person can.</strong>
+        <strong>{t("chat.humanTitle")}</strong>
         <div className="sg-chat-contact">
           {company?.supportEmail && <a className="sg-btn-ghost"
             href={`mailto:${company.supportEmail}?subject=${encodeURIComponent("SaveGara help")}&body=${encodeURIComponent(lastIssue)}`}>
@@ -2285,7 +2289,7 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
       <div className="sg-row sg-chat-compose">
         <input value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void send(input); }}
-          placeholder="Ask or speak… spa deal chha? / cheapest deals"
+          placeholder={t("chat.placeholder")}
           aria-label="Ask SaveGara" style={{ flex: 1 }} />
         <button className="sg-btn-primary" disabled={busy || !input.trim()}
           onClick={() => void send(input)}>Send</button>

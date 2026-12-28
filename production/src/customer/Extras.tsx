@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { CATEGORIES, apiDelete, apiGet, apiPost, formatNpr, type Claim, type Customer } from "../shared/api";
+import { useText } from "../shared/SiteText";
 
 /** Customer extras: reviews, saved deals, interests/alerts, community. */
 
@@ -90,6 +91,7 @@ export function Community({ user, onNeedAuth }: { user: Customer | null; onNeedA
 }
 
 export function MyExtras() {
+  const t = useText();
   const [saved, setSaved] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any>(null);
   const [keyword, setKeyword] = useState("");
@@ -127,7 +129,7 @@ export function MyExtras() {
       </section>
 
       <section className="sg-panel sg-profile-card sg-alerts-card">
-        <div className="sg-profile-head"><h2>🔔 Deal alerts</h2>
+        <div className="sg-profile-head"><h2>{t("alerts.title")}</h2>
           <span>{alerts?.alerts?.length ?? 0} on</span></div>
         <p className="sg-muted">Tick your interests. We’ll surface matching deals here.</p>
         <div className="sg-interest-grid" aria-label="Your interests">

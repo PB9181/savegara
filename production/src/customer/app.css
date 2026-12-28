@@ -1550,3 +1550,36 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-chat-voicebar select { max-width: 46vw; min-height: 44px; }
   .sg-chat-voicebar .sg-chip { min-height: 44px; }
 }
+
+/* Mobile deal cards aligned (28 Dec 2026): equal-height cards in every
+   row/rail, fixed title/vendor/distance/price/meta rows, Grab pinned to
+   the bottom so buttons line up across the row. */
+.sg-deal-grid { align-items: stretch; }
+.sg-deal-grid .sg-deal-card, .sg-deal-rail .sg-deal-card { height: 100%; }
+.sg-deal-card { display: flex; flex-direction: column; }
+.sg-deal-body { flex: 1; display: flex; flex-direction: column; }
+.sg-deal-body h3 { min-height: 2.6em; }
+.sg-deal-title { display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; width: 100%;
+  text-align: left; line-height: 1.3; }
+.sg-deal-vendor { min-height: 1.35em; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-deal-distance { margin: 0; min-height: 1.35em; line-height: 1.35;
+  font-size: 12.5px; font-weight: 700; color: var(--sg-brand);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-price-row { flex-wrap: nowrap; min-height: 1.35em; align-items: baseline;
+  overflow: hidden; white-space: nowrap; }
+.sg-deal-meta { min-height: 2.8em; line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.sg-deal-body .sg-btn-grab { margin-top: auto; }
+@media (max-width: 760px) {
+  .sg-deal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sg-deal-body h3 { min-height: 2.7em; }
+  .sg-deal-vendor, .sg-deal-distance { font-size: 12px; }
+  .sg-deal-meta { min-height: 2.8em; }
+  /* Grab stays pinned to the card bottom (was margin-top:8px, which
+     floated buttons at different heights in the same row). */
+  .sg-deal-body .sg-btn-grab { margin-top: auto; }
+  .sg-deal-rail { align-items: stretch; }
+}
