@@ -80,9 +80,9 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   manual verify/reject, activates 30/365 days, notify + audit
 - Plus enforced in claims: member-only deals 403 `plus_required` for
   non-members; member price applied for active members
-- 👤 `GET /rewards/me` — points, scratch enabled/odds/terms, wheel entries,
-  Weekly/Monthly Drop cards (`drops.weekly|monthly`: enabled/title/prize/live
-  draw + my entries), open draw, Plus
+- 👤 `GET /rewards/me` — visible Lucky Wheel + scratch/Weekly/Monthly cards,
+  points balance/summary/rules and latest 50-entry points ledger
+  (earn/redeem/return, balance after each entry), open draw, Plus
 - 👤 `POST /rewards/scratch` — once/day Asia/Kathmandu; Nexus-configured
   odds/prizes, daily points budget guard, draw-entry cap; 409 if played/paused
 - 👤 `POST /rewards/draw/enter` {drawId?} — enter a specific Weekly/Monthly/
@@ -94,7 +94,9 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   {cadence weekly|monthly|special,...} · `PATCH /nexus/draws/:id`
   (close/reopen, fulfilment) · `POST /nexus/draws/:id/draw-winner`
 - ⚠️ Rewards tables need `database/migrations/001-rewards.sql`; Weekly/Monthly
-  cadence + cashback removal need `019-profile-rewards-cleanup.sql` before deploy
+  cadence + cashback removal need `019-profile-rewards-cleanup.sql`, and
+  points-ledger/support-cleanup columns need
+  `020-wheel-points-support-voice.sql` before deploy
 - 👤 `POST /payments` — submit transaction ID (planned, token/prepay)
 - 👤 `POST /plus/promo` — promo/trial codes (planned)
 - 👤 `GET /alerts` · `POST /alerts` — keyword/category/vendor/price-watch
@@ -110,9 +112,14 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 ## Chatbot / support — LIVE (rule-based live guide, no AI model yet)
 - 🌐/👤 `POST /chat` {message} — English + Roman Nepali rules grounded in
   live deals (cheapest/ending/keyword search), signed-in wallet/Plus/rewards;
-  returns deal cards; never invents deals/prices/prizes
-- 🌐/👤 `POST /chat/escalate` {message, transcript} — support ticket
-  (source=chatbot) + Nexus notification
+  returns deal cards + `resolved/needsHuman/suggestedAction`; never invents
+  deals/prices/prizes. Browser voice (Web Speech recognition/synthesis) is
+  client-side; SaveGara receives only the text question.
+- 🌐/👤 `POST /chat/escalate` {message, transcript, attemptedResolution,
+  stillNeedsHuman, claimCode?, contactPhone?, contactEmail?} — resolve-first
+  ticket gate: vague/generic/link-spam/gibberish returns 422 and creates NO
+  ticket; duplicates return the existing ticket; max 3 open chatbot tickets
+  per customer/vendor/contact in 24h; guests need phone/email for reply
 
 ## Vendor auth + onboarding
 - 🌐 `POST /vendor/auth/signup` — business, owner, email/mobile, password,
@@ -197,6 +204,9 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🛡 `GET /nexus/customers?q=&segment=&plus=&verified=&activity=&status=&sort=&page=` —
   server-side filters, one page, segment/exception summary (10,000+ safe)
 - 🛡 `POST /nexus/customers/:id/status` {status, reason}
+- 🛡 `GET /nexus/customers/:id/points?type=&reason=&from=&to=&q=&page=` —
+  per-customer balance, lifetime earned/redeemed/returned, by-reason totals
+  and filtered/paginated ledger with balance-after audit
 - 🛡 `GET /nexus/payments` · `POST /nexus/payments/:id/verify|reject`
 - 🛡 `GET /nexus/payouts` · `POST /nexus/payouts/:id/mark-paid|refund`
 - 🛡 `GET /nexus/trust` — duplicate/no-show/fraud flags, guarantee cases
@@ -204,7 +214,11 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🛡 `GET /nexus/support?view=&q=&category=&priority=&assignee=&page=` —
   assigned SLA queue + guarantee/community/review/deal-report queues
 - 🛡 `PATCH /nexus/support/:id` — assign/priority/category, public reply,
-  internal note, resolve/close with resolution
+  internal note, resolve/close with resolution; list includes contact
+  phone/email + spam score/flags for phone/WhatsApp follow-up
+- 🛡 `POST /nexus/support/:id/resolve-delete` {reason?} ·
+  `POST /nexus/support/resolve-delete-bulk` {ids, reason?} — one-click
+  resolve + soft-delete from every queue/count, requester notified, audited
 - 🛡 `PATCH /nexus/guarantee/:id` · `POST /nexus/guarantee/:id/resolve`
 - 🛡 `POST /nexus/community/:id/moderate` · `/nexus/reviews/:id/moderate` ·
   `/nexus/deal-reports/:id/resolve`
