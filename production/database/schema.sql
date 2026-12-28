@@ -562,7 +562,7 @@ CREATE TABLE points_ledger (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users(id),
   delta       INTEGER NOT NULL,
-  reason      TEXT NOT NULL,              -- scratch_win, referral, cashback...
+  reason      TEXT NOT NULL,              -- scratch_win, referral...
   entity_kind TEXT,
   entity_id   TEXT,
   created_at  TEXT NOT NULL
@@ -596,8 +596,10 @@ CREATE TABLE lucky_draws (
   max_entries_per_user INTEGER,
   fulfilment_status TEXT NOT NULL DEFAULT 'not_started',
   fulfilment_note TEXT, fulfilled_at TEXT,
+  cadence TEXT NOT NULL DEFAULT 'special' CHECK (cadence IN ('weekly','monthly','special')),
   created_at  TEXT NOT NULL
 );
+CREATE INDEX idx_draws_cadence_status ON lucky_draws(cadence, status, ends_at);
 CREATE INDEX idx_draws_status_ends ON lucky_draws(status, ends_at, created_at);
 CREATE INDEX idx_scratch_date ON scratch_plays(play_date, prize_kind);
 
@@ -634,7 +636,7 @@ CREATE TABLE IF NOT EXISTS claim_deliveries (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_claim_deliveries_status ON claim_deliveries(status, created_at);
--- SaveGara migration 003: saved deals, alerts, community, bill cashback.
+-- SaveGara migration 003: saved deals, alerts, community. Bill cashback retired in 019.
 -- Run ONCE in D1 Studio, Run all in sequence. Safe to re-run.
 CREATE TABLE IF NOT EXISTS saved_deals (
   user_id TEXT NOT NULL REFERENCES users(id), deal_id TEXT NOT NULL REFERENCES deals(id),
@@ -671,16 +673,6 @@ CREATE TABLE IF NOT EXISTS deal_reports (
   created_at TEXT NOT NULL
 );
 CREATE INDEX idx_deal_reports_queue ON deal_reports(status, assigned_to, created_at);
-CREATE TABLE IF NOT EXISTS bill_cashback_claims (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
-  vendor_id TEXT NOT NULL REFERENCES vendors(id), bill_ref TEXT NOT NULL,
-  bill_amount_paisa INTEGER NOT NULL, photo_url TEXT,
-  points_awarded INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
-  reviewed_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-  UNIQUE (vendor_id, bill_ref)
-);
-CREATE INDEX IF NOT EXISTS idx_bill_cashback_vendor ON bill_cashback_claims(vendor_id, status);
 -- SaveGara migration 004: Nexus CRM + takeover audit sessions.
 -- Run ONCE in D1 Studio, Run all in sequence. Safe to re-run.
 CREATE TABLE IF NOT EXISTS vendor_crm (
