@@ -83,7 +83,7 @@ export function ScratchCard({ prizeLabel, onRevealed }: { prizeLabel: string; on
   }
   return (
     <div className="sg-scratch-wrap">
-      <div className={`sg-scratch-prize ${revealed ? "revealed" : ""}`} aria-live="polite">
+      <div className={`sg-scratch-prize ${revealed ? "revealed" : ""}`} aria-live={revealed ? "polite" : "off"} aria-hidden={!revealed}>
         <span className="sg-scratch-emoji">🎉</span>
         <strong>{prizeLabel}</strong>
         <span>{revealed ? "Added to your Rewards ✓" : "Keep scratching…"}</span>
@@ -104,10 +104,10 @@ export function ScratchCard({ prizeLabel, onRevealed }: { prizeLabel: string; on
 }
 
 const WHEEL = [
-  { label: "Entry ✓", color: "#5A4E96" }, { label: "Plus", color: "#B8AED8" },
-  { label: "Points", color: "#332C5C" }, { label: "Spa", color: "#443B78" },
-  { label: "Entry ✓", color: "#7A6FB0" }, { label: "Dental", color: "#5A4E96" },
-  { label: "Food", color: "#B8AED8" }, { label: "Entry ✓", color: "#5A4E96" },
+  { label: "Entry ✓", color: "#5A4E96" }, { label: "Save", color: "#B8AED8" },
+  { label: "Draw", color: "#332C5C" }, { label: "Entry ✓", color: "#443B78" },
+  { label: "Save", color: "#7A6FB0" }, { label: "Draw", color: "#5A4E96" },
+  { label: "Entry ✓", color: "#B8AED8" }, { label: "Save", color: "#5A4E96" },
 ];
 
 /** Lucky-draw wheel: spins with easing and lands on an "Entry ✓" segment.
@@ -116,7 +116,7 @@ const WHEEL = [
 export function LuckyWheel({ spinning, done }: { spinning: boolean; done: boolean }) {
   const [rotation, setRotation] = useState(0);
   useEffect(() => {
-    if (spinning) setRotation((r) => r + 1440 + Math.floor(Math.random() * 3) * 45);
+    if (spinning) setRotation((r) => r + 1440);
   }, [spinning]);
   const seg = 360 / WHEEL.length;
   return (

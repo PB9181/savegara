@@ -45,6 +45,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [radiusKm, setRadiusKm] = useState(8.05);
   const [openCluster, setOpenCluster] = useState<string | null>(null);
   const mapRef = useRef<HTMLDivElement>(null);
+  const searchSeq = useRef(0);
   const [mapSize, setMapSize] = useState({ width: 1000, height: 320 });
   useEffect(() => {
     const el = mapRef.current;
@@ -68,12 +69,14 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   }, [radiusState, preset, coords, showUnlocated]);
 
   const search = async (useCoords: { lat: number; lng: number } | null, presetId: string) => {
+    const seq = ++searchSeq.current;
     setBusy(true); setMsg("");
     const { value: r, unit: rUnit } = effectiveRadius(radiusState);
     try {
       const result = await fetchNearby(useCoords
         ? { ...useCoords, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
         : { preset: presetId, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
+      if (searchSeq.current !== seq) return;
       setDeals(result.deals); setCentre(result.centre ?? (useCoords ? { ...useCoords } : null));
       setRadiusKm(result.radiusKm); setOpenCluster(null);
       setUnlocated(result.unlocatedLiveDeals);
@@ -85,8 +88,10 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
         : `No deals with a map pin within ${r} ${rUnit === "mi" ? "miles" : "km"} of ${where} — widen the radius or pick another area.`);
       if (!result.deals.length) setMsg("");
     } catch (e) {
-      setDeals([]); setMsg(e instanceof Error ? e.message : "Nearby search failed.");
-    } finally { setBusy(false); }
+      if (searchSeq.current === seq) {
+        setDeals([]); setMsg(e instanceof Error ? e.message : "Nearby search failed.");
+      }
+    } finally { if (searchSeq.current === seq) setBusy(false); }
   };
 
   const useGps = () => {

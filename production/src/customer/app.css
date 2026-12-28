@@ -1632,3 +1632,22 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-hero .sg-search { padding-left: 10px; }
   .sg-hero .sg-search button { padding-inline: 11px; }
 }
+
+/* Platform overhaul: customer consistency/accessibility layer. */
+.sg-btn-primary,.sg-btn-ghost,.sg-chip,.sg-cat-chip,.sg-filter-toggle{min-height:44px}
+.sg-form input,.sg-form select,.sg-form textarea,.sg-search input{font-size:16px}
+.sg-error{color:var(--sg-danger)}
+.sg-ok{color:var(--sg-success)}
+img,video,iframe{max-width:100%}
+@media(max-width:430px){
+  .sg-btn-primary,.sg-btn-ghost{padding-inline:14px}
+  .sg-deal-grid{gap:10px}
+}
+.sg-member-price{margin:2px 0 0;color:var(--sg-brand);font-weight:700;font-size:13px}
+.sg-btn-grab:disabled{opacity:.55;cursor:not-allowed}
+/* Tablet/small-laptop nav: never a dead zone between bottom and main nav. */
+@media(min-width:961px) and (max-width:1180px){
+  .sg-main-nav{display:flex!important;gap:0}
+  .sg-main-nav button{padding-inline:8px;font-size:14px}
+  .sg-header-links .sg-vendor-cta{display:none}
+}

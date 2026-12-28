@@ -1,3 +1,4 @@
+import "./app.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
@@ -39,7 +40,7 @@ import {
 } from "../shared/api";
 import { Community, DealReviews, MyExtras, ReviewClaim } from "./Extras";
 import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
-import { apiDelete, apiPost } from "../shared/api";
+import { apiDelete, apiGet, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
@@ -80,11 +81,14 @@ function ScrollRail({ className, ariaLabel, children }: {
     const el = ref.current;
     if (!el) return;
     const progress = railProgress(el.scrollLeft, el.clientWidth, el.scrollWidth);
-    setPos({
+    const next = {
       canLeft: el.scrollLeft > 4,
       canRight: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
       ...progress,
-    });
+    };
+    setPos((prev) => prev.canLeft === next.canLeft && prev.canRight === next.canRight &&
+      prev.thumbWidthPct === next.thumbWidthPct && prev.thumbLeftPct === next.thumbLeftPct &&
+      prev.scrollable === next.scrollable ? prev : next);
   }, []);
   useEffect(() => {
     update();
@@ -94,7 +98,7 @@ function ScrollRail({ className, ariaLabel, children }: {
     if (el && ro) { ro.observe(el); [...el.children].forEach((c) => ro.observe(c)); }
     window.addEventListener("resize", update);
     return () => { ro?.disconnect(); window.removeEventListener("resize", update); };
-  });
+  }, [update, children]);
   const nudge = (dir: 1 | -1) => {
     const el = ref.current;
     if (!el) return;
@@ -191,7 +195,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   }, [search]);
   const [category, setCategory] = useState(() => {
     const slug = new URLSearchParams(window.location.search).get("category") ?? "all";
-    const parts = slug.split(",").filter((x) => CATEGORIES.some((c) => c.slug === x));
+    const parts = slug.split(",").map((x) => x.trim().toLowerCase())
+      .filter((x) => /^[a-z0-9][a-z0-9-]{0,60}$/.test(x));
     return parts.length ? parts.join(",") : "all";
   });
   const [sort, setSort] = useState<(typeof QUICK_FILTERS)[number]["id"]>(() => {
@@ -209,9 +214,23 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   const [bookableOnly, setBookableOnly] = useState(false);
   const [endingHours, setEndingHours] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [dealLimit, setDealLimit] = useState(50);
+  const [debouncedArea, setDebouncedArea] = useState("");
+  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState("");
+  const [debouncedMinDiscount, setDebouncedMinDiscount] = useState("");
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedArea(area); setDebouncedMaxPrice(maxPrice); setDebouncedMinDiscount(minDiscount);
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [area, maxPrice, minDiscount]);
+  useEffect(() => { setDealLimit(50); },
+    [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea,
+     debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating]);
   const [result, setResult] = useState<DealsResult | null>(null);
   const [selected, setSelected] = useState<Deal | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
+  const pendingSaveRef = useRef<string | null>(null);
   const [user, setUser] = useState<Customer | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [showVerify, setShowVerify] = useState(false);
@@ -249,6 +268,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     if (debouncedSearch) q.set("search", debouncedSearch);
     if (sort !== "trending") q.set("sort", sort);
     if (selectedId) q.set("deal", selectedId);
+    const ref = new URLSearchParams(window.location.search).get("ref");
+    if (ref) q.set("ref", ref);
     const url = q.toString() ? `/?${q.toString()}` : "/";
     if (urlSyncSkip.current) { urlSyncSkip.current = false; return; }
     if (url === window.location.pathname + window.location.search) return;
@@ -264,7 +285,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
       setTab((["home","deals","categories","rewards","wallet","profile"] as Tab[])
         .includes(t as Tab) ? t as Tab : "home");
       if (t === "nearby") { goNearby(); return; }
-      setCategory(q.get("category") ?? "all");
+      setCategory((q.get("category") ?? "all").split(",").map((x) => x.trim().toLowerCase())
+        .filter((x) => /^[a-z0-9][a-z0-9-]{0,60}$/.test(x)).join(",") || "all");
       setSearch(q.get("search") ?? ""); setDebouncedSearch(q.get("search") ?? "");
       const sq = q.get("sort");
       setSort(QUICK_FILTERS.some((f) => f.id === sq)
@@ -281,16 +303,17 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   useEffect(() => {
     let live = true;
     setSearching(true);
-    fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: area || undefined,
-      maxPricePaisa: maxPrice ? Math.round(parseFloat(maxPrice) * 100) : undefined,
-      minDiscountPct: minDiscount ? parseFloat(minDiscount) : undefined,
+    fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: debouncedArea || undefined,
+      maxPricePaisa: debouncedMaxPrice ? Math.round(parseFloat(debouncedMaxPrice) * 100) : undefined,
+      minDiscountPct: debouncedMinDiscount ? parseFloat(debouncedMinDiscount) : undefined,
+      limit: dealLimit,
       paymentMode: paymentMode || undefined, bookableOnly,
       minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) { setResult(r); setSearching(false); }
     });
     return () => { live = false; };
-  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, area, maxPrice, minDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey]);
+  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealLimit]);
 
   useEffect(() => {
     fetchMe()
@@ -312,6 +335,20 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   useEffect(() => {
     if (user && tab === "wallet") void loadClaims();
   }, [user, tab, loadClaims, refreshKey]);
+  useEffect(() => {
+    if (!user) { setSaved(new Set()); return; }
+    let live = true;
+    apiGet<any>("/saved").then(async (d) => {
+      const ids = new Set<string>((d.saved ?? []).map((x: any) => x.id));
+      const pending = pendingSaveRef.current;
+      if (pending && !ids.has(pending)) {
+        try { await apiPost(`/saved/${pending}`, {}); ids.add(pending); } catch { /* honest rollback below */ }
+      }
+      pendingSaveRef.current = null;
+      if (live) setSaved(ids);
+    }).catch(() => { if (live) setSaved(new Set()); });
+    return () => { live = false; };
+  }, [user?.id]);
 
   const deals = useMemo(() => result?.deals ?? [], [result]);
   const [apiCats, setApiCats] = useState<ApiCategory[]>([]);
@@ -326,11 +363,13 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     fetchRecommendations().then(setRecommended).catch(() => {});
   }, [tab, refreshKey, user]);
 
+  const openDealSeq = useRef(0);
   const openDeal = async (deal: Deal) => {
+    const seq = ++openDealSeq.current;
     setSelected(deal);
     try {
-      // Detail carries bookable slots/branches the list does not.
-      setSelected(await fetchDealDetail(deal.id));
+      const detail = await fetchDealDetail(deal.id);
+      if (openDealSeq.current === seq) setSelected(detail);
     } catch {
       /* keep list version; claim errors will surface honestly */
     }
@@ -341,10 +380,12 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     if (id) fetchDealDetail(id).then(setSelected).catch(() => {});
   }, []);
   const toggleSave = (deal: Deal) => {
+    if (!user) { pendingSaveRef.current = deal.id; setTab("profile"); return; }
     const was = saved.has(deal.id);
     setSaved((prev) => { const next = new Set(prev); was ? next.delete(deal.id) : next.add(deal.id); return next; });
-    if (user) void (was ? apiDelete(`/saved/${deal.id}`) : apiPost(`/saved/${deal.id}`, {})).catch(() => {});
-    else setTab("profile");
+    void (was ? apiDelete(`/saved/${deal.id}`) : apiPost(`/saved/${deal.id}`, {})).catch(() => {
+      setSaved((prev) => { const next = new Set(prev); was ? next.add(deal.id) : next.delete(deal.id); return next; });
+    });
   };
   const onClaimed = () => {
     setRefreshKey((k) => k + 1);
@@ -366,6 +407,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     setPaymentMode("");
     setBookableOnly(false);
     setEndingHours("");
+    setMinRating("");
     setSelected(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -449,11 +491,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
       {site?.comingSoon && ownerPreview && (
         <p className="sg-banner" role="status">👁 Owner preview — Coming Soon is ON for visitors. Turn it off in Nexus → Dev/QA to open claims.</p>
       )}
-      {result?.source === "empty-fallback" && (
-        <p className="sg-banner" role="status">
-          First deals are being listed now — Kathmandu Valley first. No
-          subscription needed for normal deals; Plus is only for early/member
-          deals.
+      {result?.source === "error" && (
+        <p className="sg-banner" role="alert">
+          Could not load live deals — check your connection.{" "}
+          <button type="button" className="sg-btn-ghost" onClick={() => setRefreshKey((k) => k + 1)}>Retry</button>
         </p>
       )}
 
@@ -476,7 +517,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 {search && <button type="button" onClick={() => { setSearch(""); setDebouncedSearch(""); }}>Clear</button>}
               </label>
               {search.trim() && <p className="sg-search-live" role="status" aria-live="polite">
-                {searchPending ? "Searching live…" : `${deals.length} matching deal${deals.length === 1 ? "" : "s"} for “${debouncedSearch}”`}
+                {searchPending ? "Searching live…" : `${result?.totalMatching ?? deals.length} matching deal${(result?.totalMatching ?? deals.length) === 1 ? "" : "s"} for “${debouncedSearch}”`}
               </p>}
             </section>
           )}
@@ -502,7 +543,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 </label>
                 {search.trim() && <p className="sg-search-live" role="status" aria-live="polite">
                   <span>{searchPending ? "Searching live…"
-                    : `${deals.length} matching deal${deals.length === 1 ? "" : "s"} for “${debouncedSearch}”`}</span>
+                    : `${result?.totalMatching ?? deals.length} matching deal${(result?.totalMatching ?? deals.length) === 1 ? "" : "s"} for “${debouncedSearch}”`}</span>
                   <button type="button" onClick={commitSearch}>{t("search.viewResults")}</button>
                   <button type="button" onClick={() => { setSearch(""); setDebouncedSearch(""); }}>Clear</button>
                 </p>}
@@ -694,7 +735,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                     ? `${category.split(",").map((x) => CATEGORIES.find((c) => c.slug === x)?.label ?? x).join(" & ")} deals`
                     : t("home.todaysBestTitle")}</h2>
                 <p className="sg-section-sub sg-deals-sub"><span>{result === null ? "Loading live deals…"
-                  : `${deals.length} live offer${deals.length === 1 ? "" : "s"} · prices include the saving, shown before you grab`}</span>
+                  : `${result.totalMatching ?? deals.length} live offer${(result.totalMatching ?? deals.length) === 1 ? "" : "s"} · prices include the saving, shown before you grab`}</span>
                   {category !== "all" && <button className="sg-btn-ghost" onClick={() => setCategory("all")}>Clear category</button>}</p>
               </div>
               {tab === "home" && (
@@ -736,6 +777,12 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   />
                 ))}
               </div>
+              {(result.totalMatching ?? 0) > deals.length && tab !== "home" && (
+                <p className="sg-see-all"><button type="button" className="sg-view-all"
+                  onClick={() => setDealLimit((n) => n + 50)}>
+                  Load more deals ({deals.length} of {result.totalMatching})
+                </button></p>
+              )}
               {tab === "home" && !filtersActive && homeGrid.hiddenCount > 0 && (
                 <p className="sg-see-all"><button type="button" className="sg-view-all"
                   onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setTab("deals"); }}>
@@ -870,12 +917,14 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                     <h3>{cl.dealTitle}</h3>
                     <p className="sg-muted">
                       {cl.vendorName ? `${cl.vendorName} · ` : ""}
-                      {cl.stageLabel ?? (cl.status === "issued" ? "Accepted — you're entitled ✓" : cl.status === "pending_acceptance" ? "Waiting vendor acceptance" : cl.status)}
+                      {cl.stageLabel ?? (cl.status === "issued" ? "Accepted — you're entitled ✓" : cl.status === "pending_acceptance" ? "Waiting vendor acceptance" : cl.status.replaceAll("_", " "))}
                       {cl.slot ? ` · ${cl.slot.date} ${cl.slot.startsAt}` : ""}
                       {cl.expiresAt ? <> · <Countdown expiresAt={cl.expiresAt} /></> : ""}
                     </p>
-                    <QrCode value={`SAVEGARA:${cl.claimCode}`} label={`Show QR or code ${cl.claimCode} at venue`} />
-                    <p className="sg-claim-code">{cl.claimCode}</p>
+                    {["issued", "pending_acceptance", "checked_in"].includes(cl.status) && <>
+                      <QrCode value={`SAVEGARA:${cl.claimCode}`} label={`Show QR or code ${cl.claimCode} at venue`} />
+                      <p className="sg-claim-code">{cl.claimCode}</p>
+                    </>}
                     <p>
                       {cl.paymentMode === "pay_at_venue"
                         ? `Pay ${formatNpr(cl.balanceDuePaisa)} at the venue`
@@ -919,7 +968,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                     <button className="sg-btn-ghost" aria-expanded={showVerify}
                       onClick={() => setShowVerify((v) => !v)}>📱 {t("profile.verifyMobile")}</button>)}
                   <button className="sg-btn-ghost"
-                    onClick={async () => { await customerLogout(); setUser(null); setClaims(null); }}>
+                    onClick={async () => { await customerLogout(); setUser(null); setClaims(null); setSaved(new Set()); pendingSaveRef.current = null; }}>
                     {t("profile.signOut")}</button>
                 </div>
                 {showVerify && !user.mobileVerified &&
@@ -1006,7 +1055,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
       </footer>
 
       {selected && !comingSoonGate && (
-        <DealDetail
+        <DealDetail key={selected.id}
           deal={selected}
           user={user}
           onUser={setUser}
@@ -1097,15 +1146,15 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
   };
 
   return (
-    <div className="sg-form">
-      <div className="sg-row" role="tablist" aria-label="Account">
-        <button className={mode === "login" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("login")}>
+    <form className="sg-form" onSubmit={(e) => { e.preventDefault(); if (mode !== "forgot") void submit(); }}>
+      <div className="sg-row" role="group" aria-label="Account">
+        <button type="button" aria-pressed={mode === "login"} className={mode === "login" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("login")}>
           {t("auth.signInTitle")}
         </button>
-        <button className={mode === "signup" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("signup")}>
+        <button type="button" aria-pressed={mode === "signup"} className={mode === "signup" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("signup")}>
           {t("auth.createTitle")}
         </button>
-        <button className={mode === "forgot" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("forgot")}>
+        <button type="button" aria-pressed={mode === "forgot"} className={mode === "forgot" ? "sg-chip active" : "sg-chip"} onClick={() => setMode("forgot")}>
           {t("auth.forgot")}
         </button>
       </div>
@@ -1200,11 +1249,11 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
         </label>
       )}
       {error && <p className="sg-error" role="alert">{error}</p>}
-      <button className="sg-btn-grab" disabled={busy} onClick={() => void submit()}>
+      <button type="submit" className="sg-btn-grab" disabled={busy}>
         {busy ? "Please wait…" : mode === "signup" ? "Create account & continue" : "Sign in & continue"}
       </button>
       </>)}
-    </div>
+    </form>
   );
 }
 
@@ -1479,6 +1528,27 @@ function DealDetail({
   onOpenDeal: (d: Deal) => void;
 }) {
   const t = useText();
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    sheetRef.current?.querySelector<HTMLElement>(".sg-sheet-close")?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { onClose(); return; }
+      if (e.key !== "Tab" || !sheetRef.current) return;
+      const focusable = [...sheetRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])')]
+        .filter((el) => el.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow; previous?.focus?.(); };
+  }, [onClose]);
   const [slotId, setSlotId] = useState<string | null>(null);
   const [step, setStep] = useState<"detail" | "auth" | "otp" | "done">("detail");
   const [busy, setBusy] = useState(false);
@@ -1563,7 +1633,8 @@ function DealDetail({
     void doClaim();
   };
 
-  const grabLabel = busy
+  const ended = deal.quantityLeft <= 0 || (!!deal.expiresAt && Date.parse(deal.expiresAt) <= Date.now());
+  const grabLabel = ended ? (deal.quantityLeft <= 0 ? "Sold out" : "This deal has ended") : busy
     ? "Claiming…"
     : !user
       ? "Grab deal — create free account"
@@ -1572,8 +1643,8 @@ function DealDetail({
         : "Grab deal — get my code";
 
   return (
-    <div className="sg-sheet-backdrop" role="dialog" aria-modal="true" aria-label={deal.title}>
-      <div className="sg-sheet sg-sheet-wide">
+    <div className="sg-sheet-backdrop" role="dialog" aria-modal="true" aria-label={deal.title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="sg-sheet sg-sheet-wide" ref={sheetRef}>
         <button className="sg-sheet-close" onClick={onClose} aria-label="Close">✕</button>
         <p className="sg-breadcrumb">
           <button onClick={onClose}>Deals</button> ›{" "}
@@ -1637,8 +1708,10 @@ function DealDetail({
             <p className="sg-price-row">
               <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
               <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
-              <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>
+              {discountPct(deal) > 0 && <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>}
             </p>
+            {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus member price {formatNpr(deal.memberPricePaisa)}</p> : null}
+            {deal.earlyAccess ? <p className="sg-member-price">⭐ Plus early access</p> : null}
             {deal.priceProof?.status === "verified" && <p><span className="sg-off-badge inline">✓ Price proof verified by SaveGara</span></p>}
             {deal.priceProof?.status === "attested" && <p className="sg-muted">Normal price attested by vendor{deal.priceProof.source ? ` (${deal.priceProof.source.replace("_", " ")})` : ""} — SaveGara verification pending.</p>}
             <p className="sg-deal-meta">
@@ -1756,7 +1829,7 @@ function DealDetail({
                   </label>
                 )}
                 {error && <p className="sg-error" role="alert">{error}</p>}
-                <button className="sg-btn-grab sg-buy-cta" disabled={busy} onClick={() => grab(user)}>
+                <button className="sg-btn-grab sg-buy-cta" disabled={busy || ended} onClick={() => grab(user)}>
                   {grabLabel}
                 </button>
                 <button className="sg-btn-ghost" onClick={() => onToggleSave(deal)}>
@@ -1771,8 +1844,8 @@ function DealDetail({
           <div className="sg-mobile-buybar">
             <div><strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
               <s>{formatNpr(deal.normalPricePaisa)}</s>
-              <small>{discountPct(deal)}% off · {deal.quantityLeft} left</small></div>
-            <button className="sg-btn-grab" disabled={busy} onClick={() => grab(user)}>{t("deal.grab")}</button>
+              <small>{discountPct(deal) > 0 ? `${discountPct(deal)}% off · ` : ""}{deal.quantityLeft} left</small></div>
+            <button className="sg-btn-grab" disabled={busy || ended} onClick={() => grab(user)}>{ended ? "Sold out" : t("deal.grab")}</button>
           </div>
         )}
       </div>
@@ -1982,13 +2055,22 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
           : <details className="sg-plus-pay"><summary>{t("plus.join")}</summary>
               <div className="sg-form">
                 {plans?.payment.note && <p className="sg-muted">{plans.payment.note}</p>}
+                {plans?.payment.detailsPublished && plans.payment.details ? (() => {
+                  const d = plans.payment.details as Record<string, string | undefined>;
+                  const rows = [["eSewa", d.esewa], ["Khalti", d.khalti], ["FonePay", d.fonepay],
+                    ["Bank", [d.bankName, d.accountName, d.accountNumber].filter(Boolean).join(" · ")]]
+                    .filter(([, v]) => v);
+                  return <div className="sg-banner">{rows.map(([k, v]) =>
+                    <p key={k} style={{ margin: "4px 0" }}><strong>{k}:</strong> {v}</p>)}
+                    {d.instructions && <p style={{ margin: "4px 0" }}>{d.instructions}</p>}</div>;
+                })() : <p className="sg-banner">Payment details are not published yet — do not pay anyone yet.</p>}
                 <label>Paid with<select value={provider} onChange={(e) => setProvider(e.target.value)}>
                   <option value="esewa">eSewa</option><option value="khalti">Khalti</option>
                   <option value="fonepay">FonePay QR</option><option value="bank">Bank transfer</option>
                 </select></label>
                 <label>Transaction ID<input value={txn} onChange={(e) => setTxn(e.target.value)}
                   placeholder="e.g. 000ABC123" /></label>
-                <button className="sg-btn-grab" disabled={busy === "plus" || txn.trim().length < 4}
+                <button className="sg-btn-grab" disabled={busy === "plus" || txn.trim().length < 4 || !plans?.payment.detailsPublished}
                   onClick={() => void act("plus", async () =>
                     (await subscribePlus(plan, provider, txn.trim())).message)}>
                   {busy === "plus" ? "Submitting…" : "Submit payment"}</button>
@@ -2022,6 +2104,10 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
   const [msgs, setMsgs] = useState<ChatMsg[]>([
     { from: "bot", text: t("chat.greeting") },
   ]);
+  const greeting = t("chat.greeting");
+  useEffect(() => {
+    setMsgs((m) => m.length === 1 && m[0].from === "bot" ? [{ from: "bot", text: greeting }] : m);
+  }, [greeting]);
   const [quick, setQuick] = useState<string[]>(["Cheapest deals", "Sasto deal chha?", "How do I claim?", "SaveGara Plus kati?"]);
   const [lastIssue, setLastIssue] = useState("");
   // Only shown when Ask genuinely cannot solve it: email / call / ticket.

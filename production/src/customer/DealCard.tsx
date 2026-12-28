@@ -2,12 +2,23 @@ import { useEffect, useState } from "react";
 import { discountPct, formatNpr, type Deal } from "../shared/api";
 import { useText } from "../shared/SiteText";
 
+// One shared ticker for every countdown on the page (was one interval per
+// card). Pauses while the tab is hidden.
+const tickerListeners = new Set<(now: number) => void>();
+let ticker: number | undefined;
+function subscribeTicker(fn: (now: number) => void) {
+  tickerListeners.add(fn);
+  if (ticker === undefined) ticker = window.setInterval(() => {
+    if (!document.hidden) tickerListeners.forEach((f) => f(Date.now()));
+  }, 1000);
+  return () => {
+    tickerListeners.delete(fn);
+    if (!tickerListeners.size && ticker !== undefined) { clearInterval(ticker); ticker = undefined; }
+  };
+}
 export function Countdown({ expiresAt }: { expiresAt?: string }) {
   const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  useEffect(() => subscribeTicker(setNow), []);
   if (!expiresAt) return null;
   const ms = Date.parse(expiresAt) - now;
   if (ms <= 0) return <span>Expired</span>;
@@ -33,11 +44,12 @@ export function DealCard({
 }) {
   const t = useText();
   const pct = discountPct(deal);
+  const ended = deal.quantityLeft <= 0 || (!!deal.expiresAt && Date.parse(deal.expiresAt) <= Date.now());
   return (
     <article className="sg-deal-card">
       <div className="sg-deal-media">
         <button type="button" className="sg-deal-media-open" onClick={onOpen}
-          aria-label={`Open deal: ${deal.title}`}>
+          aria-label={`Open deal: ${deal.title}`} tabIndex={-1} aria-hidden="true">
           {(deal.photoUrl || deal.imageUrl) ? (
             <img src={deal.photoUrl || deal.imageUrl} alt="" loading="lazy" width={640} height={480} decoding="async" />
           ) : (
@@ -49,7 +61,7 @@ export function DealCard({
           <button
             className="sg-save-btn"
             onClick={onToggleSave}
-            aria-label={saved ? "Remove from saved" : "Save deal"}
+            aria-label={saved ? "Remove from saved" : "Save deal"} aria-pressed={!!saved}
           >
             {saved ? "♥" : "♡"}
           </button>
@@ -69,6 +81,8 @@ export function DealCard({
           <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
           <strong>{formatNpr(deal.dealPricePaisa)}</strong>
         </p>
+        {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus {formatNpr(deal.memberPricePaisa)}</p> : null}
+        {deal.earlyAccess ? <p className="sg-member-price">⭐ Plus early access</p> : null}
         <p className="sg-deal-meta">
           <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{t("deal.left", { count: deal.quantityLeft })}</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
           {deal.paymentMode === "pay_at_venue"
@@ -77,7 +91,9 @@ export function DealCard({
               ? ` · ${t("deal.token")}`
               : ` · ${t("deal.fullPrepay")}`}
         </p>
-        <button className="sg-btn-grab" onClick={onOpen}>{t("deal.grab")}</button>
+        <button className="sg-btn-grab" onClick={onOpen} disabled={ended} aria-disabled={ended}>
+          {ended ? (deal.quantityLeft <= 0 ? "Sold out" : "Ended") : t("deal.grab")}
+        </button>
       </div>
     </article>
   );
