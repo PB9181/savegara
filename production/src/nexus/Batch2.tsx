@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, post, npr, when } from "../shared/portal-api";
+import { useText } from "../shared/SiteText";
 
 /** Vendors → Review (documents + price proof) and Money → Exports. */
 export function NexusReview() {
+  const t = useText();
   const [docs, setDocs] = useState<any[]>([]);
   const [proofs, setProofs] = useState<any[]>([]);
   const [msg, setMsg] = useState(""); const [error, setError] = useState("");
@@ -21,12 +23,28 @@ export function NexusReview() {
     catch (e: any) { setError(e.message); }
   }
 
+  const pendingDocs = docs.filter((d) => d.status !== "verified").length;
+  const pendingProofs = proofs.filter((p) => p.status !== "verified").length;
   return <>
     {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
-    <section className="pt-card"><h2>Vendor documents — review</h2>
-      <p className="pt-muted">What vendors were asked for: registration + PAN/VAT for most; sector licence only
-        where the trade needs one; citizenship only for unregistered individuals; bank proof only when the payout
-        name differs. Nothing is required just to create drafts — verify what they uploaded, reject with a reason.</p>
+    <section className="pt-card pt-review-guide"><h2>{t("nexus.reviewTitle")}</h2>
+      <p className="pt-muted"><strong>When is this used?</strong> Only when a vendor uploads a document
+        or submits price proof. If both queues are empty, do nothing here.</p>
+      <div className="pt-review-columns">
+        <article><h3>📄 Documents ({pendingDocs} to check)</h3>
+          <p>Check registration/PAN-VAT, sector licence where the trade needs one, citizenship only
+            for unregistered individuals, and bank proof only if payout name differs.</p>
+          <p className="pt-muted">Not needed to create drafts. Verify for trust, publishing readiness
+            and safe payouts; reject with a clear reason.</p></article>
+        <article><h3>🏷️ Price proof ({pendingProofs} to check)</h3>
+          <p>Check the normal/strikethrough price is really charged today using the vendor's menu,
+            price list, till, invoice, or the vendor's own website/social page
+            (never SaveGara).</p>
+          <p className="pt-muted">Verify before the customer price badge appears. Reject inflated
+            “was” prices.</p></article>
+      </div>
+    </section>
+    <section className="pt-card"><h2>Vendor documents</h2>
       {docs.length ? <div className="pt-list">{docs.map((d) => <article className="pt-item" key={d.id}>
         <div className="pt-flex"><strong>{d.vendorName} · {d.kind.replace("_", " ")}</strong>
           <span className={`pt-badge ${d.status === "verified" ? "" : "warn"}`}>{d.status}</span></div>
@@ -36,13 +54,9 @@ export function NexusReview() {
           {d.status !== "verified" && <button className="pt-btn" onClick={() => review(`/nexus/documents/${d.id}/review`, "verified", d.kind)}>Verify</button>}
           {d.status !== "rejected" && <button className="pt-btn-ghost" onClick={() => review(`/nexus/documents/${d.id}/review`, "rejected", d.kind)}>Reject</button>}
         </div>
-      </article>)}</div> : <p className="pt-empty">No vendor documents submitted yet.</p>}
+      </article>)}</div> : <p className="pt-empty">No documents waiting — no action needed.</p>}
     </section>
-    <section className="pt-card"><h2>Price proof — verify normal prices</h2>
-      <p className="pt-muted"><strong>Price proof</strong> = vendor's signed statement that the normal
-        (strikethrough) price is genuinely charged, with where it is shown (menu / price list / till /
-        their own website or social page / invoice). “Website” means the vendor's own page, never SaveGara.
-        Verify against that evidence before the customer-facing badge appears; reject inflated prices.</p>
+    <section className="pt-card"><h2>Price proof</h2>
       {proofs.length ? <div className="pt-list">{proofs.map((p) => <article className="pt-item" key={p.dealId}>
         <div className="pt-flex"><strong>{p.title}</strong>
           <span className={`pt-badge ${p.status === "verified" ? "" : "warn"}`}>{p.status}</span></div>
@@ -54,7 +68,7 @@ export function NexusReview() {
           {p.status !== "verified" && <button className="pt-btn" onClick={() => review(`/nexus/deals/${p.dealId}/price-proof/verify`, "verified", p.title)}>Verify price</button>}
           <button className="pt-btn-ghost" onClick={() => review(`/nexus/deals/${p.dealId}/price-proof/verify`, "rejected", p.title)}>Reject</button>
         </div>
-      </article>)}</div> : <p className="pt-empty">No price-proof attestations yet.</p>}
+      </article>)}</div> : <p className="pt-empty">No price proof waiting — no action needed.</p>}
     </section>
   </>;
 }

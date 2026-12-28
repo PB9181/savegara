@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, when } from "../shared/portal-api";
 import { ResetTokenIssuer } from "../shared/PasswordForms";
+import { SUPPORT_CATEGORY_OPTIONS } from "../shared/support-sections";
+import { useText } from "../shared/SiteText";
 
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
@@ -55,7 +57,7 @@ export function CompanyProfile() {
         {field("website", "Website")}
         {field("issuedBy", "Invoice issued by")}
       </div>
-      {check("vatRegistered", "VAT-registered — charge Nepal VAT 13% on invoices (off = PAN-only, no VAT)")}
+      {check("vatRegistered", "VAT-registered in Nepal — charge VAT 13% and issue TAX INVOICE (off = PAN-only: Nepal still has VAT, but SaveGara must not charge it)")}
       <h3>2 · Registered address (Nepal pin address)</h3>
       <div className="pt-filter-grid pt-filter-grid-3">
         {field("address", "Address *")}
@@ -110,6 +112,7 @@ export function CompanyProfile() {
 }
 
 export function Customers() {
+  const t = useText();
   const [q, setQ] = useState(""); const [segment, setSegment] = useState("");
   const [status, setStatus] = useState(""); const [plus, setPlus] = useState("");
   const [verified, setVerified] = useState(""); const [activity, setActivity] = useState("");
@@ -141,23 +144,25 @@ export function Customers() {
     try { await post(`/nexus/customers/${u.id}/status`, { status: next, reason });
       setMsg(`${u.name} ${next} ✓`); reload(); } catch (e: any) { setMsg(e.message); }
   }
-  return <section className="pt-card"><h2>Customers — exceptions, not journals</h2>
-    <p className="pt-muted">Segments calculate automatically from claims/Plus. Search and filters run
-      on the server and only one page loads — built for 10,000+ customers.</p>
+  return <section className="pt-card pt-customers"><h2>{t("nexus.customersTitle")}</h2>
+    <p className="pt-muted">Search first. Open a customer only for points, password help or blocking.</p>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
     {error && <p className="pt-error">{error}</p>}
-    {s && <div className="pt-grid">
-      {[["Total", s.total], ["Verified mobile", s.verified], ["Plus active", s.plusActive],
-        ["Plus pending", s.plusPending], ["Active 30d", s.active30],
-        ["Repeat no-show", s.repeatNoShow], ["Dormant points", s.dormantPoints], ["Blocked", s.blocked],
-        ["Points outstanding", s.pointsOutstanding ?? 0],
-        ["Points issued", s.pointsIssued ?? 0], ["Points redeemed", s.pointsRedeemed ?? 0],
-        ["Points liability", npr(s.pointsLiabilityPaisa ?? 0)]]
-        .map(([k, v]: any) => <div className="pt-kpi" key={k}><b>{v}</b><span>{k}</span></div>)}
-    </div>}
-    {s?.segments && <p className="pt-muted">Segments: {Object.entries(s.segments)
-      .map(([k, v]) => `${label(k)} ${v}`).join(" · ")}</p>}
-    <div className="pt-filter-grid">
+    {s && <>
+      <div className="pt-acct-kpis pt-customer-kpis">
+        {[["Total", s.total], ["Verified", s.verified], ["Plus active", s.plusActive],
+          ["Plus pending", s.plusPending], ["Active 30d", s.active30], ["Blocked", s.blocked]]
+          .map(([k, v]: any) => <div className="pt-acct-kpi" key={k}><span>{k}</span><strong>{v}</strong></div>)}
+      </div>
+      <details className="pt-collapse"><summary>More customer numbers</summary>
+        <p className="pt-muted">Repeat no-show {s.repeatNoShow} · dormant points {s.dormantPoints} ·
+          points outstanding {s.pointsOutstanding ?? 0} · issued {s.pointsIssued ?? 0} ·
+          redeemed {s.pointsRedeemed ?? 0} · liability {npr(s.pointsLiabilityPaisa ?? 0)}
+          {s.segments ? ` · Segments: ${Object.entries(s.segments)
+            .map(([k, v]) => `${label(k)} ${v}`).join(" · ")}` : ""}</p>
+      </details>
+    </>}
+    <div className="pt-filter-grid pt-customer-filters">
       <label className="pt-filter-search">Search<input value={q} placeholder="Name, mobile, email, referral…"
         onChange={(e) => resetPage(() => setQ(e.target.value))()} /></label>
       <label>Segment<select value={segment} onChange={(e) => resetPage(() => setSegment(e.target.value))()}>
@@ -191,9 +196,10 @@ export function Customers() {
         <td><strong>{u.pointsBalance}</strong><br /><span className="pt-muted">
           earned {u.pointsEarned ?? 0} · redeemed {u.pointsRedeemed ?? 0}</span></td>
         <td>{u.plusStatus ?? "—"}</td><td>{u.status}</td>
-        <td><div className="pt-flex">
-          <button className="pt-btn-ghost" onClick={() => void loadPoints(u, "", 1)}>Points ledger</button>
-          <button className="pt-btn-ghost" onClick={() => setResetCustomer(u)}>Reset password</button>
+        <td><div className="pt-row-actions">
+          <button className="pt-btn-ghost" title="Points ledger"
+            onClick={() => void loadPoints(u, "", 1)}>Points</button>
+          <button className="pt-btn-ghost" onClick={() => setResetCustomer(u)}>Password</button>
           <button className="pt-btn-ghost" onClick={() => void setCustomerStatus(u)}>
             {u.status === "blocked" ? "Unblock" : "Block"}</button>
         </div></td></tr>)}</tbody></table></div>
@@ -312,12 +318,14 @@ export function Analytics() {
 }
 
 export function Support() {
+  const t = useText();
+  const [section, setSection] = useState("all");
   const [view, setView] = useState("action"); const [q, setQ] = useState("");
   const [category, setCategory] = useState(""); const [priority, setPriority] = useState("");
   const [assignee, setAssignee] = useState(""); const [page, setPage] = useState(1);
   const [msg, setMsg] = useState(""); const [drafts, setDrafts] = useState<Record<string, any>>({});
   const [selectedTickets, setSelectedTickets] = useState<string[]>([]);
-  const qs = new URLSearchParams({ view, page: String(page), pageSize: "25",
+  const qs = new URLSearchParams({ view, section, page: String(page), pageSize: "25",
     ...(q ? { q } : {}), ...(category ? { category } : {}),
     ...(priority ? { priority } : {}), ...(assignee ? { assignee } : {}) });
   const { data, error, reload } = useLoad<any>(`/nexus/support?${qs}`);
@@ -335,18 +343,27 @@ export function Support() {
         {n.name} · {label(n.role)} · {n.openTickets + n.openGuarantees} open</option>)}
     </select>;
   const c = data?.counts;
-  return <section className="pt-card"><h2>Support — assigned queue, SLA, solve properly</h2>
-    <p className="pt-muted">Ask SaveGara solves first — only genuine detailed issues become tickets.
-      Vague, link-spam, duplicate and rate-limit messages are blocked before creation. Reply in-app,
-      phone/WhatsApp the contact, keep internal notes private, or one-click resolve + delete noise.</p>
+  const categoryOptions = (current?: string) => <>
+    {SUPPORT_CATEGORY_OPTIONS.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+    {current && !SUPPORT_CATEGORY_OPTIONS.some(([v]) => v === current) &&
+      <option value={current}>{label(current)} (old)</option>}
+  </>;
+  return <section className="pt-card pt-support"><h2>{t("nexus.supportTitle")}</h2>
+    <p className="pt-muted">Choose a desk. Ask SaveGara solves first; only real issues become tickets.</p>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
     {error && <p className="pt-error">{error}</p>}
-    {c && <div className="pt-grid">
-      {[["Open tickets", c.openTickets], ["Mine", c.mine], ["Unassigned", c.unassigned],
-        ["Overdue", c.overdue], ["Guarantee", c.guarantees], ["Community", c.community],
-        ["Reported reviews", c.reportedReviews], ["Deal reports", c.dealReports]]
-        .map(([k, v]: any) => <div className="pt-kpi" key={k}><b>{v}</b><span>{k}</span></div>)}
+    {c && <div className="pt-acct-kpis pt-support-kpis">
+      {[["Open", c.openTickets], ["Mine", c.mine], ["Unassigned", c.unassigned], ["Overdue", c.overdue]]
+        .map(([k, v]: any) => <div className="pt-acct-kpi" key={k}><span>{k}</span><strong>{v}</strong></div>)}
     </div>}
+    <div className="pt-support-desks" role="tablist" aria-label="Support desks">
+      {(data?.sections ?? []).map((s: any) => <button key={s.id} role="tab"
+        aria-selected={section === s.id}
+        className={`pt-support-desk ${section === s.id ? "active" : ""}`}
+        onClick={() => { setSection(s.id); setPage(1); setSelectedTickets([]); }}>
+        <strong>{s.label}</strong><span>{s.open} open</span><small>{s.hint}</small>
+      </button>)}
+    </div>
     <div className="pt-flex pt-subtabs" role="tablist" aria-label="Support view">
       {[["action", "Needs action"], ["mine", "Mine"], ["unassigned", "Unassigned"],
         ["overdue", "Overdue"], ["all", "All"], ["closed", "Resolved / closed"]]
@@ -357,8 +374,7 @@ export function Support() {
       <label className="pt-filter-search">Search<input value={q} placeholder="Subject, customer, vendor…"
         onChange={(e) => { setQ(e.target.value); setPage(1); }} /></label>
       <label>Category<select value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
-        <option value="">All categories</option>{["general", "booking", "payment_refund", "vendor", "account", "guarantee", "technical", "other"]
-          .map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></label>
+        <option value="">All categories</option>{categoryOptions(category)}</select></label>
       <label>Priority<select value={priority} onChange={(e) => { setPriority(e.target.value); setPage(1); }}>
         <option value="">All priorities</option>{["urgent", "high", "normal", "low"]
           .map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></label>
@@ -390,7 +406,7 @@ export function Support() {
             : selectedTickets.filter((id) => id !== t.id))} /> Select</label>
         <strong>{t.subject}</strong>
         <span className={`pt-badge ${t.overdue || t.priority === "urgent" ? "warn" : ""}`}>
-          {label(t.category)} · {label(t.priority)} · {label(t.status)}{t.overdue ? " · OVERDUE" : ""}</span></div>
+          {label(t.section ?? t.category)} · {label(t.category)} · {label(t.priority)} · {label(t.status)}{t.overdue ? " · OVERDUE" : ""}</span></div>
       <p className="pt-muted">{t.vendorName ?? t.customerName ?? "Guest"} · {t.source} ·
         assigned {t.assignedName ?? "—"} · due {when(t.dueAt)} · opened {when(t.createdAt)}
         {t.claimCode ? ` · code ${t.claimCode}` : ""}
@@ -422,8 +438,7 @@ export function Support() {
           {["urgent", "high", "normal", "low"].map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></label>
         <label>Category<select value={d.category ?? t.category}
           onChange={(e) => setDraft(t.id, { category: e.target.value })}>
-          {["general", "booking", "payment_refund", "vendor", "account", "guarantee", "technical", "other"]
-            .map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></label>
+          {categoryOptions(d.category ?? t.category)}</select></label>
       </div>
       <div className="pt-form">
         <label>Reply to customer/vendor<textarea value={d.reply ?? ""}
@@ -460,6 +475,7 @@ export function Support() {
         onClick={() => setPage(page + 1)}>Next →</button>
     </div>
 
+    {(section === "all" || section === "guarantee") && <>
     <h3>Purchase Guarantee cases ({data?.guarantees.length ?? 0} open)</h3>
     <p className="pt-muted">{data?.workflow?.guarantee}</p>
     {data?.guarantees.map((g: any) => { const d = draft(g.id); return <article className="pt-item" key={g.id}>
@@ -491,6 +507,8 @@ export function Support() {
       </div>
     </article>; })}
 
+    </>}
+    {(section === "all" || section === "community_reports") && <>
     <h3>Community pending ({data?.communityPending.length ?? 0})</h3>
     <p className="pt-muted">{data?.workflow?.community}</p>
     {data?.communityPending.map((i: any) => { const d = draft(i.id); return <article className="pt-item" key={i.id}>
@@ -551,5 +569,6 @@ export function Support() {
             { action: "dismissed", resolution: d.resolution, restoreDeal: true }),
             "Report dismissed + deal restored if paused ✓")}>Dismiss + restore</button>
       </div></article>; })}
+    </>}
   </section>;
 }

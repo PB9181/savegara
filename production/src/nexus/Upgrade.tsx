@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr } from "../shared/portal-api";
+import { NEXUS_PERMISSIONS } from "../shared/nexus-permissions";
 
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
@@ -12,7 +13,6 @@ function useLoad<T>(path: string) {
   return { data, error, reload };
 }
 
-const ROLES = ["nexus_super_admin", "platform_admin", "vendor_manager", "finance_admin", "support_admin"];
 
 /** Settings sections (Categories, Team & roles) + Money refund queue.
  *  Split so each lives under its own tab — no mixed pages. */
@@ -104,46 +104,158 @@ export function RefundQueue() {
   </>;
 }
 
-/** Nexus admins + roles — Settings. Password resets: Settings → My account. */
+/** Nexus admins + built-in/custom roles — Settings.
+ * Custom roles are real API permissions, not labels: tick only what the
+ * person needs, assign the role, and the server enforces it. */
 export function TeamRoles() {
   const users = useLoad<any>("/nexus/users");
+  const roles = useLoad<any>("/nexus/roles");
   const [msg, setMsg] = useState("");
-  const [member, setMember] = useState({ name: "", email: "", password: "", role: "support_admin" });
+  const [member, setMember] = useState({ name: "", email: "", password: "", roleId: "role_support_admin" });
+  const [roleForm, setRoleForm] = useState<any>({
+    id: "", name: "", description: "", permissions: [] as string[] });
   const act = async (fn: () => Promise<any>, done: string) => {
-    try { await fn(); setMsg(done); users.reload(); }
-    catch (e: any) { setMsg(e.message); }
+    try {
+      const r = await fn();
+      setMsg(r?.message ?? done); users.reload(); roles.reload();
+      return r;
+    } catch (e: any) { setMsg(e.message); return null; }
   };
+  const roleList: any[] = roles.data?.roles ?? [];
+  const permissionDefs: any[] = roles.data?.permissions ?? NEXUS_PERMISSIONS;
+  const groups = [...new Set(permissionDefs.map((x) => x.group))];
+  const togglePermission = (key: string, checked: boolean) =>
+    setRoleForm({ ...roleForm, permissions: checked
+      ? [...new Set([...roleForm.permissions, key])]
+      : roleForm.permissions.filter((x: string) => x !== key) });
+  const editRole = (role: any) => setRoleForm({
+    id: role.id, name: role.name, description: role.description ?? "",
+    permissions: role.permissions ?? [] });
+  const clearRole = () => setRoleForm({ id: "", name: "", description: "", permissions: [] });
+  const memberRoleValue = (u: any) => u.roleId ?? `role_${u.role}`;
   return <>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
-    <section className="pt-card"><h2>Nexus team &amp; roles</h2>
-      <p className="pt-muted">Super Admin creates admins. Finance marks refunds/payouts,
-        Vendor Manager manages categories/vendors, Support handles tickets.</p>
+    {(users.error || roles.error) && <p className="pt-error">{users.error || roles.error}</p>}
+
+    <section className="pt-card pt-team">
+      <h2>Nexus team</h2>
+      <p className="pt-muted">Assign a built-in preset or your own custom role.
+        Permissions are enforced by the server, not just hidden on screen.</p>
+      <div className="pt-list">
       {(users.data?.users ?? []).map((u: any) => (
-        <p key={u.id}><strong>{u.name}</strong> · {u.email} · {u.role} · {u.status}{" "}
-          <select value={u.role} aria-label={`Role for ${u.email}`}
-            onChange={(e) => void act(() => patch(`/nexus/users/${u.id}`, { role: e.target.value }), "Role updated ✓")}>
-            {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>{" "}
-          <button className="pt-btn-ghost" onClick={() => void act(
-            () => patch(`/nexus/users/${u.id}`, { status: u.status === "active" ? "disabled" : "active" }),
-            "Account updated")}>{u.status === "active" ? "Disable" : "Enable"}</button>
-        </p>
-      ))}
-      <div className="pt-form"><h3>Add Nexus admin</h3>
-        <div className="pt-row">
-          <label>Name<input value={member.name} onChange={(e) => setMember({ ...member, name: e.target.value })} /></label>
-          <label>Email<input type="email" value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} /></label>
-          <label>Temporary password (12+, they must replace it at first sign-in)<input type="password" value={member.password}
-            onChange={(e) => setMember({ ...member, password: e.target.value })} /></label>
-          <label>Role<select value={member.role} onChange={(e) => setMember({ ...member, role: e.target.value })}>
-            {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+        <article className="pt-item pt-team-row" key={u.id}>
+          <div><strong>{u.name}</strong><br />
+            <span className="pt-muted">{u.email} · {u.status}
+              {u.twoFactorEnabled ? " · 2FA on" : " · 2FA off"}
+              {u.mustChangePassword ? " · temporary password" : ""}</span></div>
+          <label>Role<select value={memberRoleValue(u)} aria-label={`Role for ${u.email}`}
+            onChange={(e) => void act(
+              () => patch(`/nexus/users/${u.id}`, { roleId: e.target.value }),
+              "Role updated ✓")}>
+            {roleList.filter((r) => r.isActive || r.id === memberRoleValue(u))
+              .map((r) => <option key={r.id} value={r.id}>
+                {r.name}{r.isSystem ? "" : " (custom)"}{r.isActive ? "" : " — inactive"}</option>)}
           </select></label>
-        </div>
-        <button className="pt-btn" onClick={() => void act(async () => {
-          await post("/nexus/users", member);
-          setMember({ name: "", email: "", password: "", role: "support_admin" });
-        }, "Nexus admin created ✓ Temporary password only: first sign-in forces their own password, then they turn on 2FA in My account")}>Create admin</button>
+          <button className="pt-btn-ghost" onClick={() => void act(
+            () => patch(`/nexus/users/${u.id}`,
+              { status: u.status === "active" ? "disabled" : "active" }),
+            "Account updated")}>{u.status === "active" ? "Disable" : "Enable"}</button>
+        </article>
+      ))}
       </div>
+      <details className="pt-collapse">
+        <summary><strong>Add Nexus admin</strong></summary>
+        <div className="pt-form">
+          <div className="pt-filter-grid pt-filter-grid-3">
+            <label>Name<input value={member.name}
+              onChange={(e) => setMember({ ...member, name: e.target.value })} /></label>
+            <label>Email<input type="email" value={member.email}
+              onChange={(e) => setMember({ ...member, email: e.target.value })} /></label>
+            <label>Role<select value={member.roleId}
+              onChange={(e) => setMember({ ...member, roleId: e.target.value })}>
+              {roleList.filter((r) => r.isActive).map((r) =>
+                <option key={r.id} value={r.id}>{r.name}{r.isSystem ? "" : " (custom)"}</option>)}
+            </select></label>
+            <label>Temporary password (12+, replaced at first sign-in)
+              <input type="password" value={member.password}
+                onChange={(e) => setMember({ ...member, password: e.target.value })} /></label>
+          </div>
+          <button className="pt-btn" onClick={() => void act(async () => {
+            const r = await post("/nexus/users", member);
+            setMember({ name: "", email: "", password: "", roleId: "role_support_admin" });
+            return r;
+          }, "Nexus admin created ✓")}>Create admin</button>
+        </div>
+      </details>
+    </section>
+
+    <section className="pt-card pt-roles">
+      <h2>Roles &amp; permissions</h2>
+      <p className="pt-muted">{roles.data?.note ??
+        "Create a role for the exact job — for example “Kathmandu vendor checker” with vendor review + support only."}</p>
+      <div className="pt-role-grid">
+        {roleList.map((r) => <article className="pt-item" key={r.id}>
+          <div className="pt-flex"><strong>{r.name}</strong>
+            <span className={`pt-badge ${r.isActive ? "" : "warn"}`}>
+              {r.isSystem ? "Built-in" : "Custom"}{r.isActive ? "" : " · inactive"}</span></div>
+          <p className="pt-muted">{r.description || "No description."}</p>
+          <p className="pt-muted">{r.permissions.length} permissions · {r.memberCount} member(s)</p>
+          {!r.isSystem && <div className="pt-row-actions">
+            <button className="pt-btn-ghost" onClick={() => editRole(r)}>Edit</button>
+            <button className="pt-btn-ghost" onClick={() => void act(
+              () => patch(`/nexus/roles/${r.id}`, { isActive: !r.isActive }),
+              r.isActive ? "Role deactivated" : "Role activated ✓")}>
+              {r.isActive ? "Deactivate" : "Activate"}</button>
+            <button className="pt-btn-ghost" disabled={r.memberCount > 0}
+              title={r.memberCount ? "Reassign members first" : "Delete role"}
+              onClick={() => {
+                if (window.confirm(`Delete custom role “${r.name}”?`))
+                  void act(() => api(`/nexus/roles/${r.id}`, { method: "DELETE" }),
+                    "Role deleted");
+              }}>Delete</button>
+          </div>}
+        </article>)}
+      </div>
+
+      <details className="pt-collapse" open={!!roleForm.id}>
+        <summary><strong>{roleForm.id ? `Edit custom role — ${roleForm.name}` : "Create custom role"}</strong></summary>
+        <div className="pt-form">
+          <div className="pt-filter-grid pt-filter-grid-3">
+            <label>Role name<input value={roleForm.name} placeholder="Kathmandu vendor checker"
+              onChange={(e) => setRoleForm({ ...roleForm, name: e.target.value })} /></label>
+            <label>Description<input value={roleForm.description}
+              placeholder="What this person is responsible for"
+              onChange={(e) => setRoleForm({ ...roleForm, description: e.target.value })} /></label>
+          </div>
+          <div className="pt-permission-groups">
+            {groups.map((group) => <fieldset key={group}>
+              <legend>{group}</legend>
+              {permissionDefs.filter((x) => x.group === group).map((perm) =>
+                <label className="pt-check" key={perm.key}>
+                  <input type="checkbox"
+                    checked={roleForm.permissions.includes(perm.key)}
+                    onChange={(e) => togglePermission(perm.key, e.target.checked)} />
+                  {perm.label}
+                </label>)}
+            </fieldset>)}
+          </div>
+          <div className="pt-row-actions">
+            <button className="pt-btn"
+              disabled={roleForm.name.trim().length < 2 || !roleForm.permissions.length}
+              onClick={() => void act(async () => {
+                const payload = { name: roleForm.name, description: roleForm.description,
+                  permissions: roleForm.permissions };
+                const r = roleForm.id
+                  ? await patch(`/nexus/roles/${roleForm.id}`, payload)
+                  : await post("/nexus/roles", payload);
+                clearRole(); return r;
+              }, roleForm.id ? "Role updated ✓" : "Custom role created ✓")}>
+              {roleForm.id ? "Save role" : "Create custom role"}</button>
+            {roleForm.id && <button className="pt-btn-ghost" onClick={clearRole}>Cancel edit</button>}
+            <span className="pt-muted">{roleForm.permissions.length} permission(s) ticked</span>
+          </div>
+        </div>
+      </details>
     </section>
   </>;
 }

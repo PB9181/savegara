@@ -80,7 +80,7 @@ export function NexusInvoices({ onEditCompany }: { onEditCompany: () => void }) 
     <div className="pt-inv-head">
       <div><h2>Invoices</h2>
         <p className="pt-muted">Vendor charges, VAT, payments received, overdue and credit notes — one CRM register.
-          Nepal VAT 13% applies only if SaveGara is VAT-registered; PAN-only means no VAT.</p></div>
+          Yes, Nepal has VAT: standard rate 13% on most services. Charge it only when SaveGara is VAT-registered; PAN-only means do not charge VAT and do not call it a TAX INVOICE. Confirm registration threshold/status with a Nepal accountant/IRD.</p></div>
       <a className="pt-btn-ghost" href="/api/v1/nexus/export/invoices.csv">⬇ Export CSV</a>
     </div>
     {error && <p className="pt-error" role="alert">{error}</p>}
@@ -98,7 +98,7 @@ export function NexusInvoices({ onEditCompany }: { onEditCompany: () => void }) 
       {profile ? <div className="pt-inv-company-summary">
         <p><strong>{profile.legalName || "Legal name not entered yet"}</strong>
           {profile.panVat ? ` · PAN/VAT ${profile.panVat}` : " · PAN/VAT missing"}
-          {profile.vatRegistered ? " · VAT-registered (13%)" : " · PAN-only (no VAT)"}</p>
+          {profile.vatRegistered ? " · VAT-registered — Nepal VAT 13%, TAX INVOICE" : " · PAN-only — no VAT charged"}</p>
         <p className="pt-muted">{profile.address || "Registered address missing"}
           {profile.email ? ` · ${profile.email}` : ""}{profile.phone ? ` · ${profile.phone}` : ""}</p>
         <p className="pt-muted">
@@ -187,7 +187,7 @@ export function NexusInvoices({ onEditCompany }: { onEditCompany: () => void }) 
           <div><span>Subtotal excl. VAT</span><strong>{npr(totals.gross)}</strong></div>
           <div><span>Discount</span><strong>−{npr(totals.discount)}</strong></div>
           <div><span>Taxable amount</span><strong>{npr(totals.taxable)}</strong></div>
-          <div><span>VAT{profile?.vatRegistered ? "" : " (PAN-only)"}</span><strong>{npr(totals.vat)}</strong></div>
+          <div><span>{profile?.vatRegistered ? "Nepal VAT 13%" : "VAT (PAN-only — not charged)"}</span><strong>{npr(totals.vat)}</strong></div>
           <div className="pt-inv-grand"><span>Total due NPR</span><strong>{npr(totals.total)}</strong></div>
           <p className="pt-muted">Due {duePreview} · {terms === "0" ? "on receipt" : `${terms} days net`}</p>
         </div>

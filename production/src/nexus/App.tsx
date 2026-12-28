@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, patch, post, npr, when, type Notification } from "../shared/portal-api";
+import { api, patch, post, npr, when } from "../shared/portal-api";
 import { AccountSecurity, ApiMonitoring, AuditLog, VendorManage } from "./Extras";
 import { Analytics, CompanyProfile, Customers, Support } from "./Operations";
 import { PortalChangePassword, PortalResetRedeem, PortalResetRequest } from "../shared/PasswordForms";
@@ -8,6 +8,7 @@ import { DevQa } from "./DevQa";
 import { Categories, RefundQueue, TeamRoles } from "./Upgrade";
 import { NexusInvoices } from "./Invoices";
 import { SiteTextEditor } from "./SiteTextEditor";
+import { SiteTextProvider, useText } from "../shared/SiteText";
 
 type Tab = "today" | "vendors" | "customers" | "money" | "support" | "insights" | "settings" | "dev";
 
@@ -18,11 +19,11 @@ type Tab = "today" | "vendors" | "customers" | "money" | "support" | "insights" 
 const TABS: { id: Tab; label: string; purpose: string }[] = [
   { id: "today", label: "Today", purpose: "What needs you now: pending approvals, exceptions inbox, headline numbers." },
   { id: "vendors", label: "Vendors", purpose: "Vendor registry (SG-V numbers). Manage = CRM stage, notes, suspend, takeover, password reset. Review = documents + price proof. Duplicate = copy an offer to a vendor." },
-  { id: "customers", label: "Customers", purpose: "Filtered customer segments at scale, exceptions, password resets, Plus, scratch/wheel/prize controls." },
-  { id: "money", label: "Money", purpose: "Cash desk: pay vendors, refund customers, verify Plus, collect invoices, accountant exports. Pay-at-venue never enters here." },
-  { id: "support", label: "Support", purpose: "Assigned tickets with SLA/replies, Purchase Guarantee, community, reported reviews and deal reports." },
+  { id: "customers", label: "Customers", purpose: "Customers, Plus payments, scratch & prizes — separate desks, filters first." },
+  { id: "money", label: "Money", purpose: "Accounting: payables, receivables, VAT, ledger, invoices and exports." },
+  { id: "support", label: "Support", purpose: "Desks: customers, vendors, deals, payments, account/password, webpage/app, guarantee, reports." },
   { id: "insights", label: "Insights", purpose: "Filtered period/category/vendor/payment/place insights with previous-period comparison. Today has headline numbers." },
-  { id: "settings", label: "Settings", purpose: "Company profile (legal/contact/bank/eSewa once), site text (your words everywhere), categories, team & roles, account, audit log." },
+  { id: "settings", label: "Settings", purpose: "Company, site text, categories, team & custom roles, account, audit, Nexus guide." },
   { id: "dev", label: "Dev / QA", purpose: "Owner only: Coming Soon gate, site text, system checks, launch gates, QA checklist, API keys & logs." },
 ];
 
@@ -31,8 +32,10 @@ export default function App() {
   const [mustChange, setMustChange] = useState(false);
   const [checked, setChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("today");
-  const [settingsSub, setSettingsSub] = useState<"company" | "text" | "categories" | "team" | "account" | "audit">("company");
+  const [settingsSub, setSettingsSub] = useState<"company" | "text" | "categories" | "team" | "account" | "audit" | "guide">("company");
   const [vendorFocus, setVendorFocus] = useState<{ id?: string; contract?: string }>({});
+  const [texts, setTexts] = useState<Record<string, string> | null>(null);
+  useEffect(() => { api<any>("/site-status").then((d) => setTexts(d.texts ?? null)).catch(() => {}); }, []);
   const check = useCallback(async () => {
     try {
       const me: any = await api("/nexus/me");
@@ -55,7 +58,8 @@ export default function App() {
       }}>Sign out instead</button>
     </section></div></main>;
   return (
-    <main className="pt-shell">
+    <SiteTextProvider texts={texts}>
+    <main className="pt-shell pt-nexus-shell">
       <header className="pt-header">
         <a className="pt-logo" href="/"><span className="pt-logo-mark">S</span> SaveGara Nexus Super Admin</a>
         <div className="pt-flex"><span className="pt-badge">Exceptions only</span>
@@ -69,11 +73,11 @@ export default function App() {
           </button>))}
       </nav>
       <p className="pt-tab-purpose">{TABS.find((t) => t.id === tab)?.purpose}</p>
-      {tab === "today" && <Overview go={setTab}
+      {tab === "today" && <Overview
         openPartner={(id: string) => { setVendorFocus({ id }); setTab("vendors"); }}
         openContractQueue={() => { setVendorFocus({ contract: "needs_acknowledgement" }); setTab("vendors"); }} />}
       {tab === "vendors" && <VendorsTab focus={vendorFocus} />}
-      {tab === "customers" && <><Customers /><Rewards /></>}
+      {tab === "customers" && <CustomersTab />}
       {tab === "money" && <MoneyTab
         onEditCompany={() => { setSettingsSub("company"); setTab("settings"); }}
         onCustomers={() => setTab("customers")} />}
@@ -82,6 +86,7 @@ export default function App() {
       {tab === "settings" && <SettingsTab sub={settingsSub} setSub={setSettingsSub} />}
       {tab === "dev" && <><DevQa /><ApiMonitoring /></>}
     </main>
+    </SiteTextProvider>
   );
 }
 
@@ -106,14 +111,27 @@ function VendorsTab({ focus }: { focus?: { id?: string; contract?: string } }) {
   </>;
 }
 
+function CustomersTab() {
+  const [sub, setSub] = useState<"customers" | "plus" | "rewards">("customers");
+  return <>
+    <SubTabs label="Customers sections" value={sub} onChange={setSub} items={[
+      { id: "customers", label: "Customers" },
+      { id: "plus", label: "Plus payments" },
+      { id: "rewards", label: "Scratch, wheel & prizes" }]} />
+    {sub === "customers" && <Customers />}
+    {sub === "plus" && <Rewards section="plus" />}
+    {sub === "rewards" && <Rewards section="rewards" />}
+  </>;
+}
+
 function MoneyTab({ onEditCompany, onCustomers }:
   { onEditCompany: () => void; onCustomers: () => void }) {
   const [sub, setSub] = useState<"queues" | "invoices" | "exports">("queues");
   return <>
     <SubTabs label="Money sections" value={sub} onChange={setSub} items={[
-      { id: "queues", label: "Pay vendors & refunds" },
-      { id: "invoices", label: "Charge vendors (invoices)" },
-      { id: "exports", label: "Accountant exports" }]} />
+      { id: "queues", label: "Accounting & payables" },
+      { id: "invoices", label: "Invoices & VAT" },
+      { id: "exports", label: "Exports" }]} />
     {sub === "queues" && <><Money onGoSub={setSub} onCustomers={onCustomers} /><RefundQueue /></>}
     {sub === "invoices" && <NexusInvoices onEditCompany={onEditCompany} />}
     {sub === "exports" && <NexusExports />}
@@ -121,8 +139,8 @@ function MoneyTab({ onEditCompany, onCustomers }:
 }
 
 function SettingsTab({ sub, setSub }: {
-  sub: "company" | "text" | "categories" | "team" | "account" | "audit";
-  setSub: (v: "company" | "text" | "categories" | "team" | "account" | "audit") => void;
+  sub: "company" | "text" | "categories" | "team" | "account" | "audit" | "guide";
+  setSub: (v: "company" | "text" | "categories" | "team" | "account" | "audit" | "guide") => void;
 }) {
   return <>
     <SubTabs label="Settings sections" value={sub} onChange={setSub} items={[
@@ -131,14 +149,30 @@ function SettingsTab({ sub, setSub }: {
       { id: "categories", label: "Categories" },
       { id: "team", label: "Team & roles" },
       { id: "account", label: "My account" },
-      { id: "audit", label: "Audit log" }]} />
+      { id: "audit", label: "Audit log" },
+      { id: "guide", label: "Where is everything?" }]} />
     {sub === "company" && <CompanyProfile />}
     {sub === "text" && <SiteTextEditor />}
     {sub === "categories" && <Categories />}
     {sub === "team" && <TeamRoles />}
     {sub === "account" && <AccountSecurity />}
     {sub === "audit" && <AuditLog />}
+    {sub === "guide" && <NexusGuide />}
   </>;
+}
+
+function NexusGuide() {
+  return <section className="pt-card pt-guide">
+    <h2>Where is everything? — Nexus guide</h2>
+    <div className="pt-table-wrap"><table className="pt-table">
+      <thead><tr><th>Tab</th><th>Use it for</th></tr></thead>
+      <tbody>{TABS.map((t) => <tr key={t.id}><td><strong>{t.label}</strong></td>
+        <td>{t.purpose}</td></tr>)}</tbody></table></div>
+    <p className="pt-muted">One place per job: CRM is Vendors → Manage; review is
+      Vendors → Review; Plus and scratch/prizes are separate Customers desks;
+      payouts, refunds, invoices/VAT and exports are under Money; company,
+      site text, categories, team/custom roles, account and audit are here in Settings.</p>
+  </section>;
 }
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -293,10 +327,11 @@ function useLoad<T>(path: string) {
   return { data, error, reload };
 }
 
-function Overview({ go, openPartner, openContractQueue }:
-  { go: (t: Tab) => void; openPartner: (id: string) => void; openContractQueue: () => void }) {
+function Overview({ openPartner, openContractQueue }:
+  { openPartner: (id: string) => void; openContractQueue: () => void }) {
   const { data, error, reload } = useLoad<any>("/nexus/overview");
-  const notes = useLoad<{ notifications: Notification[]; unread: number }>("/notifications");
+  const [notesView, setNotesView] = useState<"inbox" | "archived">("inbox");
+  const notes = useLoad<any>(`/notifications?view=${notesView}`);
   const [msg, setMsg] = useState("");
   async function acknowledgeContract(v: any) {
     const note = window.prompt(
@@ -362,25 +397,36 @@ function Overview({ go, openPartner, openContractQueue }:
       </div> : <p className="pt-empty">No signed contracts waiting. New signatures appear here automatically.</p>}
     </section>
     <LiveActivity />
-    <details className="pt-card pt-guide"><summary><strong>Where is everything? — Nexus guide</strong></summary>
-      <table className="pt-table"><thead><tr><th>Tab</th><th>Use it for</th><th></th></tr></thead>
-      <tbody>{TABS.map((t) => <tr key={t.id}><td><strong>{t.label}</strong></td><td>{t.purpose}</td>
-        <td><button className="pt-btn-ghost" onClick={() => go(t.id)}>Open</button></td></tr>)}</tbody></table>
-      <p className="pt-muted">Merged so nothing is listed twice: CRM is now Vendors → Manage,
-        refund queue + invoices + exports are under Money, Plus &amp; draws under Customers,
-        Company profile/categories/team/account/audit under Settings, API keys under Dev/QA.
-        Enter bank/eSewa and real email/phone once in Settings → Company profile.</p>
-    </details>
-    <details className="pt-card"><summary><strong>Notifications {notes.data ? `(${notes.data.unread} unread)` : ""}</strong>
-      <span className="pt-muted"> — history; Live activity above is the action inbox</span></summary>
-      <p className="pt-muted">History of what happened. The “Pending approval” counter above is the current
-        number waiting now — a vendor-approval notice clears itself once you approve/reject, so the two cannot disagree.</p>
-      {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n) => (
+    <details className="pt-card" onToggle={(e) => {
+      if ((e.currentTarget as HTMLDetailsElement).open && notesView === "inbox")
+        void post("/notifications/read-all", {}).then(() => notes.reload()).catch(() => {});
+    }}>
+      <summary><strong>Notifications {notes.data ? `(${notes.data.unread} unread · ${notes.data.archivedCount ?? 0} archived)` : ""}</strong>
+      <span className="pt-muted"> — seen archives after 24h</span></summary>
+      <p className="pt-muted">{notes.data?.archiveRule ??
+        "Seen → archived after 24 hours. Unseen info → 72 hours. Unseen important → 7 days."}
+        {" "}Live activity above is the action inbox; resolved approval/contract
+        notifications archive automatically so counts cannot disagree.</p>
+      <div className="pt-flex pt-subtabs" role="tablist" aria-label="Notifications view">
+        <button className={`pt-tab ${notesView === "inbox" ? "active" : ""}`}
+          onClick={() => setNotesView("inbox")}>Inbox</button>
+        <button className={`pt-tab ${notesView === "archived" ? "active" : ""}`}
+          onClick={() => setNotesView("archived")}>Archived ({notes.data?.archivedCount ?? 0})</button>
+        {notesView === "inbox" && <button className="pt-btn-ghost" onClick={async () => {
+          await post("/notifications/archive-seen", {}).catch(() => {}); notes.reload();
+        }}>Archive seen now</button>}
+      </div>
+      {notes.data?.notifications.length ? <div className="pt-list">{notes.data.notifications.map((n: any) => (
         <article className="pt-item" key={n.id}><div className="pt-flex"><strong>{n.title}</strong>
-          {(n as any).dismissible && <button className="pt-btn-ghost" aria-label={`Dismiss ${n.title}`}
-            onClick={async () => { await post(`/notifications/${n.id}/dismiss`, {}).catch(() => {}); notes.reload(); }}>✕</button>}</div>
-          <p className="pt-muted">{n.body} · {when(n.createdAt)}</p></article>))}
-      </div> : <p className="pt-empty">No notifications yet.</p>}
+          {notesView === "archived"
+            ? <button className="pt-btn-ghost" onClick={async () => {
+                await post(`/notifications/${n.id}/restore`, {}).catch(() => {}); notes.reload();
+              }}>Restore</button>
+            : <button className="pt-btn-ghost" aria-label={`Archive ${n.title}`}
+                onClick={async () => { await post(`/notifications/${n.id}/dismiss`, {}).catch(() => {}); notes.reload(); }}>Archive</button>}</div>
+          <p className="pt-muted">{n.body} · {when(n.createdAt)}
+            {n.archivedAt ? ` · archived ${when(n.archivedAt)}` : n.autoArchiveAt ? ` · archives ${when(n.autoArchiveAt)}` : ""}</p></article>))}
+      </div> : <p className="pt-empty">{notesView === "archived" ? "Nothing archived yet." : "Inbox clear."}</p>}
     </details>
   </>;
 }
@@ -535,8 +581,7 @@ function Vendors({ focus }: { focus?: { id?: string; contract?: string } }) {
       <span className="pt-badge">{data ? `${data.vendors.length} of ${data.total} vendors` : "…"}</span>
       {!!data?.counts?.contractNeedsAck &&
         <span className="pt-badge warn">{data.counts.contractNeedsAck} contract(s) to acknowledge</span>}</div>
-    <p className="pt-muted">Business Partners live here. Signed contract → acknowledge once →
-      signed copy parked in Manage. Unsigned vendors can draft, but cannot publish.</p>
+    <p className="pt-muted">Signed copy and full history: Manage.</p>
     {error && <p className="pt-error">{error}</p>}{msg && <p className="pt-ok" role="status">{msg}</p>}
     <div className="pt-filter-grid">
       <label className="pt-filter-search">Search
@@ -568,12 +613,12 @@ function Vendors({ focus }: { focus?: { id?: string; contract?: string } }) {
           <span className="pt-muted">{v.category ?? "—"} · joined {when(v.createdAt)}</span></td>
         <td><span className={`pt-badge ${v.status === "active" ? "" : "warn"}`}>{v.status.replace("_", " ")}</span></td>
         <td>{v.contractStatus === "acknowledged"
-          ? <>🤝 Partner parked ✓<br /><span className="pt-muted">{v.contractSigner} · acknowledged {when(v.contractAcknowledgedAt)}{v.contractAcknowledgedByName ? ` by ${v.contractAcknowledgedByName}` : ""}</span></>
+          ? <span className="pt-badge">🤝 Partner parked ✓</span>
           : v.contractStatus === "needs_acknowledgement"
-          ? <><span className="pt-badge warn">Signed — acknowledge</span><br />
-              <span className="pt-muted">{v.contractSigner} · {when(v.contractAcceptedAt)}</span></>
-          : "Not signed"}
-          {v.nextAction && <><br /><span className="pt-muted">Next: {v.nextAction.label}</span></>}</td>
+          ? <span className="pt-badge warn">Signed — acknowledge</span>
+          : <span className="pt-muted">Not signed</span>}
+          {v.nextAction && v.nextAction.code !== "partner_active" &&
+            <><br /><span className="pt-muted">{v.nextAction.label}</span></>}</td>
         <td>{v.deals}</td><td>{v.claims} / {v.redeemed}</td>
         <td>{v.email}<br /><span className="pt-muted">{v.mobile}</span></td>
         <td><div className="pt-flex">
@@ -592,10 +637,12 @@ function Vendors({ focus }: { focus?: { id?: string; contract?: string } }) {
 
 function Money({ onGoSub, onCustomers }:
   { onGoSub: (v: "queues" | "invoices" | "exports") => void; onCustomers: () => void }) {
+  const t = useText();
   const [q, setQ] = useState("");
   const [ledgerKind, setLedgerKind] = useState("all");
+  const [days, setDays] = useState("30");
   const [page, setPage] = useState(1);
-  const params = new URLSearchParams({ q, ledgerKind, page: String(page), pageSize: "25" });
+  const params = new URLSearchParams({ q, ledgerKind, days, page: String(page), pageSize: "25" });
   const { data, error, reload } = useLoad<any>(`/nexus/money?${params}`);
   const [msg, setMsg] = useState("");
   const [forms, setForms] = useState<Record<string, { method: string; reference: string }>>({});
@@ -608,56 +655,105 @@ function Money({ onGoSub, onCustomers }:
       setMsg(`Paid out ✓ ${item.vendorName} notified with reference`); reload();
     } catch (e: any) { setMsg(e.message); }
   }
-  const sum = data?.summary;
-  const cards = sum ? [
-    ["Held safely", npr(sum.held.vendorPayablePaisa),
-      `${sum.held.count} token/prepay claim(s) waiting for redemption. Do not pay yet.`],
-    ["Ready to pay vendors", npr(sum.released.vendorPayablePaisa),
-      `${sum.released.count} redeemed claim(s). Send money, then mark paid with reference.`],
-    ["Refunds due", npr(sum.refundDue.customerPaidPaisa),
-      `${sum.refundDue.count} customer(s) waiting for money back.`],
-    ["Commission earned", npr(sum.commissionEarnedPaisa),
-      "Only from token/prepay through SaveGara. Pay-at-venue commission is zero."],
-    ["Plus to verify", npr(sum.plusPendingPaisa),
-      `${sum.plusPendingCount} payment(s) · ${sum.plusActiveMembers} active member(s).`],
-    ["Invoices outstanding", npr(sum.invoiceOutstandingPaisa),
-      `${sum.invoiceOpenCount} open · ${sum.invoiceOverdueCount} overdue · received ${npr(sum.invoiceReceivedPaisa)}.`],
-  ] : [];
-  return <section className="pt-card pt-money">
-    <h2>Money — SaveGara cash desk</h2>
-    <p className="pt-muted"><strong>What is this?</strong> Every rupee SaveGara must hold, pay,
-      refund, verify or collect. It is <strong>not</strong> vendor sales reporting and it does
-      not move money by itself: Admin sends bank/wallet money, then records method + reference here.</p>
-    <div className="pt-money-flow" aria-label="How money moves">
-      <span>Customer token/prepay</span><b>→</b><span>Held</span><b>→</b>
-      <span>Customer redeems</span><b>→</b><span>Released</span><b>→</b>
-      <span>Admin pays vendor</span><b>→</b><span>Paid out</span>
-    </div>
-    <p className="pt-muted">Pay at venue is different: customer pays the shop directly,
-      SaveGara takes no commission and Admin sends nothing
-      {sum ? ` (${sum.payAtVenueClaims} claim(s), ${sum.payAtVenueRedeemed} redeemed so far)` : ""}.</p>
+  const sum = data?.summary, acc = data?.accounting;
+  const daily: any[] = acc?.dailyClaims ?? [];
+  const maxDaily = Math.max(1, ...daily.map((d) => Math.max(d.grossPaidPaisa, d.commissionPaisa)));
+  const ledgerByKind = (acc?.dailyLedger ?? []).reduce((m: any, r: any) => {
+    m[r.kind] = (m[r.kind] ?? 0) + r.amountPaisa; return m;
+  }, {});
+  const maxKind = Math.max(1, ...Object.values(ledgerByKind).map((v: any) => Number(v)));
+  return <section className="pt-card pt-money pt-accounting">
+    <div className="pt-flex"><h2>{t("nexus.moneyTitle")}</h2>
+      <label className="pt-inline-select">Period
+        <select value={days} onChange={(e) => setDays(e.target.value)}>
+          <option value="7">7 days</option><option value="30">30 days</option>
+          <option value="90">90 days</option><option value="365">1 year</option>
+        </select></label></div>
     {error && <p className="pt-error">{error}</p>}
     {msg && <p className="pt-ok" role="status">{msg}</p>}
-    {!data && !error && <p className="pt-muted">Loading Money…</p>}
-    {data && <>
-      <h3>Do these first</h3>
-      <div className="pt-grid pt-money-actions">
+    {!data && !error && <p className="pt-muted">Loading accounting…</p>}
+    {data && sum && <>
+      <div className="pt-acct-kpis">
+        {[["Vendor payables", npr(sum.released.vendorPayablePaisa), `${sum.released.count} released`],
+          ["Held for vendors", npr(sum.held.vendorPayablePaisa), `${sum.held.count} awaiting redemption`],
+          ["Refunds payable", npr(sum.refundDue.customerPaidPaisa), `${sum.refundDue.count} due`],
+          ["Invoices receivable", npr(sum.invoiceOutstandingPaisa), `${sum.invoiceOpenCount} open · ${sum.invoiceOverdueCount} overdue`],
+          ["Commission income", npr(sum.commissionEarnedPaisa), "token/prepay only"],
+          ["VAT payable", npr(acc?.vat?.netVatPaisa ?? 0), acc?.vat?.registered ? "Nepal VAT 13%" : "PAN-only — no VAT"]]
+          .map(([label, value, note]) => <div className="pt-acct-kpi" key={label}>
+            <span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}
+      </div>
+
+      <div className="pt-acct-actions">
         {data.actions.map((a: any) => <button key={a.code}
-          className={`pt-kpi pt-action-card ${a.count ? "needs-action" : ""}`}
+          className={a.count ? "needs-action" : ""}
           onClick={() => a.tab === "customers" ? onCustomers() : onGoSub(a.tab)}>
-          <b>{a.count}</b><span>{a.label} · {npr(a.amountPaisa)}</span>
-          <small>{a.detail}</small>
+          <strong>{a.label}</strong><span>{a.count} · {npr(a.amountPaisa)}</span>
         </button>)}
       </div>
-      <div className="pt-grid">
-        {cards.map(([label, value, detail]) => <div className="pt-kpi" key={label}>
-          <b>{value}</b><span>{label}</span><small>{detail}</small></div>)}
+
+      <div className="pt-acct-grid">
+        <section className="pt-acct-panel">
+          <h3>Cash through SaveGara — last {days} days</h3>
+          {daily.length ? <div className="pt-column-chart" aria-label="Daily gross paid chart">
+            {daily.slice(-31).map((d) => <div key={d.day}
+              title={`${d.day}: gross ${npr(d.grossPaidPaisa)}, commission ${npr(d.commissionPaisa)}, ${d.claims} claims`}>
+              <i style={{ height: `${Math.max(3, d.grossPaidPaisa / maxDaily * 100)}%` }} />
+              <span>{d.day.slice(5)}</span></div>)}
+          </div> : <p className="pt-empty">No paid claims in this period. Pay-at-venue cash stays with vendors.</p>}
+          <p className="pt-muted">Gross paid via SaveGara by claim date. Commission is separated at claim creation.</p>
+        </section>
+        <section className="pt-acct-panel">
+          <h3>Ledger movement — last {days} days</h3>
+          {Object.keys(ledgerByKind).length ? <div className="pt-bars">
+            {Object.entries(ledgerByKind).sort((a: any, b: any) => b[1] - a[1]).map(([kind, amount]: any) =>
+              <div className="pt-bar-row" key={kind}><span>{kind.replaceAll("_", " ")}</span>
+                <span className="pt-bar-track"><i style={{ width: `${amount / maxKind * 100}%` }} /></span>
+                <strong>{npr(amount)}</strong></div>)}
+          </div> : <p className="pt-empty">No ledger movement in this period.</p>}
+        </section>
       </div>
-      <details className="pt-guide">
-        <summary><strong>How Money works, step by step</strong></summary>
-        <ol>{data.guide.flows.map((f: string) => <li key={f}>{f}</li>)}</ol>
-        <p className="pt-alert">{data.guide.dailyRule} {data.note}</p>
-      </details>
+
+      <section className="pt-acct-panel">
+        <div className="pt-flex"><h3>Accounts summary</h3>
+          <span className="pt-muted">Pay-at-venue: {sum.payAtVenueClaims} claims · {sum.payAtVenueRedeemed} redeemed · NPR 0 commission</span></div>
+        <div className="pt-table-wrap"><table className="pt-table pt-acct-table">
+          <thead><tr><th>Code</th><th>Account</th><th className="pt-inv-num">Debit</th>
+            <th className="pt-inv-num">Credit</th><th>Note</th></tr></thead>
+          <tbody>{(acc?.accounts ?? []).map((a: any) => <tr key={a.code}>
+            <td>{a.code}</td><td><strong>{a.account}</strong></td>
+            <td className="pt-inv-num">{a.debitPaisa ? npr(a.debitPaisa) : "—"}</td>
+            <td className="pt-inv-num">{a.creditPaisa ? npr(a.creditPaisa) : "—"}</td>
+            <td className="pt-muted">{a.note}</td></tr>)}</tbody>
+        </table></div>
+      </section>
+
+      <div className="pt-acct-grid">
+        <section className="pt-acct-panel">
+          <h3>Nepal VAT</h3>
+          <p><strong>Yes — Nepal VAT is 13%</strong> on most services.</p>
+          <p className="pt-muted">{acc?.vat?.explanation}</p>
+          <div className="pt-table-wrap"><table className="pt-table pt-acct-table"><tbody>
+            <tr><td>Taxable invoiced</td><td className="pt-inv-num">{npr(acc?.vat?.taxablePaisa ?? 0)}</td></tr>
+            <tr><td>Output VAT</td><td className="pt-inv-num">{npr(acc?.vat?.outputVatPaisa ?? 0)}</td></tr>
+            <tr><td>VAT credited</td><td className="pt-inv-num">−{npr(acc?.vat?.creditedVatPaisa ?? 0)}</td></tr>
+            <tr><td><strong>Net VAT payable</strong></td><td className="pt-inv-num"><strong>{npr(acc?.vat?.netVatPaisa ?? 0)}</strong></td></tr>
+          </tbody></table></div>
+          <button className="pt-btn-ghost" onClick={() => onGoSub("invoices")}>Invoices &amp; VAT →</button>
+        </section>
+        <section className="pt-acct-panel">
+          <h3>Receivables aging</h3>
+          {acc?.invoiceAging?.length ? <div className="pt-table-wrap"><table className="pt-table pt-acct-table">
+            <thead><tr><th>Bucket</th><th>Invoices</th><th className="pt-inv-num">Outstanding</th></tr></thead>
+            <tbody>{acc.invoiceAging.map((r: any) => <tr key={r.bucket}>
+              <td>{r.bucket}</td><td>{r.count}</td>
+              <td className="pt-inv-num">{npr(r.amountPaisa)}</td></tr>)}</tbody>
+          </table></div> : <p className="pt-empty">No outstanding vendor invoices.</p>}
+          <p className="pt-muted">Received on invoices: {npr(sum.invoiceReceivedPaisa)}.
+            Drafts: {sum.invoiceDraftCount}. Plus to verify: {sum.plusPendingCount} ({npr(sum.plusPendingPaisa)}).</p>
+        </section>
+      </div>
+
       <div className="pt-filter-grid pt-money-filters">
         <label className="pt-filter-search">Search vendor, deal, claim code or reference
           <input value={q} placeholder="SG-V-0001, Thamel, SG-123456, bank ref…"
@@ -669,53 +765,56 @@ function Money({ onGoSub, onCustomers }:
             .map((k) => <option key={k} value={k}>{k.replaceAll("_", " ")}</option>)}
         </select></label>
       </div>
-      <h3>Released — ready to pay vendor ({data.queueTotal})</h3>
-      {data.payoutQueue?.length ? <div className="pt-list">{data.payoutQueue.map((item: any) => {
-        const f = forms[item.claimId] ?? { method: "bank", reference: "" };
-        const set = (patch: any) => setForms({ ...forms, [item.claimId]: { ...f, ...patch } });
-        return <article className="pt-item" key={item.claimId}>
-          <div className="pt-flex"><strong>{item.vendorNumber ?? ""} {item.vendorName}</strong>
-            <span className="pt-badge">{npr(item.vendorPayablePaisa)}</span></div>
-          <p className="pt-muted">{item.dealTitle} · code {item.claimCode} · redeemed {when(item.redeemedAt)} ·
-            SaveGara commission {npr(item.commissionPaisa)} already separated</p>
-          <div className="pt-row">
-            <label>Method<select value={f.method} onChange={(e) => set({ method: e.target.value })}>
-              <option value="bank">Bank</option><option value="esewa">eSewa</option>
-              <option value="khalti">Khalti</option><option value="fonepay">FonePay</option>
-              <option value="cash">Cash</option></select></label>
-            <label>Reference<input value={f.reference}
-              onChange={(e) => set({ reference: e.target.value })}
-              placeholder="Bank/wallet txn ref" /></label>
-          </div>
-          <div className="pt-flex">
-            <PayoutDetailsButton vendorId={item.vendorId} vendorName={item.vendorName} />
-            <button className="pt-btn" disabled={f.reference.trim().length < 3}
-              onClick={() => void markPaid(item)}>I sent it — mark paid out</button>
-          </div>
-        </article>;
-      })}</div> : <p className="pt-empty">No released payouts match. Held money stays held until redemption.</p>}
-      <h3>Money ledger ({data.ledgerTotal})</h3>
-      <p className="pt-muted">Permanent record of held/released/paid/refunded entries.
-        Filter it; do not edit history — corrections are new adjustment entries.</p>
-      {data.ledger?.length ? <div className="pt-table-wrap"><table className="pt-table">
-        <thead><tr><th>When</th><th>Vendor</th><th>Entry</th><th>Amount</th><th>Method / reference</th></tr></thead>
+
+      <h3>Vendor payables — released ({data.queueTotal})</h3>
+      {data.payoutQueue?.length ? <div className="pt-table-wrap"><table className="pt-table pt-acct-table">
+        <thead><tr><th>Vendor</th><th>Deal / code</th><th>Redeemed</th>
+          <th className="pt-inv-num">Payable</th><th className="pt-inv-num">Commission</th><th>Pay</th></tr></thead>
+        <tbody>{data.payoutQueue.map((item: any) => {
+          const f = forms[item.claimId] ?? { method: "bank", reference: "" };
+          const set = (patch: any) => setForms({ ...forms, [item.claimId]: { ...f, ...patch } });
+          return <tr key={item.claimId}>
+            <td><strong>{item.vendorNumber ?? ""} {item.vendorName}</strong></td>
+            <td>{item.dealTitle}<br /><span className="pt-muted">{item.claimCode}</span></td>
+            <td>{when(item.redeemedAt)}</td>
+            <td className="pt-inv-num"><strong>{npr(item.vendorPayablePaisa)}</strong></td>
+            <td className="pt-inv-num">{npr(item.commissionPaisa)}</td>
+            <td><div className="pt-pay-cell">
+              <select aria-label="Payout method" value={f.method} onChange={(e) => set({ method: e.target.value })}>
+                <option value="bank">Bank</option><option value="esewa">eSewa</option>
+                <option value="khalti">Khalti</option><option value="fonepay">FonePay</option>
+                <option value="cash">Cash</option></select>
+              <input aria-label="Payout reference" value={f.reference}
+                onChange={(e) => set({ reference: e.target.value })} placeholder="Txn reference" />
+              <PayoutDetailsButton vendorId={item.vendorId} vendorName={item.vendorName} />
+              <button className="pt-btn" disabled={f.reference.trim().length < 3}
+                onClick={() => void markPaid(item)}>Mark paid</button>
+            </div></td></tr>;
+        })}</tbody></table></div>
+        : <p className="pt-empty">No released payables match. Held money releases on redemption.</p>}
+
+      <h3>General ledger ({data.ledgerTotal})</h3>
+      {data.ledger?.length ? <div className="pt-table-wrap"><table className="pt-table pt-acct-table">
+        <thead><tr><th>Date</th><th>Vendor</th><th>Entry</th>
+          <th className="pt-inv-num">Amount</th><th>Method / reference</th></tr></thead>
         <tbody>{data.ledger.map((l: any) => <tr key={l.id}><td>{when(l.createdAt)}</td>
           <td>{l.vendorNumber ?? ""} {l.vendorName}</td>
           <td><span className="pt-badge grey">{l.kind.replaceAll("_", " ")}</span></td>
-          <td>{npr(l.amountPaisa)}</td>
+          <td className="pt-inv-num">{npr(l.amountPaisa)}</td>
           <td>{l.method ?? ""} {l.reference ?? l.note ?? ""}</td></tr>)}</tbody>
-      </table></div> : <p className="pt-empty">No ledger entries match these filters.</p>}
+      </table></div> : <p className="pt-empty">No ledger entries match.</p>}
       {data.pages > 1 && <div className="pt-flex">
         <button className="pt-btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
         <span className="pt-muted">Ledger page {data.page} of {data.pages}</span>
         <button className="pt-btn-ghost" disabled={page >= data.pages}
           onClick={() => setPage(page + 1)}>Next →</button>
       </div>}
+      <p className="pt-muted">Record only after money actually moved. SaveGara records method/reference and notifies; it does not move bank/wallet money itself.</p>
     </>}
   </section>;
 }
 
-function Rewards() {
+function Rewards({ section = "rewards" }: { section?: "plus" | "rewards" }) {
   const plus = useLoad<any>("/nexus/plus/pending");
   const rewards = useLoad<any>("/nexus/rewards");
   const [msg, setMsg] = useState("");
@@ -745,7 +844,7 @@ function Rewards() {
       onChange={(e) => setConfig({ ...config, [key]: Number(e.target.value) })} /></label>;
   return <>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
-    <section className="pt-card"><h2>SaveGara Plus — payments to verify</h2>
+    {section === "plus" && <section className="pt-card"><h2>SaveGara Plus — payments to verify</h2>
       {plus.error && <p className="pt-error">{plus.error}</p>}
       {plus.data && <>
         <p className="pt-muted">Active members: <strong>{plus.data.activeMembers}</strong>. {plus.data.note}</p>
@@ -767,15 +866,12 @@ function Rewards() {
                 })}>Reject</button>
             </div></td>
           </tr>)}</tbody></table></div>
-          : <p className="pt-empty">No Plus payments waiting. Customers pay the bank/eSewa/Khalti/FonePay
-            details from Settings → Company profile and submit the transaction ID here.</p>}
+          : <p className="pt-empty">No Plus payments waiting.</p>}
       </>}
-    </section>
+    </section>}
 
-    <section className="pt-card pt-rewards-admin"><h2>Scratch, Weekly/Monthly Drops &amp; prizes</h2>
-      <p className="pt-muted">Decide budget first, then odds. Expected cost is shown before saving;
-        daily cap stops points when the day budget is used. Real prizes need sponsor, value,
-        terms and fulfilment follow-up.</p>
+    {section === "rewards" && <section className="pt-card pt-rewards-admin"><h2>Scratch, wheel &amp; prizes</h2>
+      <p className="pt-muted">Budget first, then odds. Open only the part you need.</p>
       {rewards.error && <p className="pt-error">{rewards.error}</p>}
       {rewards.data?.scratchToday && <div className="pt-grid">
         {[["Scratch today", rewards.data.scratchToday.plays],
@@ -786,6 +882,8 @@ function Rewards() {
           .map(([k, v]: any) => <div className="pt-kpi" key={k}><b>{v}</b><span>{k}</span></div>)}
       </div>}
       {config && <div className="pt-form">
+        <details className="pt-collapse" open>
+        <summary><strong>On / off, odds &amp; expected cost</strong></summary>
         <div className="pt-flex">
           <label className="pt-check"><input type="checkbox" checked={!!config.scratchEnabled}
             onChange={(e) => setConfig({ ...config, scratchEnabled: e.target.checked })} /> Scratch on</label>
@@ -811,9 +909,10 @@ function Rewards() {
           {num("weightDrawEntry", "Draw-entry odds %", 0, 100)}
           {num("weightNone", "No-prize odds %", 0, 100)}
         </div>
-        <h3>Weekly &amp; Monthly Drop cards</h3>
-        <p className="pt-muted">These titles/prizes show in Rewards before a live draw is created.
-          Create the matching cadence below when the real prize is ready.</p>
+        </details>
+        <details className="pt-collapse">
+        <summary><strong>Weekly &amp; Monthly Drop cards</strong></summary>
+        <p className="pt-muted">Titles/prizes shown before a live draw is created.</p>
         <div className="pt-filter-grid">
           <label>Weekly title<input value={config.weeklyDropTitle ?? "Weekly Drop"}
             onChange={(e) => setConfig({ ...config, weeklyDropTitle: e.target.value })} /></label>
@@ -826,7 +925,9 @@ function Rewards() {
             placeholder="e.g. NPR 10,000 travel voucher"
             onChange={(e) => setConfig({ ...config, monthlyDropPrize: e.target.value })} /></label>
         </div>
-        <h3>Budget &amp; entry rules</h3>
+        </details>
+        <details className="pt-collapse">
+        <summary><strong>Budget, sponsor &amp; entry rules</strong></summary>
         <div className="pt-filter-grid">
           {num("dailyPointsBudget", "Daily points budget (0 = no cap)", 0, 10000000)}
           {num("freeWheelEntries", "Free wheel entries / draw", 0, 100)}
@@ -841,6 +942,7 @@ function Rewards() {
         </div>
         <label>Prize terms shown to customers<textarea value={config.terms ?? ""}
           onChange={(e) => setConfig({ ...config, terms: e.target.value })} /></label>
+        </details>
         <div><button className="pt-btn" disabled={busy === "config" || oddsTotal !== 100}
           onClick={() => act("config", async () => {
             const r: any = await api("/nexus/rewards/config",
@@ -848,11 +950,13 @@ function Rewards() {
             setConfig(r.config);
             return `Reward controls saved ✓ Expected ${r.economics.expectedPointsPerPlay} points/play.`;
           })}>Save scratch &amp; wheel controls</button></div>
-        <ul className="pt-muted">{(rewards.data?.decisionGuide ?? [])
-          .map((x: string) => <li key={x}>{x}</li>)}</ul>
+        <details className="pt-collapse"><summary>Decision guide</summary>
+          <ul className="pt-muted">{(rewards.data?.decisionGuide ?? [])
+            .map((x: string) => <li key={x}>{x}</li>)}</ul></details>
       </div>}
 
-      <h3>Lucky draws</h3>
+      <details className="pt-collapse" open={!!rewards.data?.draws?.length}>
+        <summary><strong>Lucky draws &amp; prize fulfilment ({rewards.data?.draws?.length ?? 0})</strong></summary>
       {rewards.data?.draws?.length ? <div className="pt-list">{rewards.data.draws.map((d: any) => {
         const f = fulfil[d.id] ?? {};
         return <article className="pt-item" key={d.id}>
@@ -900,8 +1004,11 @@ function Rewards() {
               })}>Save fulfilment</button>
           </div>
         </article>;
-      })}</div> : <p className="pt-empty">No draws yet — create the first real sponsored draw below.</p>}
+      })}</div> : <p className="pt-empty">No draws yet.</p>}
+      </details>
 
+      <details className="pt-collapse">
+      <summary><strong>Create Weekly / Monthly Drop</strong></summary>
       <form className="pt-form" onSubmit={(e) => { e.preventDefault();
         void act("create", async () => {
           await post("/nexus/draws", {
@@ -917,7 +1024,6 @@ function Rewards() {
             prizeValue: "", terms: "", maxEntriesPerUser: String(config?.maxEntriesPerUser ?? 20), endsAt: "" });
           return "Lucky draw created and open ✓ — customers enter free in Rewards.";
         }); }}>
-        <h3>Create Weekly / Monthly Drop</h3>
         <div className="pt-filter-grid pt-filter-grid-3">
           <label>Drop type<select value={drawForm.cadence}
             onChange={(e) => setDrawForm({ ...drawForm, cadence: e.target.value })}>
@@ -947,7 +1053,8 @@ function Rewards() {
         <div><button className="pt-btn" disabled={busy === "create"}>
           {busy === "create" ? "Creating…" : "Create open draw"}</button></div>
       </form>
-    </section>
+      </details>
+    </section>}
   </>;
 }
 

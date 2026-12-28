@@ -73,8 +73,8 @@ export function SiteTextEditor() {
     <section className="pt-card" aria-label="Site text editor">
       <h2>Site text — your words everywhere</h2>
       <p className="pt-muted">
-        Every heading, button and helper line in the customer app and Vendor
-        Portal. Edit, preview, Save — live on next load, no Git needed.
+        Customer app, Vendor Portal and Nexus Admin lines. Search “Nexus account”
+        for Settings → My account text. Edit, preview, Save — live on next load.
         Empty/reset brings back the built-in default. Keep {"{count}"}-style
         placeholders; the app fills them in. {changedCount} line(s) customised
         {unsaved ? ` · ${unsaved} unsaved change(s)` : ""}.

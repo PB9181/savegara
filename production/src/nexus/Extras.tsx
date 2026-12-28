@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, when } from "../shared/portal-api";
 import { PortalChangePassword, ResetTokenIssuer } from "../shared/PasswordForms";
 import { QrCode } from "../shared/QrCode";
+import { useText } from "../shared/SiteText";
 
 /** Nexus sections: vendor manage (CRM/takeover), API monitoring (Dev/QA),
  *  audit log (Settings), account. Company/customers/insights/support live
@@ -168,12 +169,13 @@ export function ApiMonitoring() {
 /** Immutable admin action log — Settings. Evidence, not a message inbox:
  *  rows are never auto-deleted. Scale = filters, facets, pagination, export. */
 export function AuditLog() {
+  const t = useText();
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
   const [action, setAction] = useState("");
   const [actorId, setActorId] = useState("");
-  const [range, setRange] = useState("all");
+  const [range, setRange] = useState("30d");
   const [vendorVisible, setVendorVisible] = useState("");
   const [page, setPage] = useState(1);
   const from = range === "all" ? ""
@@ -191,13 +193,16 @@ export function AuditLog() {
   const data = audit.data;
   let lastDay = "";
   return <section className="pt-card pt-audit">
-    <div className="pt-flex"><h2>Audit log — who did what</h2>
+    <div className="pt-flex"><h2>{t("nexus.auditTitle")}</h2>
       <a className="pt-btn-ghost" href={`/api/v1/nexus/export/audit.csv?${params}`}>
         ⬇ Export filtered CSV</a></div>
-    <p className="pt-muted"><strong>Why:</strong> proof for money, contracts, takeover, password/2FA,
-      vendor status and other sensitive Admin actions. If a vendor or customer disputes something,
-      this is the record. <strong>It will grow forever by design</strong> — rows are never
-      auto-deleted. Use search/filters below; you only ever load one page.</p>
+    <p className="pt-muted">{t("nexus.auditHelp")}</p>
+    <details className="pt-collapse"><summary>Why not Git?</summary>
+      <p className="pt-muted">Git is code history. It cannot prove live money, contract,
+        takeover or security actions, and putting operational records there would expose
+        sensitive data. The database audit log + filtered CSV export is the correct record.
+        Rows are never auto-deleted; organisation is summary → category → filters → one page.</p>
+    </details>
     {audit.error && <p className="pt-error">{audit.error}</p>}
     {data && <>
       <div className="pt-grid">
@@ -207,6 +212,20 @@ export function AuditLog() {
         <div className="pt-kpi"><b>{data.summary.vendorVisible}</b>
           <span>Vendor-visible rows</span></div>
       </div>
+      <div className="pt-audit-chips" aria-label="Audit categories">
+        {[["", "All"], ["money", "💰 Money"], ["security", "🔐 Security"],
+          ["vendors", "🤝 Vendors"], ["support", "🎧 Support"], ["settings", "⚙️ Settings"]]
+          .map(([v, text]) => <button key={v || "all"}
+            className={`pt-tab ${category === v ? "active" : ""}`}
+            onClick={() => reset(() => setCategory(v))()}>{text}</button>)}
+        {[["", "Any severity"], ["critical", "🔴 Critical"], ["important", "🟠 Important"]]
+          .map(([v, text]) => <button key={v || "any"}
+            className={`pt-tab ${severity === v ? "active" : ""}`}
+            onClick={() => reset(() => setSeverity(v))()}>{text}</button>)}
+      </div>
+      <details className="pt-collapse">
+      <summary><strong>Search &amp; detailed filters</strong>
+        <span className="pt-muted"> — default last 30 days</span></summary>
       <div className="pt-activity-filters pt-audit-filters">
         <input aria-label="Search audit log" placeholder="Search action, person, vendor, reason, ID…"
           value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
@@ -251,6 +270,7 @@ export function AuditLog() {
           <option value="0">Nexus only</option>
         </select>
       </div>
+      </details>
       {data.facets.days.length > 1 && <p className="pt-muted">Busiest recent days:{" "}
         {data.facets.days.slice(0, 7).map((d: any) => `${d.day} (${d.count})`).join(" · ")}</p>}
       {data.audit.length ? <div className="pt-audit-list">
@@ -291,6 +311,7 @@ export function AuditLog() {
 }
 
 export function AccountSecurity() {
+  const t = useText();
   const security = useLoad<any>("/nexus/me/security");
   const users = useLoad<any>("/nexus/users");
   const [resetUser, setResetUser] = useState<any>(null);
@@ -310,7 +331,8 @@ export function AccountSecurity() {
   return <>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
     {error && <p className="pt-error" role="alert">{error}</p>}
-    <section className="pt-card"><h2>My account — company standard</h2>
+    <section className="pt-card"><h2>{t("nexus.accountTitle")}</h2>
+      <p className="pt-muted">{t("nexus.accountIntro")}</p>
       {security.error && <p className="pt-error">{security.error}</p>}
       {data && <>
         <p><strong>{data.account.name}</strong> · {data.account.email} ·{" "}
@@ -325,8 +347,8 @@ export function AccountSecurity() {
               : "Turn on authenticator below"}</span></div>
           <div className="pt-kpi"><b>{data.sessions.length}</b><span>Active session(s)</span></div>
         </div>
-        <details className="pt-guide" open>
-          <summary><strong>How other companies do admin passwords — and SaveGara rule</strong></summary>
+        <details className="pt-collapse">
+          <summary><strong>Password policy</strong></summary>
           <ul>{data.policy.map((line: string) => <li key={line}>{line}</li>)}</ul>
           <p className="pt-muted">Yes: you change your own password here while signed in.
             A Super Admin never sees or sets your personal password — they can only issue a
@@ -337,7 +359,9 @@ export function AccountSecurity() {
 
     <PortalChangePassword minLength={12} onChanged={() => security.reload()} />
 
-    <section className="pt-card"><h2>Two-factor authentication (2FA)</h2>
+    <details className="pt-card pt-collapse-card">
+      <summary><strong>Two-factor authentication (2FA)</strong>
+        <span className="pt-muted"> — {data?.twoFactor.enabled ? "on ✓" : "off"}</span></summary>
       {data && <>
         <p className="pt-muted">{data.twoFactor.setupNote}</p>
         {!data.twoFactor.enabled && !setup && <div className="pt-form">
@@ -409,10 +433,12 @@ export function AccountSecurity() {
             I saved them — hide</button>
         </div>}
       </>}
-    </section>
+    </details>
 
-    <section className="pt-card"><h2>Signed-in sessions &amp; devices</h2>
-      <p className="pt-muted">Revoke anything you do not recognise. Revoking signs that device out immediately.</p>
+    <details className="pt-card pt-collapse-card">
+      <summary><strong>{t("nexus.sessionsTitle")}</strong>
+        <span className="pt-muted"> — {data?.sessions.length ?? 0} active; open only if a device looks wrong</span></summary>
+      <p className="pt-muted">{t("nexus.sessionsHelp")}</p>
       {data?.sessions.length ? <div className="pt-list">{data.sessions.map((session: any) => (
         <article className="pt-item" key={session.id}>
           <div className="pt-flex"><strong>{session.current ? "This device ✓" : "Other device"}</strong>
@@ -431,9 +457,10 @@ export function AccountSecurity() {
             const r: any = await post("/nexus/me/sessions/revoke-others", {});
             return r.message;
           })}>Sign out all other devices</button>}
-    </section>
+    </details>
 
-    <section className="pt-card"><h2>Team password &amp; 2FA resets (Super Admin)</h2>
+    <details className="pt-card pt-collapse-card">
+      <summary><strong>Team password &amp; 2FA resets (Super Admin)</strong></summary>
       {users.error && <p className="pt-muted">Team list/reset issuance is Super Admin only. {users.error}</p>}
       {users.data?.users.map((u: any) => <article className="pt-item" key={u.id}>
         <div className="pt-flex"><strong>{u.name}</strong>
@@ -465,6 +492,6 @@ export function AccountSecurity() {
       <p className="pt-muted">Sole owner locked out? Forgot-password email first. Break-glass
         (temporarily re-added SETUP_TOKEN in Cloudflare) resets password only — 2FA/recovery
         code is still required at sign-in, then delete the secret again.</p>
-    </section>
+    </details>
   </>;
 }
