@@ -367,13 +367,17 @@ CREATE TABLE notifications (
   entity_kind   TEXT,
   entity_id     TEXT,
   read_at       TEXT,
-  dismissed_at  TEXT,                    -- informational notices only
+  dismissed_at  TEXT,                    -- archived/dismissed alert (recoverable)
+  archived_at   TEXT,                    -- seen 24h / info 72h / important 7d (023)
+  archive_reason TEXT,
   created_at    TEXT NOT NULL
 );
 CREATE INDEX idx_notifications_recipient
   ON notifications(recipient_kind, recipient_id, created_at);
 CREATE INDEX idx_notifications_visible
   ON notifications(recipient_kind, recipient_id, dismissed_at, created_at);
+CREATE INDEX idx_notifications_archive
+  ON notifications(recipient_kind, recipient_id, archived_at, read_at, created_at);
 
 CREATE TABLE activity_events (
   id          TEXT PRIMARY KEY,
@@ -476,6 +480,7 @@ CREATE TABLE support_ticket_messages (
 );
 CREATE INDEX idx_support_queue ON support_tickets(status, priority, assigned_to, due_at, created_at);
 CREATE INDEX idx_support_category ON support_tickets(category, status, created_at);
+CREATE INDEX idx_support_section ON support_tickets(category, user_id, vendor_id, status, created_at);
 CREATE INDEX idx_support_messages_ticket ON support_ticket_messages(ticket_id, created_at);
 CREATE INDEX idx_support_deleted_queue ON support_tickets(deleted_at, status, created_at);
 CREATE INDEX idx_support_contact_recent ON support_tickets(contact_phone, source, created_at);
@@ -497,6 +502,18 @@ CREATE TABLE guarantee_cases (
 CREATE INDEX idx_guarantee_queue ON guarantee_cases(status, priority, assigned_to, due_at, created_at);
 
 -- ---------------------------------------------------- nexus / api / audit
+CREATE TABLE nexus_roles (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT,
+  permissions_json TEXT NOT NULL DEFAULT '[]',
+  is_system INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE nexus_users (
   id            TEXT PRIMARY KEY,
   name          TEXT NOT NULL,
@@ -505,6 +522,7 @@ CREATE TABLE nexus_users (
   role          TEXT NOT NULL DEFAULT 'support_admin'
                 CHECK (role IN ('nexus_super_admin','platform_admin',
                                 'vendor_manager','finance_admin','support_admin')),
+  role_id       TEXT REFERENCES nexus_roles(id), -- custom role; NULL = built-in preset in role
   status        TEXT NOT NULL DEFAULT 'active'
                 CHECK (status IN ('active','disabled')),
   must_change_password INTEGER NOT NULL DEFAULT 0,
