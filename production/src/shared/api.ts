@@ -373,6 +373,8 @@ export interface PublicCompany {
 }
 export interface SiteStatus {
   comingSoon: boolean;
+  /** Admin-editable copy, merged over defaults (Nexus → Settings → Site text). */
+  texts?: Record<string, string>;
   nearbyHelpText?: string;
   company?: PublicCompany;
   notifications: { inApp: boolean; email: boolean;
@@ -399,6 +401,8 @@ export interface ChatDeal {
 export interface ChatReply {
   reply: string; deals: ChatDeal[]; quickPrompts: string[]; source: string;
   resolved?: boolean; needsHuman?: boolean; intent?: string; suggestedAction?: string;
+  /** Exact-filter search: labels applied + true match count. */
+  exact?: boolean; filters?: string[]; totalMatches?: number;
 }
 export const askSaveGara = (message: string) => post<ChatReply>("/chat", { message });
 export interface EscalateChatInput {
