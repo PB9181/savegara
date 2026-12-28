@@ -85,16 +85,26 @@ export const CATEGORIES: Category[] = [
 ];
 
 export interface DealsResult {
-  deals: Deal[]; totalLive?: number;
-  /** "api" = live production data. "empty-fallback" = API not deployed yet. */
-  source: "api" | "empty-fallback";
+  deals: Deal[]; totalLive?: number; totalMatching?: number;
+  source: "api" | "empty-fallback" | "error";
+  error?: string;
 }
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api/v1";
 
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const external = init.signal;
+  const onAbort = () => controller.abort();
+  external?.addEventListener("abort", onAbort, { once: true });
+  try { return await fetch(input, { ...init, signal: controller.signal }); }
+  finally { clearTimeout(timer); external?.removeEventListener("abort", onAbort); }
+}
+
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, {
     headers: { accept: "application/json" },
     credentials: "include",
   });
@@ -117,6 +127,8 @@ export interface DealFilters {
   bookableOnly?: boolean;
   endingWithinHours?: number;
   minRating?: number;
+  limit?: number;
+  offset?: number;
 }
 
 export async function fetchDeals(filters: DealFilters = {}): Promise<DealsResult> {
@@ -136,12 +148,13 @@ export async function fetchDeals(filters: DealFilters = {}): Promise<DealsResult
   if (filters.endingWithinHours) q.set("ending_within_hours", String(filters.endingWithinHours));
   if (filters.minRating) q.set("min_rating", String(filters.minRating));
   if (filters.flashOnly) q.set("flash", "1");
+  if (filters.limit) q.set("limit", String(filters.limit));
+  if (filters.offset) q.set("offset", String(filters.offset));
   try {
-    const data = await getJson<{ deals: Deal[]; totalLive?: number }>(`/deals?${q.toString()}`);
-    return { deals: data.deals ?? [], totalLive: data.totalLive, source: "api" };
-  } catch {
-    // API not deployed yet — honest empty state, never invented deals.
-    return { deals: [], source: "empty-fallback" };
+    const data = await getJson<{ deals: Deal[]; totalLive?: number; totalMatching?: number }>(`/deals?${q.toString()}`);
+    return { deals: data.deals ?? [], totalLive: data.totalLive, totalMatching: data.totalMatching, source: "api" };
+  } catch (e) {
+    return { deals: [], source: "error", error: e instanceof Error ? e.message : "Could not load deals" };
   }
 }
 
@@ -205,7 +218,7 @@ export class ApiError extends Error {
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetchWithTimeout(`${API_BASE}${path}`, {
       ...init,
       headers: { accept: "application/json", "content-type": "application/json", ...(init?.headers ?? {}) },
       credentials: "include",

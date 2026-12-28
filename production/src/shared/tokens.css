@@ -60,3 +60,26 @@ body {
   line-height: 1.55;
   margin: 0;
 }
+
+/* Platform overhaul 28 Dec 2026 — one design system across customer,
+   Vendor and Nexus. Final layer intentionally wins over historic batches. */
+:root{
+  --sg-focus:#443B78; --sg-muted:#5F5B73; --sg-shadow:0 6px 18px rgba(68,59,120,.08); --sg-danger:#B42318; --sg-danger-bg:#FDECEB;
+  --sg-success:#276749; --sg-success-bg:#EAF5EE;
+  --sg-warning:#8A5A00; --sg-warning-bg:#FFF4D6; --sg-warning-border:#E8C96A;
+  --sg-control-h:44px; --sg-control-radius:12px;
+  --sg-type-xs:12px; --sg-type-sm:13px; --sg-type-body:15px;
+  --sg-type-title:clamp(22px,3vw,30px);
+}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit}
+button,a,input,select,textarea,summary{-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid rgba(68,59,120,.55)!important;outline-offset:2px}
+::selection{background:var(--sg-lavender);color:var(--sg-text)}
+.sg-app-fallback{min-height:100dvh;display:grid;place-items:center;padding:20px;background:var(--sg-bg)}
+.sg-app-fallback-card{background:#fff;border:1px solid var(--sg-border);border-radius:18px;box-shadow:var(--sg-shadow-card);padding:24px;max-width:420px;text-align:center}
+.sg-app-fallback-card button{min-height:44px;border:0;border-radius:999px;padding:11px 20px;background:var(--sg-brand);color:#fff;font-weight:700;cursor:pointer}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}
+}

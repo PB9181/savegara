@@ -1,3 +1,4 @@
+import "./portal.css";
 import { useEffect, useState } from "react";
 import { post } from "./portal-api";
 

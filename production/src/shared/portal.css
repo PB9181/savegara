@@ -464,3 +464,21 @@ details.pt-inv-section>summary{cursor:pointer;display:flex;gap:9px;align-items:c
   .pt-pay-cell{min-width:220px}
   .pt-collapse-card>*:not(summary){margin-left:14px;margin-right:14px}
 }
+
+/* Platform overhaul: Vendor + Nexus consistency/accessibility layer. */
+.pt-shell{width:100%;min-width:0}
+.pt-card,.pt-kpi,.pt-item,.pt-form,.pt-table-wrap{min-width:0}
+.pt-btn,.pt-btn-ghost,.pt-btn-accent,.pt-tab,.pt-subtab{min-height:44px}
+.pt-form input,.pt-form select,.pt-form textarea,.pt-filter-grid input,.pt-filter-grid select{min-height:44px;font-size:16px}
+.pt-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.pt-table th{font-size:12px;letter-spacing:.03em;text-transform:uppercase;color:var(--sg-text-muted);white-space:nowrap}
+.pt-table td{overflow-wrap:anywhere}
+.pt-badge.warn{background:var(--sg-warning-bg);color:var(--sg-warning)}
+.pt-ok{background:var(--sg-success-bg);color:var(--sg-success)}
+.pt-error{background:var(--sg-danger-bg);color:var(--sg-danger)}
+@media(max-width:640px){
+  .pt-shell{padding-inline:12px}.pt-card{padding:16px;border-radius:16px}
+  .pt-header{align-items:flex-start}.pt-tabs,.pt-subtabs{scrollbar-width:none}
+  .pt-tabs::-webkit-scrollbar,.pt-subtabs::-webkit-scrollbar{display:none}
+  .pt-flex>.pt-btn,.pt-flex>.pt-btn-ghost{flex:1 1 auto}
+}
