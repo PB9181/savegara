@@ -25,6 +25,29 @@ import { SUPPORT_SECTIONS, supportSectionFor } from "../shared/support-sections"
 type Vars = { session?: import("./lib").SessionUser };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
+app.use("*", async (c, next) => {
+  // Defence in depth for every API response. Static assets are served by
+  // Cloudflare; these headers protect JSON/PDF/CSV responses and downloads.
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self), payment=()");
+  c.header("Cross-Origin-Resource-Policy", "same-origin");
+  if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
+  // CSRF: browsers always send Origin on mutations. SameSite=Lax is the
+  // first wall; rejecting a mismatched Origin is the second. Non-browser
+  // API clients (no Origin, API-key/Bearer auth) are unaffected.
+  const method = c.req.method.toUpperCase();
+  const origin = c.req.header("origin");
+  if (!["GET", "HEAD", "OPTIONS"].includes(method) && origin) {
+    let originHost = "";
+    try { originHost = new URL(origin).host; } catch { /* invalid below */ }
+    const host = c.req.header("host") ?? new URL(c.req.url).host;
+    if (!originHost || originHost !== host)
+      return c.json({ error: "cross_site_blocked", message: "Cross-site request blocked" }, 403);
+  }
+  await next();
+});
 app.use("*", optionalSession);
 // Company standard: a temporary Nexus password (created by a Super Admin)
 // can only be used to set a personal password. Everything else stays locked
@@ -47,7 +70,8 @@ function nexusPermissionFor(method: string, path: string): string | null {
   if (/\/nexus\/(me|auth|setup)/.test(path)) return null;
   if (path.includes("/nexus/roles") || path.includes("/nexus/users")) return "settings.team";
   if (path.includes("/nexus/site-texts")) return m === "GET" ? "settings.site_text" : "settings.site_text";
-  if (path.includes("/nexus/company-profile") || path.includes("/nexus/invoice-profile") ||
+  if (path.includes("/nexus/invoice-profile")) return "money.invoices";
+  if (path.includes("/nexus/company-profile") ||
       path.includes("/nexus/settings")) return "settings.company";
   if (path.includes("/nexus/categories")) return m === "GET" ? "settings.categories" : "settings.categories";
   if (path.includes("/nexus/audit") || path.includes("/export/audit")) return "audit.view";
@@ -73,8 +97,15 @@ function nexusPermissionFor(method: string, path: string): string | null {
   if (path.includes("/nexus/vendors") || path.includes("/nexus/crm") ||
       path.includes("/nexus/takeover") || path.includes("/nexus/offers"))
     return m === "GET" ? "vendors.view" : "vendors.manage";
-  if (path.includes("/nexus/overview") || path.includes("/nexus/activity")) return "dashboard.view";
-  return null;
+  if (path.includes("/nexus/activity")) return m === "GET" ? "dashboard.view" : "support.resolve";
+  if (path.includes("/nexus/deals/") || path.includes("/nexus/documents")) return "vendors.review";
+  if (path.includes("/nexus/plus")) return "plus.verify";
+  if (path.includes("/nexus/invoice-profile")) return "money.invoices";
+  if (path.includes("/nexus/overview")) return "dashboard.view";
+  if (path.includes("/nexus/me")) return null;
+  // Default-deny unmapped Nexus mutations: a new route must declare its
+  // permission instead of silently opening to every signed-in admin.
+  return m === "GET" ? "dashboard.view" : "__deny__";
 }
 async function nexusPermissionsFor(c: any): Promise<{ role: string; roleId: string | null; roleName: string; permissions: string[] }> {
   const session = c.get("session");
@@ -107,6 +138,29 @@ app.use("/api/v1/nexus/*", async (c, next) => {
   if (!permissions.includes(needed))
     return c.json({ error: "forbidden", permission: needed,
       message: `Your role (${roleName}) does not include ${needed}. Ask Super Admin to edit the role in Settings -> Team & roles.` }, 403);
+  await next();
+});
+app.use("/api/v1/vendor/*", async (c, next) => {
+  const session = c.get("session");
+  if (!session || session.kind !== "vendor") { await next(); return; }
+  const role = session.vendorRole ?? "viewer";
+  const path = c.req.path, method = c.req.method.toUpperCase();
+  const ownAccount = path.includes("/vendor/me") || path.includes("/notifications");
+  if (session.vendorStatus && ["suspended", "rejected"].includes(session.vendorStatus) && !ownAccount && method !== "GET")
+    return c.json({ error: "forbidden", message: "Vendor account is not active — Nexus must reactivate it before changes." }, 403);
+  const managerOnly = /\/(money|sales|analytics|staff|api-keys|webhooks|webhook-deliveries|documents|invoices|export\/)|\/contract\/signed-copy/.test(path);
+  if (managerOnly && !["owner", "manager"].includes(role))
+    return c.json({ error: "forbidden", message: "Vendor owner/manager only" }, 403);
+  if (method === "GET" || ownAccount) { await next(); return; }
+  if (role === "viewer")
+    return c.json({ error: "forbidden", message: "Viewer role is read-only" }, 403);
+  if (role === "staff") {
+    const staffAllowed = path.includes("/vendor/orders") || path.includes("/vendor/plus/verify-card");
+    if (!staffAllowed)
+      return c.json({ error: "forbidden", message: "Staff role: bookings and redemption only. Ask owner/manager for offers/business changes." }, 403);
+  }
+  if (role === "manager" && path.includes("/vendor/contract/accept"))
+    return c.json({ error: "forbidden", message: "Only the vendor owner can sign the partnership contract" }, 403);
   await next();
 });
 app.onError((err, c) => {
@@ -916,6 +970,7 @@ function mapDeal(r: any) {
     rating: r.rating ? Number(r.rating) : undefined, reviewCount: r.review_count ?? 0,
     expiresAt: r.expires_at ?? undefined, paymentMode: r.payment_mode,
     tokenAmountPaisa: r.token_amount_paisa ?? undefined,
+    commissionRateBps: r.commission_rate_bps ?? 1000,
     terms: r.terms_inclusions ?? undefined, redemptionMethod: r.redemption_method ?? undefined,
     cancellationPolicy: r.cancellation_policy ?? undefined,
     photoUrl, imageUrl: photoUrl, photoUrls: photoUrlsFrom(r),
@@ -983,12 +1038,15 @@ app.get("/api/v1/deals", async (c) => {
     popularity: "(d.quantity_claimed + saved_count) DESC, d.created_at DESC",
   }[q.sort ?? "trending"] ?? "d.quantity_claimed DESC, d.created_at DESC";
   const limit = Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50));
-  const rows = await all<any>(c.env.DB, `${DEAL_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`, ...params, limit);
+  const offset = Math.min(10000, Math.max(0, parseInt(q.offset ?? "0") || 0));
+  const rows = await all<any>(c.env.DB, `${DEAL_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset);
+  const matching = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM (${DEAL_SELECT} WHERE ${where.join(" AND ")})`, ...params);
   const total = await first<any>(c.env.DB,
     `SELECT COUNT(*) n FROM deals d JOIN vendors v ON v.id=d.vendor_id
      WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
        AND (d.expires_at IS NULL OR d.expires_at > ?)`, nowIso());
-  return c.json({ deals: rows.map(mapDeal), totalLive: total?.n ?? rows.length });
+  return c.json({ deals: rows.map(mapDeal), totalLive: total?.n ?? rows.length, totalMatching: matching?.n ?? rows.length, limit, offset });
 });
 
 
@@ -1225,6 +1283,31 @@ app.post("/api/v1/auth/customer/signup", async (c) => {
   return c.json({ user: { id, name: input.name, mobile: input.mobile, email: input.email ?? null, mobileVerified: false }, token }, 201);
 });
 
+// Login throttling (migration 024): 10 failures / 15 min per account+IP.
+// Graceful if migration not yet run (deploy order still: migration first).
+async function loginThrottle(c: AppContext, kind: string, identifier: string) {
+  const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const idHash = await sha256Hex(`savegara-login:${kind}:${identifier.toLowerCase()}`);
+  const ipHash = await sha256Hex(`savegara-login-ip:${ip}`);
+  const since = new Date(Date.now() - 15 * 60_000).toISOString();
+  const row = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM auth_attempts WHERE kind=? AND identifier_hash=? AND ip_hash=?
+       AND success=0 AND created_at>?`, kind, idHash, ipHash, since).catch(() => null);
+  return {
+    blocked: (row?.n ?? 0) >= 10,
+    async record(success: boolean) {
+      await run(c.env.DB,
+        "INSERT INTO auth_attempts (id,kind,identifier_hash,ip_hash,success,created_at) VALUES (?,?,?,?,?,?)",
+        newId("auth"), kind, idHash, ipHash, success ? 1 : 0, nowIso()).catch(() => {});
+      if (success) await run(c.env.DB,
+        "DELETE FROM auth_attempts WHERE kind=? AND identifier_hash=? AND success=0",
+        kind, idHash).catch(() => {});
+    },
+  };
+}
+const tooManyLogins = (c: AppContext) => c.json({ error: "rate_limited",
+  message: "Too many failed sign-in attempts. Wait 15 minutes or reset your password." }, 429);
+
 const loginSchema = z.object({
   identifier: z.string().trim().min(3), // mobile or email
   password: z.string().min(1),
@@ -1233,12 +1316,17 @@ const loginSchema = z.object({
 app.post("/api/v1/auth/customer/login", async (c) => {
   const input = await body(c, loginSchema);
   if (isResponse(input)) return input;
+  const throttle = await loginThrottle(c, "customer", input.identifier);
+  if (throttle.blocked) return tooManyLogins(c);
   const ident = input.identifier.replace(/[\s-]/g, "");
   const user = await first<any>(c.env.DB,
     "SELECT * FROM users WHERE (mobile = ? OR email = ?) AND status = 'active' AND deleted_at IS NULL",
     ident, input.identifier.toLowerCase());
-  if (!user || !(await verifyPassword(input.password, user.password_hash)))
+  if (!user || !(await verifyPassword(input.password, user.password_hash))) {
+    await throttle.record(false);
     return c.json({ error: "unauthorized", message: "Wrong mobile/email or password" }, 401);
+  }
+  await throttle.record(true);
   const token = await createSession(c, { userId: user.id });
   return c.json({ user: publicUser(user), token });
 });
@@ -1670,12 +1758,17 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
 app.post("/api/v1/vendor/auth/login", async (c) => {
   const input = await body(c, z.object({ email: emailSchema, password: z.string().min(1) }));
   if (isResponse(input)) return input;
+  const throttle = await loginThrottle(c, "vendor", input.email);
+  if (throttle.blocked) return tooManyLogins(c);
   const staff = await first<any>(c.env.DB,
     `SELECT vs.*, v.business_name, v.status AS vendor_status FROM vendor_staff vs
      JOIN vendors v ON v.id = vs.vendor_id
      WHERE vs.email = ? AND vs.status = 'active' AND v.deleted_at IS NULL`, input.email);
-  if (!staff || !(await verifyPassword(input.password, staff.password_hash)))
+  if (!staff || !(await verifyPassword(input.password, staff.password_hash))) {
+    await throttle.record(false);
     return c.json({ error: "unauthorized", message: "Wrong email or password" }, 401);
+  }
+  await throttle.record(true);
   const token = await createSession(c, { vendorStaffId: staff.id });
   return c.json({
     vendor: { id: staff.vendor_id, businessName: staff.business_name, status: staff.vendor_status },
@@ -2281,7 +2374,8 @@ app.post("/api/v1/vendor/orders/:id/accept", requireKind("vendor"), async (c) =>
   if (claim.status !== "pending_acceptance")
     return c.json({ error: "conflict", message: `Booking is ${claim.status}, cannot accept` }, 409);
   const now = nowIso();
-  await run(c.env.DB, "UPDATE claims SET status='issued', accepted_at=?, updated_at=? WHERE id=? AND status='pending_acceptance'", now, now, claim.id);
+  const upd = await run(c.env.DB, "UPDATE claims SET status='issued', accepted_at=?, updated_at=? WHERE id=? AND status='pending_acceptance'", now, now, claim.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Booking changed — refresh" }, 409);
   await bookingEvent(c.env.DB, claim.id, "vendor", c.get("session")!.vendorStaffId ?? claim.vendor_id,
     "accepted", "awaiting_acceptance", "confirmed", "Vendor accepted — customer entitled");
   await notify(c.env.DB, "customer", claim.user_id, "claim_accepted", "Booking accepted — you're entitled ✓",
@@ -2305,9 +2399,10 @@ app.post("/api/v1/vendor/orders/:id/decline", requireKind("vendor"), async (c) =
     return c.json({ error: "conflict", message: `Booking is ${claim.status}, cannot decline` }, 409);
   const now = nowIso();
   const payout = claim.amount_paid_paisa > 0 ? "refund_due" : "none";
-  await run(c.env.DB,
-    "UPDATE claims SET status='cancelled', declined_at=?, cancelled_at=?, payout_status=?, updated_at=? WHERE id=?",
+  const upd = await run(c.env.DB,
+    "UPDATE claims SET status='cancelled', declined_at=?, cancelled_at=?, payout_status=?, updated_at=? WHERE id=? AND status='pending_acceptance'",
     now, now, payout, now, claim.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Booking changed — refresh" }, 409);
   await bookingEvent(c.env.DB, claim.id, "vendor", c.get("session")!.vendorStaffId ?? claim.vendor_id,
     "declined", "awaiting_acceptance", "cancelled", input.reason);
   await run(c.env.DB, "UPDATE deals SET quantity_claimed=MAX(0,quantity_claimed-?), updated_at=? WHERE id=?",
@@ -2349,9 +2444,11 @@ async function checkInClaim(c: any, claim: any) {
     return c.json({ ok: true, alreadyCheckedIn: true, claim: { id: claim.id,
       claimCode: claim.claim_code, stage: "checked_in", checkedInAt: claim.checked_in_at } });
   const now = nowIso();
-  await run(c.env.DB,
+  const upd = await run(c.env.DB,
     "UPDATE claims SET checked_in_at=?, checked_in_by_staff_id=?, updated_at=? WHERE id=? AND status='issued' AND checked_in_at IS NULL",
     now, s.vendorStaffId, now, claim.id);
+  if (!upd?.meta?.changes)
+    return c.json({ ok: true, alreadyCheckedIn: true, claim: { id: claim.id, claimCode: claim.claim_code, stage: "checked_in", checkedInAt: claim.checked_in_at ?? now } });
   await bookingEvent(c.env.DB, claim.id, "vendor", s.vendorStaffId ?? s.vendorId,
     "checked_in", "confirmed", "checked_in", "Customer arrived at venue");
   await notify(c.env.DB, "customer", claim.user_id, "claim_checked_in", "Checked in ✓",
@@ -2443,7 +2540,7 @@ app.get("/api/v1/claims/:id/timeline", async (c) => {
      FROM claims cl JOIN deals d ON d.id=cl.deal_id JOIN vendors v ON v.id=cl.vendor_id
      JOIN users u ON u.id=cl.user_id WHERE cl.id=?`, c.req.param("id"));
   if (!claim) return c.json({ error: "not_found", message: "Claim not found" }, 404);
-  const allowed = s.kind === "nexus"
+  const allowed = (s.kind === "nexus" && (await hasNexusPermission(c, "support.view") || await hasNexusPermission(c, "vendors.view")))
     || (s.kind === "customer" && claim.user_id === s.userId)
     || (s.kind === "vendor" && claim.vendor_id === s.vendorId);
   if (!allowed) return c.json({ error: "not_found", message: "Claim not found" }, 404);
@@ -2499,7 +2596,14 @@ app.post("/api/v1/claims/:id/messages", async (c) => {
 });
 
 // Vendor offer edit / business / money / sales (portal v1)
-const offerPatch = offerCreate.partial().extend({ status: z.enum(["paused", "live", "ended"]).optional() });
+const offerPatch = offerCreate.partial().extend({
+  status: z.enum(["paused", "live", "ended"]).optional(),
+  tokenAmountPaisa: z.number().int().positive().nullable().optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+  memberPricePaisa: z.number().int().positive().nullable().optional(),
+  peakPricePaisa: z.number().int().positive().nullable().optional(),
+  offPeakPricePaisa: z.number().int().positive().nullable().optional(),
+});
 app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
   const input = await body(c, offerPatch);
   if (isResponse(input)) return input;
@@ -2527,17 +2631,17 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     bookable=?, accept_required=?, video_key=?, updated_at=? WHERE id=?`,
     input.title ?? deal.title, input.description ?? deal.description, category?.id ?? null, status, pausedReason,
     normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
-    input.tokenAmountPaisa ?? deal.token_amount_paisa, input.termsInclusions ?? deal.terms_inclusions,
-    input.redemptionMethod ?? deal.redemption_method, input.expiresAt ?? deal.expires_at,
+    input.tokenAmountPaisa === undefined ? deal.token_amount_paisa : input.tokenAmountPaisa, input.termsInclusions ?? deal.terms_inclusions,
+    input.redemptionMethod ?? deal.redemption_method, input.expiresAt === undefined ? deal.expires_at : input.expiresAt,
     newPhotoJson,
     input.deliveryMode ?? deal.delivery_mode,
     JSON.stringify({ areas: input.deliveryAreas ?? parseJson(deal.delivery_json)?.areas ?? null,
       prepMinutes: input.deliveryPrepMinutes ?? parseJson(deal.delivery_json)?.prepMinutes ?? null,
       freeThresholdPaisa: input.freeDeliveryThresholdPaisa ?? parseJson(deal.delivery_json)?.freeThresholdPaisa ?? null }),
-    input.memberPricePaisa ?? deal.member_price_paisa,
+    input.memberPricePaisa === undefined ? deal.member_price_paisa : input.memberPricePaisa,
     input.plusMemberOnly === undefined ? deal.plus_member_only : input.plusMemberOnly ? 1 : 0,
     input.plusEarlyAccessMinutes ?? deal.plus_early_access_minutes,
-    input.peakPricePaisa ?? deal.peak_price_paisa, input.offPeakPricePaisa ?? deal.off_peak_price_paisa,
+    input.peakPricePaisa === undefined ? deal.peak_price_paisa : input.peakPricePaisa, input.offPeakPricePaisa === undefined ? deal.off_peak_price_paisa : input.offPeakPricePaisa,
     input.bookable === undefined ? deal.bookable : input.bookable ? 1 : 0,
     input.acceptRequired === undefined ? deal.accept_required : input.acceptRequired ? 1 : 0,
     input.videoUrl === undefined ? deal.video_key : (input.videoUrl || null),
@@ -3009,7 +3113,8 @@ app.post("/api/v1/nexus/payouts/:claimId/mark-paid", requireKind("nexus"), async
   if (claim.payout_status !== "released")
     return c.json({ error: "conflict", message: `Payout is ${claim.payout_status}, only released payouts can be marked paid` }, 409);
   const now = nowIso(), s = c.get("session")!;
-  await run(c.env.DB, "UPDATE claims SET payout_status='paid_out', updated_at=? WHERE id=? AND payout_status='released'", now, claim.id);
+  const upd = await run(c.env.DB, "UPDATE claims SET payout_status='paid_out', updated_at=? WHERE id=? AND payout_status='released'", now, claim.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Payout already changed — refresh Money" }, 409);
   await run(c.env.DB,
     `INSERT INTO payout_ledger (id, vendor_id, claim_id, entry_kind, amount_paisa, method, reference, note, created_by, created_at)
      VALUES (?, ?, ?, 'paid_out', ?, ?, ?, ?, ?, ?)`,
@@ -3165,9 +3270,9 @@ app.post("/api/v1/notifications/:id/restore", async (c) => {
   const recipientId = notificationRecipientId(s);
   const r: any = await run(c.env.DB,
     `UPDATE notifications SET archived_at=NULL, archive_reason=NULL, dismissed_at=NULL,
-        read_at=NULL
+        read_at=?
       WHERE id=? AND recipient_kind=? AND recipient_id=? AND archived_at IS NOT NULL`,
-    c.req.param("id"), s.kind, recipientId);
+    nowIso(), c.req.param("id"), s.kind, recipientId);
   if (!(r?.meta?.changes)) return c.json({ error: "not_found", message: "Archived notification not found." }, 404);
   return c.json({ ok: true, message: "Restored to inbox." });
 });
@@ -3227,10 +3332,15 @@ app.post("/api/v1/nexus/setup", async (c) => {
 app.post("/api/v1/nexus/auth/login", async (c) => {
   const input = await body(c, z.object({ email: emailSchema, password: z.string().min(1) }));
   if (isResponse(input)) return input;
+  const throttle = await loginThrottle(c, "nexus", input.email);
+  if (throttle.blocked) return tooManyLogins(c);
   const user = await first<any>(c.env.DB,
     "SELECT * FROM nexus_users WHERE email = ? AND status = 'active'", input.email);
-  if (!user || !(await verifyPassword(input.password, user.password_hash)))
+  if (!user || !(await verifyPassword(input.password, user.password_hash))) {
+    await throttle.record(false);
     return c.json({ error: "unauthorized", message: "Wrong email or password" }, 401);
+  }
+  await throttle.record(true);
   if (user.totp_enabled_at) {
     // Password alone never creates a session once 2FA is on.
     const challengeToken = randomToken(32);
@@ -3523,11 +3633,14 @@ app.post("/api/v1/nexus/activity/sweep", requireKind("nexus"), async (c) =>
 
 app.post("/api/v1/nexus/vendors/:id/approve", requireKind("nexus"), async (c) => {
   const s = c.get("session")!;
-  const vendor = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id = ?", c.req.param("id"));
+  const vendor = await first<any>(c.env.DB, "SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL", c.req.param("id"));
   if (!vendor) return c.json({ error: "not_found" }, 404);
-  await run(c.env.DB,
-    "UPDATE vendors SET status='active', approved_by=?, approved_at=?, updated_at=? WHERE id=?",
+  if (vendor.status !== "pending_approval")
+    return c.json({ error: "conflict", message: `Vendor is ${vendor.status}; use status change with a reason instead of approve` }, 409);
+  const upd = await run(c.env.DB,
+    "UPDATE vendors SET status='active', approved_by=?, approved_at=?, updated_at=? WHERE id=? AND status='pending_approval'",
     s.nexusUserId, nowIso(), nowIso(), vendor.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Vendor changed — refresh" }, 409);
   await run(c.env.DB,
     `INSERT INTO audit_log (id, actor_kind, actor_id, action, entity_kind, entity_id, vendor_id, vendor_visible, created_at)
      VALUES (?, 'nexus', ?, 'vendor_approve', 'vendor', ?, ?, 1, ?)`,
@@ -4820,9 +4933,6 @@ app.get("/api/v1/nexus/rewards", requireKind("nexus"), async (c) => {
 
 
 app.put("/api/v1/nexus/rewards/config", requireKind("nexus"), async (c) => {
-  const role = c.get("session")?.nexusRole ?? "";
-  if (!["nexus_super_admin", "platform_admin", "finance_admin"].includes(role))
-    return c.json({ error: "forbidden", message: "Super Admin / Platform / Finance only" }, 403);
   const rawInput = await body(c, rewardsConfigSchema); if (isResponse(rawInput)) return rawInput;
   const input = rewardsConfigSchema.parse(rawInput);
   await saveSiteSetting(c.env.DB, "rewards_config", input, c.get("session")!.nexusUserId!);
@@ -5893,7 +6003,7 @@ app.post("/api/v1/nexus/vendors/:id/takeover", requireKind("nexus"), async (c) =
   const owner = await first<any>(c.env.DB,
     "SELECT vs.*, v.business_name FROM vendor_staff vs JOIN vendors v ON v.id=vs.vendor_id WHERE vs.vendor_id=? AND vs.role='owner' AND vs.status='active'", vendorId);
   if (!owner) return c.json({ error: "not_found", message: "Vendor owner account not found" }, 404);
-  const token = await createSession(c, { vendorStaffId: owner.id });
+  const token = await createSession(c, { vendorStaffId: owner.id }, { setCookie: false, ttlMinutes: 60 });
   const sessionRow = await first<any>(c.env.DB, "SELECT id FROM sessions WHERE token_hash=?", await sha256Hex(token));
   const takeoverId = newId("tko");
   await run(c.env.DB, `INSERT INTO takeover_sessions (id, nexus_user_id, vendor_id, session_id, reason, started_at)
@@ -5908,6 +6018,8 @@ app.post("/api/v1/nexus/vendors/:id/takeover", requireKind("nexus"), async (c) =
 app.post("/api/v1/nexus/takeover/:id/end", requireKind("nexus"), async (c) => {
   const row = await first<any>(c.env.DB, "SELECT * FROM takeover_sessions WHERE id=? AND ended_at IS NULL", c.req.param("id"));
   if (!row) return c.json({ error: "not_found", message: "Active takeover not found" }, 404);
+  if (!requireSuperAdmin(c) && row.nexus_user_id !== c.get("session")!.nexusUserId)
+    return c.json({ error: "forbidden", message: "Only the admin who started takeover (or Super Admin) can end it" }, 403);
   if (row.session_id) await run(c.env.DB, "UPDATE sessions SET revoked_at=? WHERE id=?", nowIso(), row.session_id);
   await run(c.env.DB, "UPDATE takeover_sessions SET ended_at=? WHERE id=?", nowIso(), row.id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "takeover_end", "vendor", row.vendor_id, row.vendor_id, row.reason, { takeoverId: row.id }, true);
@@ -6462,19 +6574,34 @@ app.post("/api/v1/nexus/guarantee/:id/resolve", requireKind("nexus"), async (c) 
   const g = await first<any>(c.env.DB, "SELECT * FROM guarantee_cases WHERE id=?", c.req.param("id"));
   if (!g) return c.json({ error: "not_found" }, 404);
   if (g.status !== "open") return c.json({ error: "conflict", message: `Already ${g.status}` }, 409);
+  const claim = await first<any>(c.env.DB, "SELECT * FROM claims WHERE id=?", g.claim_id);
+  if (input.resolution === "points_credit" && !(input.points && input.points > 0))
+    return c.json({ error: "validation", message: "Enter points greater than 0 for a points credit" }, 422);
+  if (input.resolution === "rebook" && !input.note)
+    return c.json({ error: "validation", message: "Add rebook instructions for the customer/vendor" }, 422);
+  if (input.resolution === "refund") {
+    if (!claim || !(claim.amount_paid_paisa > 0))
+      return c.json({ error: "conflict", message: "No money was paid through SaveGara on this claim — use points credit/rebook/reject, not refund" }, 409);
+    if (!["held", "released"].includes(claim.payout_status))
+      return c.json({ error: "conflict", message: `Payout is ${claim.payout_status}; refund cannot be created here (paid-out needs vendor recovery first)` }, 409);
+  }
   const now = nowIso();
-  await run(c.env.DB, `UPDATE guarantee_cases SET status=?, resolved_by=?, resolution_note=?,
-      assigned_to=?, priority=?, vendor_response=?, updated_at=? WHERE id=?`,
+  const upd = await run(c.env.DB, `UPDATE guarantee_cases SET status=?, resolved_by=?, resolution_note=?,
+      assigned_to=?, priority=?, vendor_response=?, updated_at=? WHERE id=? AND status='open'`,
     input.resolution, c.get("session")!.nexusUserId, input.note ?? null,
     input.assignedTo === undefined ? g.assigned_to : input.assignedTo,
     input.priority ?? g.priority, input.vendorResponse ?? g.vendor_response, now, g.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Case already resolved — refresh" }, 409);
   if (input.resolution === "points_credit" && (input.points ?? 0) > 0) {
     await recordPoints(c.env.DB, g.user_id, input.points ?? 0, "guarantee", "guarantee_case", g.id,
       { note: input.note ?? null, actorKind: "nexus",
         actorId: c.get("session")!.nexusUserId });
   }
   if (input.resolution === "refund")
-    await run(c.env.DB, "UPDATE claims SET payout_status='refund_due', status='disputed', updated_at=? WHERE id=?", now, g.claim_id);
+    await run(c.env.DB, "UPDATE claims SET payout_status='refund_due', status='disputed', updated_at=? WHERE id=? AND amount_paid_paisa>0 AND payout_status IN ('held','released')", now, g.claim_id);
+  if (input.resolution === "rebook" && claim)
+    await notify(c.env.DB, "vendor", claim.vendor_id, "guarantee_rebook", "Purchase Guarantee: rebook customer",
+      input.note ?? "Nexus resolved this case as a rebook.", "guarantee_case", g.id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "guarantee_resolved", "guarantee_case", g.id, null, input.note ?? input.resolution);
   await notify(c.env.DB, "customer", g.user_id, "guarantee_resolved", `Purchase Guarantee: ${input.resolution.replaceAll("_", " ")}`,
     input.note ?? "Nexus resolved your case.", "guarantee_case", g.id);
@@ -6529,11 +6656,12 @@ app.post("/api/v1/nexus/community/:id/moderate", requireKind("nexus"), async (c)
   if (row.status !== "pending")
     return c.json({ error: "conflict", message: `Already ${row.status} — scout points are awarded once only` }, 409);
   const now = nowIso(), actor = c.get("session")!.nexusUserId!;
-  await run(c.env.DB, `UPDATE community_deals SET status=?, assigned_to=?, reviewed_by=?,
+  const upd = await run(c.env.DB, `UPDATE community_deals SET status=?, assigned_to=?, reviewed_by=?,
       review_reason=?, reviewed_at=?, updated_at=? WHERE id=? AND status='pending'`,
     input.approve ? "approved" : "rejected",
     input.assignedTo === undefined ? row.assigned_to : input.assignedTo,
     actor, input.reason ?? null, now, now, row.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Already moderated — refresh" }, 409);
   if (input.approve) {
     await recordPoints(c.env.DB, row.user_id, 25, "community_scout", "community_deal", row.id,
       { actorKind: "nexus", actorId: actor });
@@ -6927,9 +7055,6 @@ app.get("/api/v1/nexus/company-profile", requireKind("nexus"), async (c) => c.js
   guidance: "One central profile: invoices, Plus payment details, customer footer, support and vendor communication read from here. Owner contact stays private unless Show owner publicly is on. Confirm legal/PAN/VAT details before live invoices.",
 }));
 app.put("/api/v1/nexus/company-profile", requireKind("nexus"), async (c) => {
-  const role = c.get("session")?.nexusRole ?? "";
-  if (!["nexus_super_admin", "platform_admin", "finance_admin"].includes(role))
-    return c.json({ error: "forbidden", message: "Super Admin / Platform / Finance only" }, 403);
   const rawInput = await body(c, companyProfileSchema); if (isResponse(rawInput)) return rawInput;
   const input = companyProfileSchema.parse(rawInput);
   for (const k of ["supportEmail", "vendorEmail", "financeEmail", "grievanceEmail", "ownerEmail"] as const)
@@ -6968,12 +7093,7 @@ app.get("/api/v1/nexus/site-texts", requireKind("nexus"), async (c) => {
       "{count} style placeholders are filled by the app; keep them.",
   });
 });
-function siteTextEditor(c: any): boolean {
-  return ["nexus_super_admin", "platform_admin"].includes(c.get("session")?.nexusRole ?? "");
-}
 app.put("/api/v1/nexus/site-texts", requireKind("nexus"), async (c) => {
-  if (!siteTextEditor(c))
-    return c.json({ error: "forbidden", message: "Super Admin / Platform Admin only" }, 403);
   const input = await body(c, z.object({
     texts: z.record(z.string(), z.string().max(1000)),
   }));
@@ -6994,8 +7114,6 @@ app.put("/api/v1/nexus/site-texts", requireKind("nexus"), async (c) => {
     message: "Site text saved — the app shows your wording on next load." });
 });
 app.post("/api/v1/nexus/site-texts/reset", requireKind("nexus"), async (c) => {
-  if (!siteTextEditor(c))
-    return c.json({ error: "forbidden", message: "Super Admin / Platform Admin only" }, 403);
   const input = await body(c, z.object({ key: z.string().max(80).optional() }));
   if (isResponse(input)) return input;
   if (input.key && !SITE_TEXT_KEYS.has(input.key))
@@ -7038,8 +7156,12 @@ app.patch("/api/v1/nexus/settings", requireKind("nexus"), async (c) => {
     await set("plus_prices", { monthlyPaisa: input.plusMonthlyPaisa ?? cur.monthlyPaisa, yearlyPaisa: input.plusYearlyPaisa ?? cur.yearlyPaisa });
   }
   if (input.paymentDetails) {
-    await set("payment_details", input.paymentDetails);
-    const central = { ...(await companyProfile(c.env.DB)), ...input.paymentDetails };
+    const allowed = ["esewa", "khalti", "fonepay", "bankName", "accountName",
+      "accountNumber", "paymentInstructions"];
+    const clean = Object.fromEntries(Object.entries(input.paymentDetails)
+      .filter(([k]) => allowed.includes(k)));
+    await set("payment_details", clean);
+    const central = { ...(await companyProfile(c.env.DB)), ...clean };
     await set("company_profile", central);
   }
   if (input.comingSoon != null) await set("coming_soon", input.comingSoon);
@@ -7336,6 +7458,8 @@ async function documentForSession(c: any, id: string) {
      JOIN vendors v ON v.id=d.vendor_id WHERE d.id=?`, id);
   if (!doc) return null;
   if (s.kind === "vendor" && doc.vendor_id !== s.vendorId) return null;
+  if (s.kind === "vendor" && !["owner", "manager"].includes(s.vendorRole ?? "")) return null;
+  if (s.kind === "nexus" && !(await hasNexusPermission(c, "vendors.review"))) return null;
   if (s.kind !== "vendor" && s.kind !== "nexus") return null;
   return doc;
 }
@@ -7343,6 +7467,9 @@ app.get("/api/v1/documents/:id/download", async (c) => {
   const doc = await documentForSession(c, c.req.param("id")!);
   if (!doc) return c.json({ error: "not_found", message: "Document not found" }, 404);
   if (!c.env.MEDIA) return c.json({ error: "media_not_connected", message: "Document storage is not connected" }, 503);
+  if (c.get("session")?.kind === "nexus")
+    await audit(c.env.DB, c.get("session")!.nexusUserId!, "vendor_document_downloaded",
+      "vendor_document", doc.id, doc.vendor_id, doc.kind, null, true);
   const object = await c.env.MEDIA.get(doc.file_key);
   if (!object) return c.json({ error: "not_found", message: "Document file missing" }, 404);
   return new Response(object.body, { headers: {
@@ -8024,11 +8151,12 @@ app.post("/api/v1/nexus/refunds/:claimId/mark-refunded", requireKind("nexus"), a
   if (!claim || claim.payout_status !== "refund_due")
     return c.json({ error: "conflict", message: "No refund due on this claim" }, 409);
   const now = nowIso();
-  await run(c.env.DB, "UPDATE claims SET payout_status='refunded', updated_at=? WHERE id=?", now, claim.id);
+  const upd = await run(c.env.DB, "UPDATE claims SET payout_status='refunded', updated_at=? WHERE id=? AND payout_status='refund_due'", now, claim.id);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Refund already changed — refresh Money" }, 409);
   await run(c.env.DB, `INSERT INTO payout_ledger (id, vendor_id, claim_id, entry_kind, amount_paisa, method, reference, note, created_by, created_at)
     VALUES (?, ?, ?, 'refunded', ?, ?, ?, 'Customer refund sent manually', ?, ?)`,
     newId("pay"), claim.vendor_id, claim.id, claim.amount_paid_paisa, input.method,
-    input.reference, c.get("session")!.nexusUserId, now).catch(() => {});
+    input.reference, c.get("session")!.nexusUserId, now);
   await bookingEvent(c.env.DB, claim.id, "nexus", c.get("session")!.nexusUserId ?? "nexus",
     "refunded", "cancelled", "cancelled", `Refund via ${input.method} ref ${input.reference}`);
   await notify(c.env.DB, "customer", claim.user_id, "refund_sent", "Refund sent",
@@ -8400,13 +8528,14 @@ app.post("/api/v1/nexus/invoices/:id/payments", requireKind("nexus"), async (c) 
   if (input.amountPaisa > invoiceBalance(d.inv)) return c.json({ error: "validation", message: "Payment exceeds balance due" }, 422);
   const paid = d.inv.paid_paisa + input.amountPaisa;
   const balance = d.inv.total_paisa - paid - d.inv.credited_paisa;
+  const upd = await run(c.env.DB, "UPDATE vendor_invoices SET paid_paisa=?,status=?,updated_at=? WHERE id=? AND paid_paisa=? AND credited_paisa=? AND status NOT IN ('draft','void')",
+    paid, balance <= 0 ? "paid" : "partially_paid", nowIso(), d.inv.id, d.inv.paid_paisa, d.inv.credited_paisa);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Invoice changed — refresh before recording payment" }, 409);
   await run(c.env.DB, `INSERT INTO vendor_invoice_payments
     (id,invoice_id,amount_paisa,method,reference,received_at,note,recorded_by,created_at)
     VALUES (?,?,?,?,?,?,?,?,?)`, newId("ivp"), d.inv.id, input.amountPaisa, input.method,
     input.reference ?? null, input.receivedAt ?? new Date().toISOString().slice(0, 10),
     input.note ?? null, c.get("session")!.nexusUserId, nowIso());
-  await run(c.env.DB, "UPDATE vendor_invoices SET paid_paisa=?,status=?,updated_at=? WHERE id=?",
-    paid, balance <= 0 ? "paid" : "partially_paid", nowIso(), d.inv.id);
   await notify(c.env.DB, "vendor", d.inv.vendor_id, "invoice_payment_received",
     `Payment received for ${d.inv.invoice_number}`, `${moneyNpr(input.amountPaisa)} via ${input.method}`, "invoice", d.inv.id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "invoice_payment_recorded", "invoice", d.inv.id,
@@ -8427,8 +8556,14 @@ app.post("/api/v1/nexus/invoices/:id/credit-notes", requireKind("nexus"), async 
   if (total > remaining) return c.json({ error: "validation", message: "Credit exceeds uncredited invoice total" }, 422);
   const seller = JSON.parse(d.inv.seller_profile_json || "{}");
   const taxable = input.taxablePaisa ?? (seller.vatRegistered ? Math.round(total * 100 / 113) : total);
+  if (taxable > total) return c.json({ error: "validation", message: "Taxable amount cannot exceed credit total" }, 422);
   const vat = Math.max(0, total - taxable);
   const issueDate = input.issueDate ?? new Date().toISOString().slice(0, 10);
+  const credited = d.inv.credited_paisa + total;
+  const balance = d.inv.total_paisa - d.inv.paid_paisa - credited;
+  const upd = await run(c.env.DB, "UPDATE vendor_invoices SET credited_paisa=?,status=?,updated_at=? WHERE id=? AND paid_paisa=? AND credited_paisa=? AND status NOT IN ('draft','void')",
+    credited, balance <= 0 ? "paid" : d.inv.paid_paisa ? "partially_paid" : "issued", nowIso(), d.inv.id, d.inv.paid_paisa, d.inv.credited_paisa);
+  if (!upd?.meta?.changes) return c.json({ error: "conflict", message: "Invoice changed — refresh before credit note" }, 409);
   const numbering = await nextInvoiceNumber(c.env.DB, "vendor_credit_notes", issueDate, "SG-CN");
   const cnId = newId("cn");
   await run(c.env.DB, `INSERT INTO vendor_credit_notes
@@ -8436,10 +8571,6 @@ app.post("/api/v1/nexus/invoices/:id/credit-notes", requireKind("nexus"), async 
      taxable_paisa,vat_paisa,total_paisa,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     cnId, numbering.number, numbering.year, numbering.seq, d.inv.id, d.inv.vendor_id,
     issueDate, input.reason, taxable, vat, total, c.get("session")!.nexusUserId, nowIso());
-  const credited = d.inv.credited_paisa + total;
-  const balance = d.inv.total_paisa - d.inv.paid_paisa - credited;
-  await run(c.env.DB, "UPDATE vendor_invoices SET credited_paisa=?,status=?,updated_at=? WHERE id=?",
-    credited, balance <= 0 ? "paid" : d.inv.paid_paisa ? "partially_paid" : "issued", nowIso(), d.inv.id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "credit_note_issued", "credit_note", cnId,
     d.inv.vendor_id, numbering.number, { invoice: d.inv.invoice_number, totalPaisa: total }, true);
   return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, d.inv.id)),

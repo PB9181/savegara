@@ -28,6 +28,7 @@ export interface SessionUser {
   vendorStaffId?: string;
   vendorId?: string;
   vendorRole?: string;
+  vendorStatus?: string;
   nexusUserId?: string;
   nexusRole?: string;
   mustChangePassword?: boolean;

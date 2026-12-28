@@ -13,9 +13,11 @@ const SESSION_DAYS = 30;
 export async function createSession(
   c: AppContext,
   fields: { userId?: string; vendorStaffId?: string; nexusUserId?: string },
+  opts: { setCookie?: boolean; ttlMinutes?: number } = {},
 ): Promise<string> {
   const token = randomToken(32);
-  const expires = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
+  const ttlMs = opts.ttlMinutes ? opts.ttlMinutes * 60_000 : SESSION_DAYS * 86400_000;
+  const expires = new Date(Date.now() + ttlMs).toISOString();
   const now = nowIso();
   const ip = c.req.header("cf-connecting-ip") ??
     c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
@@ -28,12 +30,12 @@ export async function createSession(
     c.req.header("user-agent") ?? null, expires, now, now,
     ip ? await sha256Hex(`savegara-session-ip-v1:${ip}`) : null,
   );
-  setCookie(c, COOKIE, token, {
+  if (opts.setCookie !== false) setCookie(c, COOKIE, token, {
     httpOnly: true,
     secure: c.env.APP_ENV === "production",
     sameSite: "Lax",
     path: "/",
-    maxAge: SESSION_DAYS * 86400,
+    maxAge: Math.floor(ttlMs / 1000),
   });
   return token;
 }
@@ -45,10 +47,15 @@ async function loadSession(c: AppContext): Promise<SessionUser | null> {
   const row = await first<any>(
     c.env.DB,
     `SELECT s.id, s.user_id, s.vendor_staff_id, s.nexus_user_id, s.last_seen_at,
-            vs.vendor_id, vs.role AS vendor_role, nu.role AS nexus_role,
+            vs.vendor_id, vs.role AS vendor_role, vs.status AS vendor_staff_status,
+            v.status AS vendor_status, v.deleted_at AS vendor_deleted_at,
+            u.status AS user_status, u.deleted_at AS user_deleted_at,
+            nu.role AS nexus_role, nu.status AS nexus_status,
             nu.must_change_password AS nexus_must_change_password
      FROM sessions s
+     LEFT JOIN users u ON u.id = s.user_id
      LEFT JOIN vendor_staff vs ON vs.id = s.vendor_staff_id
+     LEFT JOIN vendors v ON v.id = vs.vendor_id
      LEFT JOIN nexus_users nu ON nu.id = s.nexus_user_id
      WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
     await sha256Hex(token), nowIso(),
@@ -59,15 +66,22 @@ async function loadSession(c: AppContext): Promise<SessionUser | null> {
   if (!row.last_seen_at || Date.now() - Date.parse(row.last_seen_at) > 15 * 60_000)
     await run(c.env.DB, "UPDATE sessions SET last_seen_at = ? WHERE id = ?", nowIso(), row.id)
       .catch(() => {});
-  if (row.nexus_user_id)
+  if (row.nexus_user_id) {
+    if (row.nexus_status !== "active") return null;
     return { sessionId: row.id, kind: "nexus", nexusUserId: row.nexus_user_id,
       nexusRole: row.nexus_role, mustChangePassword: !!row.nexus_must_change_password };
-  if (row.vendor_staff_id)
+  }
+  if (row.vendor_staff_id) {
+    if (row.vendor_staff_status !== "active" || row.vendor_deleted_at) return null;
     return {
       sessionId: row.id, kind: "vendor", vendorStaffId: row.vendor_staff_id,
-      vendorId: row.vendor_id, vendorRole: row.vendor_role,
+      vendorId: row.vendor_id, vendorRole: row.vendor_role, vendorStatus: row.vendor_status,
     };
-  if (row.user_id) return { sessionId: row.id, kind: "customer", userId: row.user_id };
+  }
+  if (row.user_id) {
+    if (row.user_status !== "active" || row.user_deleted_at) return null;
+    return { sessionId: row.id, kind: "customer", userId: row.user_id };
+  }
   return null;
 }
 
