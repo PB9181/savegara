@@ -110,16 +110,21 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   `010-notification-dismissal.sql` before deploy.
 
 ## Chatbot / support — LIVE (rule-based live guide, no AI model yet)
-- 🌐/👤 `POST /chat` {message} — English + Roman Nepali rules grounded in
-  live deals (cheapest/ending/keyword search), signed-in wallet/Plus/rewards;
-  returns deal cards + `resolved/needsHuman/suggestedAction`; never invents
-  deals/prices/prizes. Browser voice (Web Speech recognition/synthesis) is
-  client-side; SaveGara receives only the text question.
-- 🌐/👤 `POST /chat/escalate` {message, transcript, attemptedResolution,
-  stillNeedsHuman, claimCode?, contactPhone?, contactEmail?} — resolve-first
-  ticket gate: vague/generic/link-spam/gibberish returns 422 and creates NO
-  ticket; duplicates return the existing ticket; max 3 open chatbot tickets
-  per customer/vendor/contact in 24h; guests need phone/email for reply
+- 🌐/👤 `POST /chat` {message} — English + Roman Nepali + Devanagari
+  (Nepali voice) rules grounded in live deals (cheapest/ending/keyword
+  search), signed-in wallet/Plus/rewards; returns deal cards +
+  `resolved/needsHuman/suggestedAction`; never invents deals/prices/prizes.
+  No "did that solve it?" prompt: only when it cannot solve a genuine
+  problem does `needsHuman` tell the client to show email/call (company
+  profile) + ticket. Browser voice is client-side, Auto = Nepali
+  recogniser (also picks up mixed English) with English fallback;
+  SaveGara receives only the text question.
+- 👤 `POST /chat/escalate` {message, transcript, attemptedResolution,
+  stillNeedsHuman, claimCode?} — registered customers only (guests/vendors
+  get 401 `registered_customers_only` + support email/phone, no ticket);
+  vague/generic/link-spam/gibberish returns 422 and creates NO ticket;
+  duplicates return the existing ticket; max 3 open chatbot tickets per
+  customer in 24h; contact details come from the account
 
 ## Vendor auth + onboarding
 - 🌐 `POST /vendor/auth/signup` — business, owner, email/mobile, password,
