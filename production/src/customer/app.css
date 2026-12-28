@@ -1583,3 +1583,52 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-deal-body .sg-btn-grab { margin-top: auto; }
   .sg-deal-rail { align-items: stretch; }
 }
+
+/* Adaptive hero (28 Dec 2026, Silver): the hero scales continuously
+   with the screen instead of jumping between fixed sizes. Below 430px
+   the edges were cut and the title/paragraph were clipped — fixed
+   28px title, one-line paragraph clamp, and grid items that could not
+   shrink below their content. Now: fluid gutter/padding/type via
+   clamp()+vw, minmax(0,1fr) so nothing forces overflow, full
+   paragraph always visible, eyebrow wraps inside the hero. */
+.sg-hero { width: 100%; max-width: 100%; }
+.sg-hero-inner > * { min-width: 0; }
+.sg-hero h1 { overflow-wrap: break-word; hyphens: auto; text-wrap: balance; }
+.sg-hero p.sg-hero-sub { max-width: min(560px, 100%); overflow-wrap: break-word; }
+.sg-eyebrow { max-width: 100%; flex-wrap: wrap; white-space: normal; }
+.sg-hero .sg-search { width: 100%; max-width: 640px; }
+.sg-hero .sg-search input { text-overflow: ellipsis; }
+.sg-hero .sg-search button { flex: 0 0 auto; }
+@media (max-width: 860px) {
+  .sg-hero-inner { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .sg-hero-inner {
+    padding: clamp(16px, 4.8vw, 22px) clamp(14px, 4.6vw, 18px) clamp(14px, 4.2vw, 18px);
+  }
+  .sg-eyebrow { font-size: clamp(10px, 2.9vw, 11px); letter-spacing: .06em;
+    padding: 6px clamp(9px, 2.8vw, 11px); }
+  .sg-hero h1 { font-size: clamp(25px, 7.4vw, 30px); line-height: 1.12; }
+  /* Full punch line, wrapped — never clamped away on a phone. */
+  .sg-hero p.sg-hero-sub { display: block; -webkit-line-clamp: unset;
+    overflow: visible; font-size: clamp(14px, 3.9vw, 15px); line-height: 1.5; }
+  .sg-hero .sg-search { max-width: 100%; padding-left: clamp(11px, 3.4vw, 14px); }
+  .sg-hero .sg-search button { padding-inline: clamp(12px, 3.8vw, 18px); }
+}
+@media (max-width: 430px) {
+  /* Page gutter shrinks with the screen so the hero keeps its edges
+     inside the viewport at 430 / 390 / 360 / 320px alike. */
+  :root { --sg-mobile-gutter: clamp(10px, 3.8vw, 16px); }
+  .sg-hero { border-radius: clamp(16px, 4.7vw, 20px); }
+  .sg-hero-inner { padding: clamp(14px, 4.2vw, 18px); }
+  .sg-hero h1 { font-size: clamp(23px, 7vw, 28px); margin-bottom: 8px; }
+  .sg-hero p.sg-hero-sub { font-size: clamp(13.5px, 3.8vw, 15px); margin-bottom: 14px; }
+  .sg-hero .sg-search button { font-size: 14px; }
+  .sg-search-live { min-width: 0; }
+  .sg-search-live span { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 340px) {
+  .sg-eyebrow { letter-spacing: .04em; }
+  .sg-hero .sg-search { padding-left: 10px; }
+  .sg-hero .sg-search button { padding-inline: 11px; }
+}
