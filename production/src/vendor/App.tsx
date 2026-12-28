@@ -61,7 +61,7 @@ export default function App() {
         <details className="pt-collapse"><summary>Hours, payout, documents & exports</summary><BusinessDetails me={me} reload={loadMe} /></details>
         <details className="pt-collapse"><summary>Password</summary><PortalChangePassword /></details>
         <details className="pt-collapse"><summary>Delivery</summary><DeliverySettings /></details>
-        <details className="pt-collapse"><summary>Branches, staff, API, reviews & cashback</summary><BusinessExtras /></details>
+        <details className="pt-collapse"><summary>Branches, staff, API & reviews</summary><BusinessExtras /></details>
       </div>}
     </main>
   );

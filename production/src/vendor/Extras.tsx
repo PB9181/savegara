@@ -3,7 +3,7 @@ import { api, patch, post, npr, toPaisa, when } from "../shared/portal-api";
 import { PinPicker } from "./PinPicker";
 
 /** Batch D vendor extras: analytics, delivery settings, branches/staff/API,
- *  reviews + bill cashback. Nexus audit stays in Nexus. */
+ *  reviews. Nexus audit stays in Nexus. */
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
@@ -115,7 +115,6 @@ export function BusinessExtras() {
   const staff = useLoad<any>("/vendor/staff");
   const keys = useLoad<any>("/vendor/api-keys");
   const reviews = useLoad<any>("/vendor/reviews");
-  const cashback = useLoad<any>("/vendor/cashback");
   const [branch, setBranch] = useState({ name: "", area: "", address: "", municipality: "", ward: "", tole: "", landmark: "", directionsNote: "", lat: "", lng: "" });
   const [member, setMember] = useState({ name: "", email: "", password: "", role: "staff" });
   const [keyName, setKeyName] = useState("");
@@ -251,15 +250,6 @@ export function BusinessExtras() {
           {r.body && <p>{r.body}</p>}{r.vendorReply && <p className="pt-muted">You: {r.vendorReply}</p>}
           <ReplyForm id={r.id} reload={reviews.reload} /></article>
       )) : <p className="pt-empty">No reviews yet.</p>}
-    </section>
-    <section className="pt-card"><h2>Bill cashback to verify</h2>
-      {cashback.data?.claims.length ? cashback.data.claims.map((b: any) => (
-        <p key={b.id}>{b.customerName} · bill {b.billRef} · {npr(b.billAmountPaisa)} · {b.pointsAwarded} pts · {b.status}
-          {b.status === "pending" && <> <button className="pt-btn-ghost" onClick={() => act(async () => {
-            await post(`/vendor/cashback/${b.id}/review`, { approve: true }); cashback.reload(); }, "Cashback approved, points awarded ✓")}>Approve</button>
-          <button className="pt-btn-ghost" onClick={() => act(async () => {
-            await post(`/vendor/cashback/${b.id}/review`, { approve: false }); cashback.reload(); }, "Cashback rejected")}>Reject</button></>}</p>
-      )) : <p className="pt-empty">No bill submissions.</p>}
     </section>
   </>;
 }
