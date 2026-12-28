@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  createAddress, deleteAddress, fetchAddresses, fetchCategories, fetchLocationPresets,
-  fetchNearby, fetchReferralMe, fetchSiteStatus,
-  type ApiCategory, type Deal, type SavedAddress,
+  fetchCategories, fetchLocationPresets, fetchNearby, fetchReferralMe, fetchSiteStatus,
+  type ApiCategory, type Deal,
 } from "../shared/api";
-import { encodePlusCode } from "../shared/address";
 import { CATEGORIES, NEARBY_HELP_DEFAULT } from "../shared/api";
 import { DealCard } from "./DealCard";
 import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
@@ -294,77 +292,32 @@ export function ReferralCard() {
   useEffect(() => { fetchReferralMe().then(setData).catch(() => setData(null)); }, []);
   if (!data) return null;
   const link = `${window.location.origin}/?ref=${data.referralCode}`;
+  const share = async () => {
+    const text = `Join SaveGara with my code ${data.referralCode} — we both get 100 points after your first deal.`;
+    if (navigator.share) {
+      try { await navigator.share({ title: "SaveGara", text, url: link }); return; }
+      catch { /* cancelled: fall through to copy */ }
+    }
+    try { await navigator.clipboard.writeText(`${text} ${link}`); setCopied(true); } catch { /* manual copy */ }
+  };
   return (
-    <section className="sg-panel">
-      <h2>🎁 Invite friends, both earn points</h2>
-      <p className="sg-muted">{data.how}</p>
-      <p>Your code: <strong>{data.referralCode}</strong> · Invited {data.invited} ·
-        Pending {data.pending} · Rewarded {data.rewarded} · Earned {data.pointsEarned} pts</p>
+    <section className="sg-panel sg-profile-card sg-invite-card">
+      <div className="sg-profile-head"><h2>🎁 Invite friends</h2><span>+100 pts each</span></div>
+      <p className="sg-muted">Friend redeems first deal → you both get 100 points.
+        We’ll notify you when they join and when points land.</p>
+      <div className="sg-invite-stats" aria-label="Invite progress">
+        <div><b>{data.invited}</b><small>Joined</small></div>
+        <div><b>{data.pending}</b><small>Waiting</small></div>
+        <div><b>{data.rewarded}</b><small>Rewarded</small></div>
+        <div><b>{data.pointsEarned}</b><small>Points earned</small></div>
+      </div>
+      <div className="sg-invite-code"><span>Your code</span><strong>{data.referralCode}</strong></div>
       <div className="sg-row">
+        <button className="sg-btn-grab" onClick={() => void share()}>Share invite</button>
         <button className="sg-btn-ghost" onClick={async () => {
           try { await navigator.clipboard.writeText(link); setCopied(true); } catch { /* manual copy */ }
-        }}>{copied ? "Link copied ✓" : "Copy invite link"}</button>
-        <span className="sg-muted">{link}</span>
+        }}>{copied ? "Link copied ✓" : "Copy link"}</button>
       </div>
-    </section>
-  );
-}
-
-/** Customer saved addresses — Nepal free-pin: GPS pin + municipality/ward/
- *  tole/landmark/directions + Plus Code. No postcode, no paid Maps API. */
-export function AddressBook() {
-  const [list, setList] = useState<SavedAddress[] | null>(null);
-  const [form, setForm] = useState({ label: "Home", area: "", municipality: "", ward: "",
-    tole: "", landmark: "", directionsNote: "", lat: "", lng: "" });
-  const [msg, setMsg] = useState("");
-  const load = () => fetchAddresses().then((r) => setList(r.addresses)).catch(() => setList([]));
-  useEffect(() => { void load(); }, []);
-  const pin = () => {
-    if (!navigator.geolocation) { setMsg("No GPS in this browser — type area/landmark instead."); return; }
-    setMsg("Getting your pin…");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => { setForm((f) => ({ ...f, lat: String(pos.coords.latitude), lng: String(pos.coords.longitude) }));
-        setMsg("Pin dropped ✓ Plus Code fills itself."); },
-      () => setMsg("Location denied — area + landmark still works."),
-      { timeout: 10000 });
-  };
-  const plus = form.lat && form.lng ? encodePlusCode(parseFloat(form.lat), parseFloat(form.lng)) : "";
-  const save = async () => {
-    try {
-      await createAddress({ label: form.label, area: form.area || undefined,
-        municipality: form.municipality || undefined, ward: form.ward || undefined,
-        tole: form.tole || undefined, landmark: form.landmark || undefined,
-        directionsNote: form.directionsNote || undefined,
-        lat: form.lat ? parseFloat(form.lat) : undefined,
-        lng: form.lng ? parseFloat(form.lng) : undefined, isDefault: (list?.length ?? 0) === 0 });
-      setMsg("Address saved ✓"); void load();
-    } catch (e) { setMsg(e instanceof Error ? e.message : "Save failed"); }
-  };
-  return (
-    <section className="sg-panel">
-      <h2>📍 My addresses</h2>
-      <p className="sg-muted">Nepal has no postcode for most homes — SaveGara uses a GPS pin +
-        ward/tole + landmark + Plus Code, so riders and vendors can actually find you.</p>
-      {list === null ? <p className="sg-muted">Loading…</p> : list.map((a) => (
-        <p key={a.id}><strong>{a.label}</strong>{a.isDefault ? " · default" : ""} — {a.formatted}{" "}
-          <a href={a.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a>{" "}
-          <button className="sg-btn-ghost" onClick={async () => { await deleteAddress(a.id); void load(); }}>Delete</button></p>
-      ))}
-      <div className="sg-filter-grid">
-        <label>Label<input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} /></label>
-        <label>Area<input value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="Thamel" /></label>
-        <label>Municipality<input value={form.municipality} onChange={(e) => setForm({ ...form, municipality: e.target.value })} placeholder="Kathmandu Metropolitan" /></label>
-        <label>Ward<input value={form.ward} onChange={(e) => setForm({ ...form, ward: e.target.value })} placeholder="26" /></label>
-        <label>Tole<input value={form.tole} onChange={(e) => setForm({ ...form, tole: e.target.value })} placeholder="Jyatha Tole" /></label>
-        <label>Landmark<input value={form.landmark} onChange={(e) => setForm({ ...form, landmark: e.target.value })} placeholder="Near Garden of Dreams gate" /></label>
-        <label>Directions note<input value={form.directionsNote} onChange={(e) => setForm({ ...form, directionsNote: e.target.value })} placeholder="Blue gate, 2nd floor" /></label>
-      </div>
-      <div className="sg-row">
-        <button className="sg-btn-ghost" onClick={pin}>📍 Drop my GPS pin</button>
-        {plus && <span>Plus Code: <strong>{plus}</strong></span>}
-        <button className="sg-btn-primary" onClick={() => void save()}>Save address</button>
-      </div>
-      {msg && <p className="sg-muted" role="status">{msg}</p>}
     </section>
   );
 }

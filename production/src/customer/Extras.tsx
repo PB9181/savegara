@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiDelete, apiGet, apiPost, formatNpr, type Claim, type Customer } from "../shared/api";
+import { CATEGORIES, apiDelete, apiGet, apiPost, formatNpr, type Claim, type Customer } from "../shared/api";
 
-/** Batch B customer extras: reviews, saved/alerts, community, bill cashback. */
+/** Customer extras: reviews, saved deals, interests/alerts, community. */
 
 export function DealReviews({ dealId }: { dealId: string }) {
   const [data, setData] = useState<any>(null);
@@ -89,59 +89,75 @@ export function Community({ user, onNeedAuth }: { user: Customer | null; onNeedA
   );
 }
 
-export function MyExtras({ user }: { user: Customer }) {
+export function MyExtras() {
   const [saved, setSaved] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any>(null);
-  const [bills, setBills] = useState<any[]>([]);
   const [keyword, setKeyword] = useState("");
-  const [bill, setBill] = useState({ vendorId: "", billRef: "", amount: "" });
+  const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const load = useCallback(() => {
     apiGet<any>("/saved").then((d) => setSaved(d.saved)).catch(() => {});
     apiGet<any>("/alerts").then(setAlerts).catch(() => {});
-    apiGet<any>("/cashback/mine").then((d) => setBills(d.claims)).catch(() => {});
   }, []);
   useEffect(load, [load]);
+  const categoryAlerts = new Map<string, any>((alerts?.alerts ?? [])
+    .filter((a: any) => a.categorySlug).map((a: any) => [a.categorySlug, a]));
+  const keywordAlerts = (alerts?.alerts ?? []).filter((a: any) => a.keyword);
+  const toggleInterest = async (slug: string) => {
+    setBusy(slug); setMsg("");
+    try {
+      const existing = categoryAlerts.get(slug);
+      if (existing) await apiDelete(`/alerts/${existing.id}`);
+      else await apiPost("/alerts", { categorySlug: slug });
+      load();
+    } catch (e: any) { setMsg(e.message); } finally { setBusy(""); }
+  };
   return (
     <>
-      <section className="sg-panel">
-        <h2>❤️ Saved &amp; price watch</h2>
-        {saved.length === 0 ? <p className="sg-muted">Tap ♡ on a deal to save it here.</p> :
-          saved.map((s) => <p key={s.id}><strong>{s.title}</strong> · {formatNpr(s.dealPricePaisa)}
-            {s.priceWatchHit ? " · 🎯 target price hit!" : ""}{" "}
-            <button className="sg-btn-ghost" onClick={async () => { await apiDelete(`/saved/${s.id}`); load(); }}>Remove</button></p>)}
-        <h3>🔔 Deal alerts</h3>
-        {alerts?.alerts?.map((a: any) => <p key={a.id}>{a.keyword ?? a.categorySlug}
-          {a.maxPricePaisa ? ` under ${formatNpr(a.maxPricePaisa)}` : ""}{" "}
-          <button className="sg-btn-ghost" onClick={async () => { await apiDelete(`/alerts/${a.id}`); load(); }}>Delete</button></p>)}
-        {alerts?.matches?.length > 0 && <p className="sg-banner">Matching now: {alerts.matches.map((m: any) => m.title).join(" · ")}</p>}
-        <div className="sg-row">
-          <input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="Keyword e.g. dental, momo" style={{ flex: 1 }} />
-          <button className="sg-btn-primary" onClick={async () => {
-            try { await apiPost("/alerts", { keyword }); setKeyword(""); load(); } catch (e: any) { setMsg(e.message); }
+      <section className="sg-panel sg-profile-card">
+        <div className="sg-profile-head"><h2>❤️ Saved</h2><span>{saved.length}</span></div>
+        {saved.length === 0 ? <p className="sg-muted">Tap ♡ on any deal.</p> :
+          <div className="sg-saved-list">{saved.map((s) => (
+            <article key={s.id}>
+              <div><strong>{s.title}</strong><small>{formatNpr(s.dealPricePaisa)}
+                {s.priceWatchHit ? " · 🎯 target hit" : ""}</small></div>
+              <button className="sg-btn-ghost" aria-label={`Remove ${s.title}`}
+                onClick={async () => { await apiDelete(`/saved/${s.id}`); load(); }}>Remove</button>
+            </article>))}</div>}
+      </section>
+
+      <section className="sg-panel sg-profile-card sg-alerts-card">
+        <div className="sg-profile-head"><h2>🔔 Deal alerts</h2>
+          <span>{alerts?.alerts?.length ?? 0} on</span></div>
+        <p className="sg-muted">Tick your interests. We’ll surface matching deals here.</p>
+        <div className="sg-interest-grid" aria-label="Your interests">
+          {CATEGORIES.filter((c) => c.slug !== "all").map((c) => {
+            const on = categoryAlerts.has(c.slug);
+            return <button key={c.slug} type="button" aria-pressed={on}
+              className={on ? "sg-interest on" : "sg-interest"} disabled={busy === c.slug}
+              onClick={() => void toggleInterest(c.slug)}>
+              <span aria-hidden>{c.icon}</span>{c.label}<b aria-hidden>{on ? "✓" : "+"}</b>
+            </button>;
+          })}
+        </div>
+        {keywordAlerts.length > 0 && <div className="sg-alert-chips">
+          {keywordAlerts.map((a: any) => <span key={a.id}>“{a.keyword}”
+            {a.maxPricePaisa ? ` under ${formatNpr(a.maxPricePaisa)}` : ""}
+            <button aria-label={`Delete ${a.keyword} alert`}
+              onClick={async () => { await apiDelete(`/alerts/${a.id}`); load(); }}>×</button></span>)}
+        </div>}
+        {alerts?.matches?.length > 0 &&
+          <p className="sg-banner">🎯 Matching now: {alerts.matches.map((m: any) => m.title).join(" · ")}</p>}
+        <div className="sg-row sg-alert-add">
+          <input value={keyword} onChange={(e) => setKeyword(e.target.value)}
+            placeholder="Keyword — dental, momo, spa…" aria-label="Alert keyword"
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.nextElementSibling?.dispatchEvent(new MouseEvent("click", { bubbles: true })); }} />
+          <button className="sg-btn-primary" disabled={!keyword.trim()} onClick={async () => {
+            try { await apiPost("/alerts", { keyword: keyword.trim() }); setKeyword(""); load(); }
+            catch (e: any) { setMsg(e.message); }
           }}>Add alert</button>
         </div>
-      </section>
-      <section className="sg-panel">
-        <h2>🧾 Bill cashback</h2>
-        <p className="sg-muted">Paid a SaveGara vendor directly? Submit the bill — vendor verifies, you earn 5% back in points (cap 500). Duplicate bills are refused.</p>
-        {bills.map((b) => <p key={b.id}>{b.vendorName} · {b.billRef} · {formatNpr(b.billAmountPaisa)} · {b.status} · {b.pointsAwarded} pts</p>)}
-        <div className="sg-form">
-          <input value={bill.vendorId} onChange={(e) => setBill({ ...bill, vendorId: e.target.value })} placeholder="Vendor ID (from deal page / vendor)" />
-          <div className="sg-row">
-            <input value={bill.billRef} onChange={(e) => setBill({ ...bill, billRef: e.target.value })} placeholder="Bill number" />
-            <input value={bill.amount} onChange={(e) => setBill({ ...bill, amount: e.target.value })} placeholder="Bill NPR" type="number" />
-          </div>
-          <button className="sg-btn-primary" onClick={async () => {
-            try {
-              const r = await apiPost<any>("/cashback/bill", { vendorId: bill.vendorId.trim(), billRef: bill.billRef,
-                billAmountPaisa: Math.round(parseFloat(bill.amount) * 100) });
-              setMsg(`Submitted — ${r.pointsIfApproved} points if vendor approves.`); load();
-            } catch (e: any) { setMsg(e.message); }
-          }}>Submit bill</button>
-          {msg && <p className="sg-muted">{msg}</p>}
-        </div>
-        <p className="sg-muted">Signed in as {user.name} · {user.pointsBalance ?? 0} points</p>
+        {msg && <p className="sg-error" role="alert">{msg}</p>}
       </section>
     </>
   );

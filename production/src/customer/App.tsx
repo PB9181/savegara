@@ -4,7 +4,6 @@ import {
   CATEGORIES,
   createClaim,
   deliveryQuote,
-  changeCustomerPassword,
   customerLogin,
   customerLogout,
   redeemPasswordReset,
@@ -43,7 +42,8 @@ import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
-import { AddressBook, Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
+import { Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
+import { encodePlusCode } from "../shared/address";
 import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
@@ -199,6 +199,7 @@ export default function App() {
   const [saved, setSaved] = useState<Set<string>>(new Set());
   const [user, setUser] = useState<Customer | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [showVerify, setShowVerify] = useState(false);
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [claimsError, setClaimsError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -894,53 +895,38 @@ export default function App() {
       )}
 
       {tab === "profile" && (
-        <section className="sg-panel">
-          <h1>Profile</h1>
-          {!authChecked ? (
-            <p className="sg-muted">Loading…</p>
-          ) : user ? (
-            <>
-              <p><strong>{user.name}</strong></p>
-              <p className="sg-muted">
-                {user.mobile}{user.email ? ` · ${user.email}` : ""} ·{" "}
-                {user.mobileVerified ? "Mobile verified ✓" : "Mobile not verified yet"}
-              </p>
-              <p className="sg-muted">
-                Pay-at-venue deals can be claimed with your account. Token/prepay
-                deals need a verified mobile.
-              </p>
-              {!user.mobileVerified && (
-                <OtpVerify user={user} onVerified={(u) => setUser(u)} />
-              )}
-              <ChangePassword />
-              <div className="sg-row">
-                <button className="sg-btn-primary" onClick={() => setTab("wallet")}>
-                  My Wallet
-                </button>
-                <button
-                  className="sg-btn-ghost"
-                  onClick={async () => { await customerLogout(); setUser(null); setClaims(null); }}
-                >
-                  Sign out
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p>
-                Sign in to grab deals and see your Wallet codes. New here?
-                Create a free account with your Nepal mobile (98…) or
-                international number (+46…). No subscription needed for normal deals.
-              </p>
-              <AuthForm onDone={(u) => setUser(u)} />
-            </>
-          )}
-          {user && <><AddressBook /><ReferralCard /><MyExtras user={user} /></>}
-          <div className="sg-row" style={{ marginTop: 16 }}>
-            <button className="sg-btn-ghost" onClick={goVendor}>Vendor Portal</button>
-            <a className="sg-btn-ghost sg-admin-link" href="/nexus">🔐 Admin (Nexus)</a>
-          </div>
-        </section>
+        <>
+          <section className="sg-panel sg-profile-hero">
+            {!authChecked ? <p className="sg-muted">Loading…</p> : user ? (
+              <>
+                <div className="sg-profile-id">
+                  <span className="sg-profile-avatar" aria-hidden>{user.name.trim().charAt(0).toUpperCase()}</span>
+                  <div><h1>{user.name}</h1>
+                    <p>{user.mobile}{user.email ? ` · ${user.email}` : ""}</p></div>
+                  <strong className="sg-profile-points">⭐ {user.pointsBalance ?? 0}<small>points</small></strong>
+                </div>
+                <div className="sg-profile-actions">
+                  <button className="sg-btn-grab" onClick={() => setTab("wallet")}>🎟️ My Deals</button>
+                  <button className="sg-btn-primary" onClick={() => setTab("rewards")}>🎁 Rewards</button>
+                  {!user.mobileVerified && (
+                    <button className="sg-btn-ghost" aria-expanded={showVerify}
+                      onClick={() => setShowVerify((v) => !v)}>📱 Verify mobile</button>)}
+                  <button className="sg-btn-ghost"
+                    onClick={async () => { await customerLogout(); setUser(null); setClaims(null); }}>
+                    Sign out</button>
+                </div>
+                {showVerify && !user.mobileVerified &&
+                  <OtpVerify user={user} onVerified={(u) => { setUser(u); setShowVerify(false); }} />}
+              </>
+            ) : (
+              <>
+                <h1>Namaste 👋</h1>
+                <AuthForm onDone={(u) => setUser(u)} />
+              </>
+            )}
+          </section>
+          {user && <><ReferralCard /><MyExtras /></>}
+        </>
       )}
 
       </>)}
@@ -1069,6 +1055,11 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
   const [contactNote, setContactNote] = useState("");
   const [resetToken, setResetToken] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [interests, setInterests] = useState<string[]>([]);
+  const [address, setAddress] = useState({ label: "Home", area: "", municipality: "",
+    ward: "", tole: "", landmark: "", directionsNote: "", city: "Kathmandu Valley",
+    lat: "", lng: "" });
+  const [pinMsg, setPinMsg] = useState("");
 
   const submit = async () => {
     setError("");
@@ -1080,7 +1071,14 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
     try {
       const u = mode === "signup"
         ? await customerSignup({ name, mobile, email: email || undefined, password,
-            referralCode: new URLSearchParams(window.location.search).get("ref") ?? undefined })
+            referralCode: new URLSearchParams(window.location.search).get("ref") ?? undefined,
+            interestCategorySlugs: interests,
+            address: { label: address.label, area: address.area || undefined,
+              municipality: address.municipality || undefined, ward: address.ward || undefined,
+              tole: address.tole || undefined, landmark: address.landmark || undefined,
+              directionsNote: address.directionsNote || undefined, city: address.city,
+              lat: address.lat ? parseFloat(address.lat) : undefined,
+              lng: address.lng ? parseFloat(address.lng) : undefined } })
         : await customerLogin(mobile, password);
       onDone(u);
     } catch (e) {
@@ -1134,6 +1132,59 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
       <label>Password{mode === "signup" ? " (8+ characters)" : ""}
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} />
       </label>
+      {mode === "signup" && (<>
+        <fieldset className="sg-signup-box">
+          <legend>🔔 What do you like?</legend>
+          <div className="sg-interest-grid">
+            {CATEGORIES.filter((c) => c.slug !== "all").map((c) => {
+              const on = interests.includes(c.slug);
+              return <button key={c.slug} type="button" aria-pressed={on}
+                className={on ? "sg-interest on" : "sg-interest"}
+                onClick={() => setInterests(on ? interests.filter((x) => x !== c.slug)
+                  : [...interests, c.slug])}>
+                <span aria-hidden>{c.icon}</span>{c.label}<b aria-hidden>{on ? "✓" : "+"}</b>
+              </button>;
+            })}
+          </div>
+        </fieldset>
+        <details className="sg-signup-box">
+          <summary>📍 Enter your address <small>(optional)</small></summary>
+          <div className="sg-filter-grid sg-signup-address">
+            <label>Label<input value={address.label}
+              onChange={(e) => setAddress({ ...address, label: e.target.value })} placeholder="Home" /></label>
+            <label>Area<input value={address.area}
+              onChange={(e) => setAddress({ ...address, area: e.target.value })} placeholder="Thamel" /></label>
+            <label>Municipality<input value={address.municipality}
+              onChange={(e) => setAddress({ ...address, municipality: e.target.value })}
+              placeholder="Kathmandu Metropolitan" /></label>
+            <label>Ward<input value={address.ward}
+              onChange={(e) => setAddress({ ...address, ward: e.target.value })} placeholder="26" /></label>
+            <label>Tole<input value={address.tole}
+              onChange={(e) => setAddress({ ...address, tole: e.target.value })} placeholder="Jyatha Tole" /></label>
+            <label>City<input value={address.city}
+              onChange={(e) => setAddress({ ...address, city: e.target.value })} /></label>
+            <label>Landmark<input value={address.landmark}
+              onChange={(e) => setAddress({ ...address, landmark: e.target.value })}
+              placeholder="Near Garden of Dreams" /></label>
+            <label>Directions<input value={address.directionsNote}
+              onChange={(e) => setAddress({ ...address, directionsNote: e.target.value })}
+              placeholder="Blue gate, 2nd floor" /></label>
+          </div>
+          <div className="sg-row">
+            <button type="button" className="sg-btn-ghost" onClick={() => {
+              if (!navigator.geolocation) { setPinMsg("GPS not available here."); return; }
+              setPinMsg("Getting pin…");
+              navigator.geolocation.getCurrentPosition(
+                (pos) => { setAddress((a) => ({ ...a, lat: String(pos.coords.latitude),
+                  lng: String(pos.coords.longitude) })); setPinMsg("Pin added ✓"); },
+                () => setPinMsg("Location denied — address still works."), { timeout: 10000 });
+            }}>📍 Add GPS pin</button>
+            {address.lat && address.lng &&
+              <span>Plus Code <strong>{encodePlusCode(parseFloat(address.lat), parseFloat(address.lng))}</strong></span>}
+            {pinMsg && <span className="sg-muted" role="status">{pinMsg}</span>}
+          </div>
+        </details>
+      </>)}
       {mode === "signup" && (
         <label className="sg-check">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
@@ -1234,52 +1285,6 @@ function ForgotPassword(props: {
   );
 }
 
-function ChangePassword() {
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [msg, setMsg] = useState("");
-  async function submit() {
-    setError(""); setMsg("");
-    if (next !== confirm) { setError("New passwords do not match."); return; }
-    setBusy(true);
-    try {
-      const r = await changeCustomerPassword(current, next);
-      setCurrent(""); setNext(""); setConfirm("");
-      setMsg(r.message);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not change password."); }
-    finally { setBusy(false); }
-  }
-  return (
-    <div className="sg-form">
-      <h3>Change password</h3>
-      <p className="sg-muted">
-        You stay signed in here; every other session is signed out. Your
-        current password cannot be shown — it is stored only as a secure hash.
-      </p>
-      {msg && <p className="sg-ok" role="status">{msg}</p>}
-      {error && <p className="sg-error" role="alert">{error}</p>}
-      <label>Current password
-        <input type="password" value={current} autoComplete="current-password"
-          onChange={(e) => setCurrent(e.target.value)} />
-      </label>
-      <label>New password (8+ characters)
-        <input type="password" value={next} autoComplete="new-password"
-          onChange={(e) => setNext(e.target.value)} />
-      </label>
-      <label>Confirm new password
-        <input type="password" value={confirm} autoComplete="new-password"
-          onChange={(e) => setConfirm(e.target.value)} />
-      </label>
-      <button className="sg-btn-primary" disabled={busy} onClick={() => void submit()}>
-        {busy ? "Changing…" : "Change password"}
-      </button>
-    </div>
-  );
-}
-
 function OtpVerify({
   user, onVerified, actionLabel,
 }: {
@@ -1327,13 +1332,10 @@ function OtpVerify({
 
   return (
     <div className="sg-form">
-      <p>
-        Verify your mobile <strong>{user.mobile}</strong> with a 6-digit code.
-        Token/prepay deals need this; pay-at-venue deals do not.
-      </p>
+      <p><strong>📱 Verify {user.mobile}</strong></p>
       {!sent ? (
         <button className="sg-btn-grab" disabled={busy} onClick={() => void send()}>
-          {busy ? "Sending…" : "Send OTP code"}
+          {busy ? "Sending…" : "Send code"}
         </button>
       ) : (
         <>
@@ -1784,12 +1786,12 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
   const [error, setError] = useState("");
   const [scratched, setScratched] = useState(false);
   const [scratchPrize, setScratchPrize] = useState<string | null>(null);
-  const [wheelSpin, setWheelSpin] = useState(false);
-  const [wheelDone, setWheelDone] = useState(false);
+  const [spinningDraw, setSpinningDraw] = useState("");
+  const [doneDraw, setDoneDraw] = useState("");
   const [promo, setPromo] = useState("");
 
   const load = useCallback(async () => {
-    try { setPlans(await fetchPlusPlans()); } catch { /* honest empty below */ }
+    try { setPlans(await fetchPlusPlans()); } catch { /* empty state below */ }
     if (user) {
       try { setMe(await fetchPlusMe()); } catch { setMe(null); }
       try { setRewards(await fetchRewardsMe()); } catch { setRewards(null); }
@@ -1804,149 +1806,136 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
     finally { setBusy(""); }
   };
 
+  const dropCard = (cadence: "weekly" | "monthly") => {
+    const drop = rewards?.drops?.[cadence];
+    const draw = drop?.draw ?? (rewards?.draw?.cadence === cadence ? rewards.draw : null);
+    const icon = cadence === "weekly" ? "🗓️" : "🏆";
+    const label = cadence === "weekly" ? "Weekly Drop" : "Monthly Drop";
+    if (drop && !drop.enabled) return (
+      <article className="sg-fun-card is-paused" key={cadence}>
+        <span className="sg-fun-icon" aria-hidden>{icon}</span><small>{label}</small>
+        <h2>Paused</h2><p>Back soon.</p>
+      </article>);
+    return (
+      <article className={`sg-fun-card sg-drop-${cadence}`} key={cadence}>
+        <span className="sg-fun-icon" aria-hidden>{icon}</span><small>{label}</small>
+        <h2>{draw?.title ?? drop?.title ?? label}</h2>
+        <p className="sg-fun-prize">{draw?.prizeDescription || drop?.prizeDescription ||
+          "Prize dropping soon 🎁"}</p>
+        {draw ? <>
+          <div className="sg-fun-meta">
+            {draw.endsAt && <span>Ends {draw.endsAt.slice(0, 10)}</span>}
+            {draw.myEntries != null && <span>Your entries {draw.myEntries}</span>}
+            {draw.sponsorName && <span>By {draw.sponsorName}</span>}
+          </div>
+          <LuckyWheel spinning={spinningDraw === draw.id} done={doneDraw === draw.id} />
+          {rewards?.wheel && !rewards.wheel.enabled
+            ? <p className="sg-muted">Entries paused.</p>
+            : user ? <button className="sg-btn-grab" disabled={busy === draw.id || spinningDraw === draw.id}
+                onClick={() => void act(draw.id, async () => {
+                  const r = await enterDraw(draw.id);
+                  setSpinningDraw(draw.id);
+                  setTimeout(() => { setSpinningDraw(""); setDoneDraw(draw.id); }, 3700);
+                  return r.message;
+                })}>{busy === draw.id || spinningDraw === draw.id ? "Spinning…" : "🎡 Enter free"}</button>
+            : <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to enter</button>}
+          {draw.terms && <details className="sg-fun-terms"><summary>Terms</summary><p>{draw.terms}</p></details>}
+        </> : <p className="sg-fun-soon">No live prize yet — scratch daily, entries open here.</p>}
+      </article>
+    );
+  };
+
   return (
     <>
-      <section className="sg-panel">
-        <h1>🎁 Rewards</h1>
-        {user && rewards ? (
-          <p><strong>{rewards.pointsBalance} points</strong>
-            {me?.isMember ? ` · SaveGara Plus member${me.plus?.expiresAt ? ` until ${me.plus.expiresAt.slice(0, 10)}` : ""} 🎉` : ""}</p>
-        ) : (
-          <p className="sg-muted">Free account = daily Scratch &amp; Win, lucky draw and points.</p>
-        )}
-        {msg && <p className="sg-banner" role="status">{msg}</p>}
-        {error && <p className="sg-error" role="alert">{error}</p>}
+      <section className="sg-rewards-hero">
+        <div><small>🎁 Rewards</small><h1>Play. Win. Save.</h1></div>
+        <div className="sg-rewards-balance">
+          <b>{user && rewards ? rewards.pointsBalance : "—"}</b><span>points</span>
+          {me?.isMember && <em>⭐ Plus member</em>}
+        </div>
+      </section>
+      {msg && <p className="sg-banner" role="status">{msg}</p>}
+      {error && <p className="sg-error" role="alert">{error}</p>}
 
-        <h2>Scratch &amp; Win — free daily</h2>
-        <p className="sg-muted">One scratch per day (Nepal time). Win points or a lucky-draw entry.</p>
-        {rewards?.scratch.odds && <p className="sg-muted">Odds: {rewards.scratch.odds
-          .filter((o) => o.pct > 0).map((o) => `${o.prize} ${o.pct}%`).join(" · ")}</p>}
-        {rewards?.scratch.terms && <p className="sg-muted">{rewards.scratch.terms}</p>}
-        {rewards && rewards.scratch.enabled === false ? (
-          <p className="sg-muted">Scratch is paused right now. Your points stay safe.</p>
-        ) : !user ? (
-          <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to scratch free</button>
-        ) : scratchPrize ? (
-          <ScratchCard prizeLabel={scratchPrize} onRevealed={() => { void load(); }} />
-        ) : rewards?.scratch.playedToday || scratched ? (
-          <p>✅ Scratched today
-            {rewards?.scratch.today ? ` — ${rewards.scratch.today.prizeKind === "points"
-              ? `won ${rewards.scratch.today.pointsAwarded} points`
-              : rewards.scratch.today.prizeKind === "draw_entry" ? "won a draw entry" : "better luck tomorrow"}` : ""}.
-            Come back tomorrow.</p>
-        ) : (
-          <button className="sg-btn-grab" disabled={busy === "scratch"}
-            onClick={() => void act("scratch", async () => {
-              const r: any = await playScratch(); setScratched(true);
-              setScratchPrize(r.prizeKind === "points" ? `+${r.pointsAwarded} points`
-                : r.prizeKind === "draw_entry" ? "Lucky draw entry 🍀" : "Better luck tomorrow");
-              return "Rub the card to reveal your prize 👆";
-            })}>
-            {busy === "scratch" ? "Preparing card…" : "🎟️ Get today's scratch card"}
-          </button>
-        )}
+      <div className="sg-fun-grid">
+        <article className="sg-fun-card sg-scratch-card">
+          <span className="sg-fun-icon" aria-hidden>🎟️</span><small>Every day</small>
+          <h2>Scratch &amp; Win</h2>
+          {rewards?.scratch.enabled === false ? <p>Paused right now.</p>
+            : !user ? <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to scratch</button>
+            : scratchPrize ? <ScratchCard prizeLabel={scratchPrize} onRevealed={() => { void load(); }} />
+            : rewards?.scratch.playedToday || scratched ? <>
+                <p className="sg-fun-result">✅ Done today
+                  {rewards?.scratch.today ? ` — ${rewards.scratch.today.prizeKind === "points"
+                    ? `+${rewards.scratch.today.pointsAwarded} points`
+                    : rewards.scratch.today.prizeKind === "draw_entry" ? "draw entry 🍀"
+                    : "better luck tomorrow"}` : ""}</p>
+                <p className="sg-muted">New card tomorrow.</p></>
+            : <button className="sg-btn-grab" disabled={busy === "scratch"}
+                onClick={() => void act("scratch", async () => {
+                  const r: any = await playScratch(); setScratched(true);
+                  setScratchPrize(r.prizeKind === "points" ? `+${r.pointsAwarded} points`
+                    : r.prizeKind === "draw_entry" ? "Lucky draw entry 🍀" : "Better luck tomorrow");
+                  return "Rub the card 👆";
+                })}>{busy === "scratch" ? "Preparing…" : "🎟️ Get today’s card"}</button>}
+          {(rewards?.scratch.odds || rewards?.scratch.terms) &&
+            <details className="sg-fun-terms"><summary>Odds &amp; terms</summary>
+              {rewards.scratch.odds && <p>{rewards.scratch.odds.filter((o) => o.pct > 0)
+                .map((o) => `${o.prize} ${o.pct}%`).join(" · ")}</p>}
+              {rewards.scratch.terms && <p>{rewards.scratch.terms}</p>}
+            </details>}
+        </article>
+        {dropCard("weekly")}
+        {dropCard("monthly")}
+      </div>
 
-        <h2>⭐ Spend points</h2>
-        <p className="sg-muted">
-          {rewards?.pointsCatalogue?.how ??
-            "100 points = NPR 10 off any deal claim (max 20% of the deal). Tick 'Use points' when grabbing a deal."}
-          {rewards && rewards.pointsBalance >= 100
-            ? ` You can take ${formatNpr(rewards.pointsCatalogue?.redeemableNowPaisa ?? 0)} off right now.`
-            : " Earn points from Scratch & Win, bill cashback and spotted deals."}
-        </p>
-        <p className="sg-muted">
-          🔔 Alerts: in-app notifications are live, and claim emails are sent
-          when email is on your account. Push notifications are not connected
-          yet — we will say so here when they are, no fake toggles.
-        </p>
-
-        <h2>🍀 Lucky draw</h2>
-        {rewards?.draw ? (
-          <>
-            <p><strong>{rewards.draw.title}</strong> — {rewards.draw.prizeDescription}
-              {rewards.draw.sponsorName ? ` · sponsored by ${rewards.draw.sponsorName}` : ""}
-              {rewards.draw.endsAt ? ` · ends ${rewards.draw.endsAt.slice(0, 10)}` : ""}
-              {rewards.draw.myEntries != null ? ` · your entries: ${rewards.draw.myEntries}` : ""}
-              {rewards.wheel ? ` · ${rewards.wheel.freeEntries} free entries` +
-                (rewards.wheel.plusEntries ? ` + ${rewards.wheel.plusEntries} for Plus` : "") : ""}</p>
-            {rewards.draw.terms && <p className="sg-muted">{rewards.draw.terms}</p>}
-            <LuckyWheel spinning={wheelSpin} done={wheelDone} />
-            {rewards.wheel && !rewards.wheel.enabled ? (
-              <p className="sg-muted">Wheel entries are paused right now.</p>
-            ) : user ? (
-              <button className="sg-btn-primary" disabled={busy === "draw" || wheelSpin}
-                onClick={() => void act("draw", async () => {
-                  const r = await enterDraw();
-                  setWheelSpin(true);
-                  setTimeout(() => { setWheelSpin(false); setWheelDone(true); }, 3700);
-                  return r.message;
-                })}>
-                {busy === "draw" || wheelSpin ? "Spinning…" : "🎡 Enter free & spin"}
-              </button>
-            ) : (
-              <button className="sg-btn-primary" onClick={onNeedAuth}>Sign in to enter free</button>
-            )}
-          </>
-        ) : (
-          <p className="sg-muted">No lucky draw open right now. Scratch daily for points; entries open with the next real sponsored draw — no fake prizes.</p>
-        )}
+      <section className="sg-points-strip">
+        <strong>⭐ 100 points = NPR 10 off</strong>
+        <span>{rewards && rewards.pointsBalance >= 100
+          ? `${formatNpr(rewards.pointsCatalogue?.redeemableNowPaisa ?? 0)} ready to use`
+          : "Scratch, invite friends, redeem deals."}</span>
       </section>
 
-      <section className="sg-panel">
-        <h2>SaveGara Plus</h2>
-        <p>Deals sabai bhanda agadi — early access, member-only deals, member prices, show-&amp;-save card.
-          Normal deals never need a subscription.</p>
-        {plans ? (
-          <>
-            <div className="sg-row">
-              {plans.plans.map((pl) => (
-                <button key={pl.plan} className={plan === pl.plan ? "sg-chip active" : "sg-chip"}
-                  onClick={() => setPlan(pl.plan)}>
-                  {pl.label}: {formatNpr(pl.pricePaisa)}
-                </button>
-              ))}
-            </div>
-            <ul>{plans.perks.map((perk) => <li key={perk}>{perk}</li>)}</ul>
-            <p className="sg-muted">{plans.payment.note}</p>
-          </>
-        ) : <p className="sg-muted">Loading Plus plans…</p>}
-
-        {me?.isMember ? (
-          <>
-            <p><strong>Member card (rotates every 5 minutes):</strong></p>
-            <p className="sg-claim-code">{me.cardCode}</p>
-            <p className="sg-muted">{me.cardNote}</p>
-          </>
-        ) : me?.plus?.status === "pending_payment" ? (
-          <p className="sg-banner">⏳ Plus payment submitted — Nexus is verifying your transaction ID. You will get an in-app notification when it activates.</p>
-        ) : !user ? (
-          <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to join Plus</button>
-        ) : (
-          <div className="sg-form">
-            <label>Paid with
-              <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-                <option value="esewa">eSewa</option>
-                <option value="khalti">Khalti</option>
-                <option value="fonepay">FonePay QR</option>
-                <option value="bank">Bank transfer</option>
-              </select>
-            </label>
-            <label>Transaction ID (from your payment receipt)
-              <input value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="e.g. 000ABC123" />
-            </label>
-            <button className="sg-btn-grab" disabled={busy === "plus" || txn.trim().length < 4}
-              onClick={() => void act("plus", async () => (await subscribePlus(plan, provider, txn.trim())).message)}>
-              {busy === "plus" ? "Submitting…" : "Submit payment for verification"}
-            </button>
-            <p className="sg-muted">Manual verification by Nexus — no auto-charge, ever.</p>
-            <div className="sg-row">
-              <input value={promo} onChange={(e) => setPromo(e.target.value.toUpperCase())} placeholder="Promo code e.g. FOUNDING30" style={{ flex: 1 }} />
-              <button className="sg-btn-primary" disabled={promo.trim().length < 3}
-                onClick={() => void act("promo", async () => (await apiPost<any>("/plus/promo/redeem", { code: promo.trim() })).message)}>
-                Redeem promo</button>
-            </div>
+      <section className="sg-panel sg-plus-card">
+        <div className="sg-profile-head"><h2>⭐ SaveGara Plus</h2>
+          {me?.isMember && <span>Member{me.plus?.expiresAt ? ` · until ${me.plus.expiresAt.slice(0, 10)}` : ""}</span>}</div>
+        {plans ? <>
+          <div className="sg-row">{plans.plans.map((pl) => (
+            <button key={pl.plan} className={plan === pl.plan ? "sg-chip active" : "sg-chip"}
+              onClick={() => setPlan(pl.plan)}>{pl.label} · {formatNpr(pl.pricePaisa)}</button>))}
           </div>
-        )}
+          <div className="sg-plus-perks">{plans.perks.map((perk) => <span key={perk}>✓ {perk}</span>)}</div>
+        </> : <p className="sg-muted">Loading Plus…</p>}
+
+        {me?.isMember ? <>
+          <p className="sg-muted">Show-&amp;-save card</p>
+          <p className="sg-claim-code">{me.cardCode}</p>
+        </> : me?.plus?.status === "pending_payment"
+          ? <p className="sg-banner">⏳ Payment checking — we’ll notify you.</p>
+          : !user ? <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to join Plus</button>
+          : <details className="sg-plus-pay"><summary>Join Plus</summary>
+              <div className="sg-form">
+                {plans?.payment.note && <p className="sg-muted">{plans.payment.note}</p>}
+                <label>Paid with<select value={provider} onChange={(e) => setProvider(e.target.value)}>
+                  <option value="esewa">eSewa</option><option value="khalti">Khalti</option>
+                  <option value="fonepay">FonePay QR</option><option value="bank">Bank transfer</option>
+                </select></label>
+                <label>Transaction ID<input value={txn} onChange={(e) => setTxn(e.target.value)}
+                  placeholder="e.g. 000ABC123" /></label>
+                <button className="sg-btn-grab" disabled={busy === "plus" || txn.trim().length < 4}
+                  onClick={() => void act("plus", async () =>
+                    (await subscribePlus(plan, provider, txn.trim())).message)}>
+                  {busy === "plus" ? "Submitting…" : "Submit payment"}</button>
+                <div className="sg-row">
+                  <input value={promo} onChange={(e) => setPromo(e.target.value.toUpperCase())}
+                    placeholder="Promo code" style={{ flex: 1 }} />
+                  <button className="sg-btn-primary" disabled={promo.trim().length < 3}
+                    onClick={() => void act("promo", async () =>
+                      (await apiPost<any>("/plus/promo/redeem", { code: promo.trim() })).message)}>
+                    Redeem</button>
+                </div>
+              </div>
+            </details>}
       </section>
     </>
   );
