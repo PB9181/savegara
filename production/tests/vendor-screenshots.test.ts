@@ -43,7 +43,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 const daysAgo = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
 
 describe("vendor screenshot fixes", () => {
-  it("info notifications dismiss + auto-remove after 7 days; sales/refunds stay", async () => {
+  it("notifications archive after seen/info/important windows and restore", async () => {
     const db = makeD1();
     const vendor = await req(db, "/api/v1/vendor/auth/login", {
       method: "POST",
@@ -52,43 +52,60 @@ describe("vendor screenshot fixes", () => {
     expect(vendor.status).toBe(200);
     const insert = db.raw.prepare(
       `INSERT INTO notifications
-       (id, recipient_kind, recipient_id, kind, title, body, created_at)
-       VALUES (?, 'vendor', 'demo_vendor', ?, ?, 'body', ?)`);
-    insert.run("note_old_info", "password_security", "Old password notice", daysAgo(8));
-    insert.run("note_fresh_info", "password_security", "Password was reset", daysAgo(1));
-    insert.run("note_old_sale", "claim_new", "New sale", daysAgo(30));
-    insert.run("note_old_refund", "claim_cancelled", "Customer cancelled / refund", daysAgo(30));
-    insert.run("note_old_payout", "payout_paid", "Payout paid", daysAgo(30));
+       (id, recipient_kind, recipient_id, kind, title, body, read_at, created_at)
+       VALUES (?, 'vendor', 'demo_vendor', ?, ?, 'body', ?, ?)`);
+    insert.run("note_seen_old", "claim_new", "Seen sale", daysAgo(2), daysAgo(3));
+    insert.run("note_old_info", "password_security", "Old password notice", null, daysAgo(4));
+    insert.run("note_fresh_info", "password_security", "Password was reset", null, daysAgo(1));
+    insert.run("note_old_sale", "claim_new", "New sale", null, daysAgo(8));
+    insert.run("note_recent_sale", "claim_new", "Recent sale", null, daysAgo(2));
+    insert.run("note_old_refund", "claim_cancelled", "Customer cancelled / refund", null, daysAgo(8));
 
     const first = await req(db, "/api/v1/notifications", { token: vendor.json.token });
     const ids = first.json.notifications.map((n: any) => n.id);
-    expect(ids).not.toContain("note_old_info");
+    expect(ids).not.toContain("note_seen_old"); // seen >24h
+    expect(ids).not.toContain("note_old_info"); // unseen info >72h
+    expect(ids).not.toContain("note_old_sale"); // unseen important >7d
+    expect(ids).not.toContain("note_old_refund");
     expect(ids).toContain("note_fresh_info");
-    expect(ids).toContain("note_old_sale");
-    expect(ids).toContain("note_old_refund");
-    expect(ids).toContain("note_old_payout");
+    expect(ids).toContain("note_recent_sale");
+    expect(first.json.archiveRule).toContain("Seen -> archived after 24 hours");
+    expect(first.json.archivedCount).toBeGreaterThanOrEqual(4);
     const fresh = first.json.notifications.find((n: any) => n.id === "note_fresh_info");
-    expect(fresh).toMatchObject({ category: "info", dismissible: true });
-    expect(new Date(fresh.autoRemoveAt).getTime()).toBeGreaterThan(Date.now());
-    expect(first.json.notifications.find((n: any) => n.id === "note_old_sale"))
-      .toMatchObject({ category: "important", dismissible: false, autoRemoveAt: null });
-    // Expired info is actually deleted, not merely hidden.
-    expect(db.raw.prepare("SELECT id FROM notifications WHERE id='note_old_info'").get())
-      .toBeUndefined();
+    expect(fresh).toMatchObject({ category: "info", dismissible: true, archived: false });
+    expect(new Date(fresh.autoArchiveAt).getTime()).toBeGreaterThan(Date.now());
+    expect(first.json.notifications.find((n: any) => n.id === "note_recent_sale"))
+      .toMatchObject({ category: "important", dismissible: true, archived: false });
 
-    const dismissed = await req(db, "/api/v1/notifications/note_fresh_info/dismiss", {
+    const archived = await req(db, "/api/v1/notifications?view=archived",
+      { token: vendor.json.token });
+    expect(archived.json.notifications.map((n: any) => n.id))
+      .toEqual(expect.arrayContaining(
+        ["note_seen_old", "note_old_info", "note_old_sale", "note_old_refund"]));
+    // Archiving is recoverable, not deletion.
+    expect(db.raw.prepare("SELECT archived_at FROM notifications WHERE id='note_old_info'").get())
+      .toMatchObject({ archived_at: expect.any(String) });
+
+    const dismissed = await req(db, "/api/v1/notifications/note_recent_sale/dismiss", {
       method: "POST", token: vendor.json.token, body: {},
     });
     expect(dismissed.status).toBe(200);
-    const importantDismiss = await req(db, "/api/v1/notifications/note_old_sale/dismiss", {
+    expect(dismissed.json.message).toContain("Archived");
+    const restored = await req(db, "/api/v1/notifications/note_recent_sale/restore", {
       method: "POST", token: vendor.json.token, body: {},
     });
-    expect(importantDismiss.status).toBe(409);
+    expect(restored.status).toBe(200);
 
+    const seen = await req(db, "/api/v1/notifications/read-all", {
+      method: "POST", token: vendor.json.token, body: {},
+    });
+    expect(seen.status).toBe(200);
+    const archiveSeen = await req(db, "/api/v1/notifications/archive-seen", {
+      method: "POST", token: vendor.json.token, body: {},
+    });
+    expect(archiveSeen.status).toBe(200);
     const after = await req(db, "/api/v1/notifications", { token: vendor.json.token });
-    expect(after.json.notifications.map((n: any) => n.id)).not.toContain("note_fresh_info");
-    expect(after.json.notifications.map((n: any) => n.id)).toContain("note_old_sale");
-    expect(after.json.importantUnread).toBeGreaterThanOrEqual(3);
+    expect(after.json.notifications).toHaveLength(0);
   });
 
   it("contract is five Why Us one-liners, no repeated promise cards", () => {
@@ -117,8 +134,10 @@ describe("vendor screenshot fixes", () => {
     expect(vendorApp).toContain("pt-offer-media");
     expect(vendorApp).toContain("pt-offer-stock");
     expect(vendorApp).toContain("Edit offer");
-    expect(vendorApp).toContain("Sales & refunds stay here");
-    expect(vendorApp).toContain("auto-removed after 7 days");
+    expect(vendorApp).toContain("Seen archives after 24h");
+    expect(vendorApp).toContain("unseen archives after 72 hours");
+    expect(vendorApp).toContain("Archive seen now");
+    expect(vendorApp).toContain("/restore");
     expect(vendorApp).toContain("/dismiss");
     expect(vendorApp).toContain("open={importantUnread > 0}");
     expect(batch2).toContain("pt-offer-tool");

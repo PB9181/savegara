@@ -311,10 +311,10 @@ describe("Admin operations batch", () => {
     const migration = read("database/migrations/018-admin-operations.sql");
     expect(operations).toContain("Company profile — enter once, used everywhere");
     expect(operations).toContain("bank/eSewa/Khalti/FonePay");
-    expect(operations).toContain("assigned queue, SLA, solve properly");
-    expect(operations).toContain("exceptions, not journals");
+    expect(operations).toContain("pt-support-desks");
+    expect(operations).toContain("pt-customers");
     expect(operations).toContain("filtered, compared, aggregated");
-    expect(nexus).toContain("Scratch, Weekly/Monthly Drops &amp; prizes");
+    expect(nexus).toContain("Scratch, wheel &amp; prizes");
     expect(nexus).toContain("Company profile");
     expect(invoices).toContain("Edit in Settings → Company profile");
     expect(invoices).not.toContain("Save invoice profile");

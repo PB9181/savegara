@@ -114,7 +114,7 @@ describe("Admin contract signed workflow", () => {
     expect(approved.status).toBe(200);
     const detail2 = await req(db, `/api/v1/nexus/crm/vendors/${vendorId}`, { token });
     expect(detail2.json.nextAction.code).toBe("finish_setup");
-    expect(detail2.json.nextAction.label).toContain("Partner parked");
+    expect(detail2.json.nextAction.label).toContain("Setup:");
   });
 
   it("unsigned vendor cannot be acknowledged; reminder is recorded", async () => {
@@ -347,12 +347,12 @@ describe("My account company standard", () => {
       expect(migration).toContain(needle);
     const appUi = read("src/nexus/App.tsx");
     for (const needle of ["Contract signed — acknowledge",
-      "Money — SaveGara cash desk", "Do these first", "Two-factor code",
+      "Accounting & payables", "Accounts summary", "Two-factor code",
       "Set your own password"])
       expect(appUi).toContain(needle);
     const extras = read("src/nexus/Extras.tsx");
-    for (const needle of ["Business Partner contract", "Audit log — who did what",
-      "My account — company standard", "Signed-in sessions"])
+    for (const needle of ["Business Partner contract", 't("nexus.auditTitle")',
+      't("nexus.accountTitle")', 't("nexus.sessionsTitle")'])
       expect(extras).toContain(needle);
   });
 });

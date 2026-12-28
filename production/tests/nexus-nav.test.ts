@@ -35,7 +35,7 @@ describe("Nexus simplified navigation (11 tabs -> 8, no duplication)", () => {
   });
 
   it("money things together: payouts + refunds + invoices + exports", () => {
-    expect(app).toContain("Pay vendors & refunds");
+    expect(app).toContain("Accounting & payables");
     expect(app).toContain("<RefundQueue />");
     expect(app).toContain("<NexusInvoices onEditCompany={onEditCompany} />");
     expect(app).toContain("<NexusExports />");
@@ -50,7 +50,9 @@ describe("Nexus simplified navigation (11 tabs -> 8, no duplication)", () => {
     expect(app).toContain("<AccountSecurity />");
     expect(app).toContain("<AuditLog />");
     expect(app).toContain("<DevQa /><ApiMonitoring />");
-    expect(app).toContain("<Customers /><Rewards />");
+    expect(app).toContain("<CustomersTab />");
+    expect(app).toContain('<Rewards section="plus" />');
+    expect(app).toContain('<Rewards section="rewards" />');
     expect(upgrade).toContain("export function Categories");
     expect(upgrade).toContain("export function TeamRoles");
     expect(extras).toContain("export function ApiMonitoring");
