@@ -238,8 +238,13 @@ export async function fetchMe(): Promise<Customer | null> {
   }
 }
 
+export interface SignupAddress {
+  label?: string; area?: string; municipality?: string; ward?: string; tole?: string;
+  landmark?: string; directionsNote?: string; city?: string; lat?: number; lng?: number;
+}
 export async function customerSignup(input: {
   name: string; mobile: string; email?: string; password: string; referralCode?: string;
+  address?: SignupAddress; interestCategorySlugs?: string[];
 }): Promise<Customer> {
   const data = await post<{ user: Customer }>("/auth/customer/signup", { ...input, consent: true });
   return data.user;
@@ -318,14 +323,23 @@ export interface PlusMe {
   plus: { id: string; plan: string; pricePaisa: number; status: string; expiresAt?: string | null } | null;
   isMember: boolean; cardCode: string | null; cardNote?: string;
 }
+export interface RewardDraw {
+  id: string; title: string; prizeDescription: string; status: string; endsAt?: string | null;
+  cadence?: "weekly" | "monthly" | "special"; myEntries?: number; sponsorName?: string | null;
+  prizeValuePaisa?: number | null; terms?: string | null; maxEntriesPerUser?: number;
+  fulfilmentStatus?: string;
+}
+export interface RewardDrop {
+  cadence: "weekly" | "monthly"; enabled: boolean; title: string;
+  prizeDescription: string; draw: RewardDraw | null;
+}
 export interface RewardsMe {
   pointsBalance: number;
   scratch: { enabled?: boolean; odds?: { prize: string; pct: number }[]; terms?: string;
     playedToday: boolean; today: { prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number } | null; note: string };
   wheel?: { enabled: boolean; freeEntries: number; plusEntries: number; terms?: string };
-  draw: { id: string; title: string; prizeDescription: string; status: string; endsAt?: string | null;
-    myEntries?: number; sponsorName?: string | null; prizeValuePaisa?: number | null;
-    terms?: string | null; maxEntriesPerUser?: number; fulfilmentStatus?: string } | null;
+  draw: RewardDraw | null;
+  drops?: { weekly: RewardDrop; monthly: RewardDrop };
   plus: { isMember: boolean; expiresAt: string | null };
   pointsCatalogue?: { pointsPer10Npr: number; paisaPer100Points: number; maxSharePct: number;
     minPoints: number; redeemableNowPaisa: number; how: string };
@@ -359,8 +373,9 @@ export const subscribePlus = (plan: string, provider: string, transactionRef: st
 export const fetchRewardsMe = () => requestJson<RewardsMe>("/rewards/me");
 export const playScratch = () =>
   post<{ ok: boolean; prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number; pointsBalance: number; message: string }>("/rewards/scratch", {});
-export const enterDraw = () =>
-  post<{ ok: boolean; message: string; draw: RewardsMe["draw"] }>("/rewards/draw/enter", {});
+export const enterDraw = (drawId?: string) =>
+  post<{ ok: boolean; message: string; draw: RewardsMe["draw"] }>("/rewards/draw/enter",
+    drawId ? { drawId } : {});
 
 export interface ChatDeal {
   id: string; title: string; vendorName: string; area: string; city: string;
