@@ -333,8 +333,22 @@ export interface RewardDrop {
   cadence: "weekly" | "monthly"; enabled: boolean; title: string;
   prizeDescription: string; draw: RewardDraw | null;
 }
+export interface PointsLedgerEntry {
+  id: string; delta: number; reason: string; label: string;
+  entityKind?: string | null; entityId?: string | null;
+  balanceAfter?: number | null; note?: string | null;
+  actorKind?: string | null; createdAt: string;
+}
+export interface PointsSummary {
+  balance: number; earned: number; redeemed: number; returned: number;
+  entries: number; redeemableNowPaisa: number; valuePaisa: number;
+  rules: { pointsPer10Npr: number; paisaPer100Points: number; maxSharePct: number;
+    minPoints: number; earn: string[]; redeem: string };
+}
 export interface RewardsMe {
   pointsBalance: number;
+  pointsSummary?: PointsSummary;
+  pointsLedger?: PointsLedgerEntry[];
   scratch: { enabled?: boolean; odds?: { prize: string; pct: number }[]; terms?: string;
     playedToday: boolean; today: { prizeKind: string; pointsAwarded: number; drawEntriesAwarded: number } | null; note: string };
   wheel?: { enabled: boolean; freeEntries: number; plusEntries: number; terms?: string };
@@ -382,10 +396,20 @@ export interface ChatDeal {
   normalPricePaisa: number; dealPricePaisa: number; quantityLeft: number;
   paymentMode: PaymentMode; photoUrl?: string;
 }
-export interface ChatReply { reply: string; deals: ChatDeal[]; quickPrompts: string[]; source: string }
+export interface ChatReply {
+  reply: string; deals: ChatDeal[]; quickPrompts: string[]; source: string;
+  resolved?: boolean; needsHuman?: boolean; intent?: string; suggestedAction?: string;
+}
 export const askSaveGara = (message: string) => post<ChatReply>("/chat", { message });
-export const escalateChat = (message: string, transcript?: string) =>
-  post<{ ok: boolean; ticketId: string; message: string }>("/chat/escalate", { message, transcript });
+export interface EscalateChatInput {
+  message: string; transcript?: string; attemptedResolution?: boolean;
+  stillNeedsHuman?: boolean; claimCode?: string; contactName?: string;
+  contactPhone?: string; contactEmail?: string; contactConsent?: boolean;
+}
+export const escalateChat = (input: EscalateChatInput | string, transcript?: string) =>
+  post<{ ok: boolean; ticketId?: string; ticketCreated?: boolean; duplicate?: boolean;
+    message: string }>("/chat/escalate",
+    typeof input === "string" ? { message: input, transcript } : input);
 
 // ---- upgrade: dynamic categories, nearby, recommendations, referral
 export interface ApiCategory {
