@@ -13,7 +13,7 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🌐 `GET /site` — coming-soon state, social links, Plus prices, categories
 
 ## Customer auth + verification
-- 🌐 `POST /auth/customer/signup` — name, mobile (98… or +country), email optional, password, consent
+- 🌐 `POST /auth/customer/signup` — name, mobile (98… or +country), email optional, password, consent; optional address (label/area/municipality/ward/tole/landmark/directions/city/GPS pin) saved as default, optional `interestCategorySlugs[]` saved as category deal alerts; referral join notifies inviter
 - 🌐 `POST /auth/customer/login`
 - 👤 `POST /auth/logout`
 - 👤 `POST /auth/otp/send` — mobile/email code (test mode until SMS/email provider)
@@ -65,7 +65,7 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 👤 `POST /claims/:id/messages` — in-app vendor contact, numbers stay private
 - 👤 `POST /claims/:id/review`
 - 👤 `POST /claims/:id/guarantee` — vendor dishonoured the deal
-- 👤 `POST /bill-uploads` — bill photo for vendor-funded points cashback
+- Bill cashback retired 28 Dec 2026 (migration 019 drops its table/notifications); no customer/vendor/Nexus cashback routes.
 
 ## Payments / Plus / Rewards — LIVE (manual-payment skeleton)
 - 🌐 `GET /plus/plans` — NPR 299/mo · 2,499/yr (site_settings `plus_prices`
@@ -81,16 +81,20 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - Plus enforced in claims: member-only deals 403 `plus_required` for
   non-members; member price applied for active members
 - 👤 `GET /rewards/me` — points, scratch enabled/odds/terms, wheel entries,
-  open draw sponsor/prize/terms + my entries, Plus
+  Weekly/Monthly Drop cards (`drops.weekly|monthly`: enabled/title/prize/live
+  draw + my entries), open draw, Plus
 - 👤 `POST /rewards/scratch` — once/day Asia/Kathmandu; Nexus-configured
   odds/prizes, daily points budget guard, draw-entry cap; 409 if played/paused
-- 👤 `POST /rewards/draw/enter` — configured free entries + Plus bonus,
-  per-user cap
-- 🛡️ `GET /nexus/rewards` · `PUT /nexus/rewards/config` (odds must total
-  100%, economics/budget/sponsor/terms) · `POST/PATCH /nexus/draws/:id`
+- 👤 `POST /rewards/draw/enter` {drawId?} — enter a specific Weekly/Monthly/
+  special draw (or current draw); configured free entries + Plus bonus, cap;
+  paused cadence returns 409
+- 🛡️ `GET /nexus/rewards` · `PUT /nexus/rewards/config` (scratch/wheel +
+  Weekly/Monthly Drop on/off, card title/prize teaser; odds must total
+  100%, economics/budget/sponsor/terms) · `POST /nexus/draws`
+  {cadence weekly|monthly|special,...} · `PATCH /nexus/draws/:id`
   (close/reopen, fulfilment) · `POST /nexus/draws/:id/draw-winner`
-- ⚠️ Rewards tables need `database/migrations/001-rewards.sql` run once on
-  live D1 (Studio → Run all in sequence; idempotent)
+- ⚠️ Rewards tables need `database/migrations/001-rewards.sql`; Weekly/Monthly
+  cadence + cashback removal need `019-profile-rewards-cleanup.sql` before deploy
 - 👤 `POST /payments` — submit transaction ID (planned, token/prepay)
 - 👤 `POST /plus/promo` — promo/trial codes (planned)
 - 👤 `GET /alerts` · `POST /alerts` — keyword/category/vendor/price-watch
