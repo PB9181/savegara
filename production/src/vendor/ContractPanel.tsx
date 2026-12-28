@@ -7,6 +7,7 @@ import { useText } from "../shared/SiteText";
 
 export interface ContractAcceptance {
   signerName: string; acceptedAt: string; version: string; contentHash: string;
+  acknowledgedAt?: string | null; acknowledgedByName?: string | null;
 }
 
 /** Contract in the portal: a short Why SaveGara summary, the full
@@ -32,7 +33,11 @@ export function ContractPanel({ acceptance, signer, setSigner, ticked, setTicked
       {acceptance && <p className="pt-contract-signed" role="status">
         Signed by {acceptance.signerName} ·{" "}
         {new Date(acceptance.acceptedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })} ·{" "}
-        version {acceptance.version} · hash {acceptance.contentHash.slice(0, 12)}…</p>}
+        version {acceptance.version} · hash {acceptance.contentHash.slice(0, 12)}…
+        {acceptance.acknowledgedAt
+          ? <> · SaveGara acknowledged &amp; parked it {new Date(acceptance.acknowledgedAt)
+              .toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</>
+          : <> · SaveGara Admin will acknowledge and park the signed copy</>}</p>}
       <div className="pt-contract-toolbar">
         <div className="pt-contract-tabs" role="tablist" aria-label="Contract view">
           <button type="button" role="tab" aria-selected={view === "one"}
@@ -43,6 +48,8 @@ export function ContractPanel({ acceptance, signer, setSigner, ticked, setTicked
         <div className="pt-contract-downloads">
           <a href={CONTRACT_DOWNLOADS.onePagePdf} download>⬇ One-page PDF</a>
           <a href={CONTRACT_DOWNLOADS.summaryAndFullPdf} download>⬇ Full PDF</a>
+          {acceptance && <a href="/api/v1/vendor/contract/signed-copy.pdf" download>
+            ⬇ My signed copy PDF</a>}
         </div>
       </div>
       {view === "one" ? (
