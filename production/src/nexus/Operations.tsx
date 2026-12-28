@@ -115,6 +115,10 @@ export function Customers() {
   const [verified, setVerified] = useState(""); const [activity, setActivity] = useState("");
   const [sort, setSort] = useState("newest"); const [page, setPage] = useState(1);
   const [resetCustomer, setResetCustomer] = useState<any>(null);
+  const [pointsCustomer, setPointsCustomer] = useState<any>(null);
+  const [pointsData, setPointsData] = useState<any>(null);
+  const [pointsType, setPointsType] = useState("");
+  const [pointsPage, setPointsPage] = useState(1);
   const [msg, setMsg] = useState("");
   const qs = new URLSearchParams({ page: String(page), pageSize: "25", sort,
     ...(q ? { q } : {}), ...(segment ? { segment } : {}), ...(status ? { status } : {}),
@@ -122,6 +126,14 @@ export function Customers() {
   const { data, error, reload } = useLoad<any>(`/nexus/customers?${qs}`);
   const resetPage = (fn: () => void) => () => { fn(); setPage(1); };
   const s = data?.summary;
+  async function loadPoints(u: any, type = pointsType, page = 1) {
+    setPointsCustomer(u); setPointsType(type); setPointsPage(page);
+    try {
+      const qs = new URLSearchParams({ page: String(page), pageSize: "25",
+        ...(type ? { type } : {}) });
+      setPointsData(await api<any>(`/nexus/customers/${u.id}/points?${qs}`));
+    } catch (e: any) { setMsg(e.message); }
+  }
   async function setCustomerStatus(u: any) {
     const next = u.status === "blocked" ? "active" : "blocked";
     const reason = window.prompt(`${next === "blocked" ? "Block" : "Unblock"} ${u.name} — reason`);
@@ -137,7 +149,10 @@ export function Customers() {
     {s && <div className="pt-grid">
       {[["Total", s.total], ["Verified mobile", s.verified], ["Plus active", s.plusActive],
         ["Plus pending", s.plusPending], ["Active 30d", s.active30],
-        ["Repeat no-show", s.repeatNoShow], ["Dormant points", s.dormantPoints], ["Blocked", s.blocked]]
+        ["Repeat no-show", s.repeatNoShow], ["Dormant points", s.dormantPoints], ["Blocked", s.blocked],
+        ["Points outstanding", s.pointsOutstanding ?? 0],
+        ["Points issued", s.pointsIssued ?? 0], ["Points redeemed", s.pointsRedeemed ?? 0],
+        ["Points liability", npr(s.pointsLiabilityPaisa ?? 0)]]
         .map(([k, v]: any) => <div className="pt-kpi" key={k}><b>{v}</b><span>{k}</span></div>)}
     </div>}
     {s?.segments && <p className="pt-muted">Segments: {Object.entries(s.segments)
@@ -173,8 +188,11 @@ export function Customers() {
           {u.lastClaimAt ? ` · last claim ${when(u.lastClaimAt)}` : ""}</span></td>
         <td><span className="pt-badge">{label(u.segment)}</span></td>
         <td>{u.claims} ({u.redeemed} redeemed){u.noShowCount ? ` · ${u.noShowCount} no-show` : ""}</td>
-        <td>{u.pointsBalance}</td><td>{u.plusStatus ?? "—"}</td><td>{u.status}</td>
+        <td><strong>{u.pointsBalance}</strong><br /><span className="pt-muted">
+          earned {u.pointsEarned ?? 0} · redeemed {u.pointsRedeemed ?? 0}</span></td>
+        <td>{u.plusStatus ?? "—"}</td><td>{u.status}</td>
         <td><div className="pt-flex">
+          <button className="pt-btn-ghost" onClick={() => void loadPoints(u, "", 1)}>Points ledger</button>
           <button className="pt-btn-ghost" onClick={() => setResetCustomer(u)}>Reset password</button>
           <button className="pt-btn-ghost" onClick={() => void setCustomerStatus(u)}>
             {u.status === "blocked" ? "Unblock" : "Block"}</button>
@@ -185,6 +203,44 @@ export function Customers() {
       <button className="pt-btn-ghost" disabled={!data || page >= data.pages}
         onClick={() => setPage(page + 1)}>Next →</button>
     </div>
+    {pointsCustomer && <div className="pt-item">
+      <div className="pt-flex"><strong>⭐ Points — {pointsCustomer.name}</strong>
+        <button className="pt-btn-ghost" onClick={() => { setPointsCustomer(null); setPointsData(null); }}>Close</button></div>
+      {pointsData ? <>
+        <div className="pt-grid">
+          {[["Balance", pointsData.summary.balance], ["Earned", pointsData.summary.earned],
+            ["Redeemed", pointsData.summary.redeemed], ["Returned", pointsData.summary.returned],
+            ["Ready value", npr(pointsData.summary.redeemableNowPaisa)],
+            ["Ledger entries", pointsData.summary.entries]]
+            .map(([k, v]: any) => <div className="pt-kpi" key={k}><b>{v}</b><span>{k}</span></div>)}
+        </div>
+        <p className="pt-muted">{pointsData.summary.rules.redeem}</p>
+        {!!pointsData.byReason?.length && <p className="pt-muted">By reason: {pointsData.byReason
+          .map((r: any) => `${r.label} +${r.credited}/-${r.debited} (${r.entries})`).join(" · ")}</p>}
+        <div className="pt-flex">
+          {[["", "All"], ["earned", "Earned"], ["redeemed", "Redeemed"], ["returned", "Returned"]]
+            .map(([v, text]) => <button key={v || "all"}
+              className={`pt-tab ${pointsType === v ? "active" : ""}`}
+              onClick={() => void loadPoints(pointsCustomer, v, 1)}>{text}</button>)}
+        </div>
+        {pointsData.ledger?.length ? <div className="pt-table-wrap"><table className="pt-table">
+          <thead><tr><th>When</th><th>Reason</th><th>Change</th><th>Balance after</th><th>Note / source</th></tr></thead>
+          <tbody>{pointsData.ledger.map((e: any) => <tr key={e.id}>
+            <td>{when(e.createdAt)}</td><td>{e.label}</td>
+            <td><strong>{e.delta >= 0 ? "+" : ""}{e.delta}</strong></td>
+            <td>{e.balanceAfter ?? "—"}</td>
+            <td>{e.note ?? ""}{e.entityKind ? ` ${e.entityKind}` : ""}{e.actorKind ? ` · ${e.actorKind}` : ""}</td>
+          </tr>)}</tbody></table></div>
+          : <p className="pt-empty">No ledger entries in this view.</p>}
+        <div className="pt-flex">
+          <button className="pt-btn-ghost" disabled={pointsPage <= 1}
+            onClick={() => void loadPoints(pointsCustomer, pointsType, pointsPage - 1)}>← Previous</button>
+          <span className="pt-muted">{pointsData.total} entries · page {pointsData.page}/{pointsData.pages}</span>
+          <button className="pt-btn-ghost" disabled={pointsPage >= pointsData.pages}
+            onClick={() => void loadPoints(pointsCustomer, pointsType, pointsPage + 1)}>Next →</button>
+        </div>
+      </> : <p className="pt-muted">Loading points ledger…</p>}
+    </div>}
     {resetCustomer && <ResetTokenIssuer
       endpoint={`/nexus/customers/${resetCustomer.id}/password-reset-token`}
       label={`${resetCustomer.name} (${resetCustomer.mobile})`} />}
@@ -260,6 +316,7 @@ export function Support() {
   const [category, setCategory] = useState(""); const [priority, setPriority] = useState("");
   const [assignee, setAssignee] = useState(""); const [page, setPage] = useState(1);
   const [msg, setMsg] = useState(""); const [drafts, setDrafts] = useState<Record<string, any>>({});
+  const [selectedTickets, setSelectedTickets] = useState<string[]>([]);
   const qs = new URLSearchParams({ view, page: String(page), pageSize: "25",
     ...(q ? { q } : {}), ...(category ? { category } : {}),
     ...(priority ? { priority } : {}), ...(assignee ? { assignee } : {}) });
@@ -279,9 +336,9 @@ export function Support() {
     </select>;
   const c = data?.counts;
   return <section className="pt-card"><h2>Support — assigned queue, SLA, solve properly</h2>
-    <p className="pt-muted">Tickets arrive from Ask SaveGara, account help and customer/vendor support.
-      They are auto-categorised, prioritised, given an SLA due time and assigned to the least-loaded
-      admin. Reply publicly, keep internal notes private, resolve with what was done.</p>
+    <p className="pt-muted">Ask SaveGara solves first — only genuine detailed issues become tickets.
+      Vague, link-spam, duplicate and rate-limit messages are blocked before creation. Reply in-app,
+      phone/WhatsApp the contact, keep internal notes private, or one-click resolve + delete noise.</p>
     {msg && <p className="pt-ok" role="status">{msg}</p>}
     {error && <p className="pt-error">{error}</p>}
     {c && <div className="pt-grid">
@@ -310,15 +367,43 @@ export function Support() {
         {(data?.team ?? []).map((n: any) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></label>
     </div>
     <p className="pt-muted pt-count-line">{data ? `${data.total} tickets · page ${data.page}/${data.pages}` : "Loading…"}</p>
+    {!!selectedTickets.length && <div className="pt-flex">
+      <strong>{selectedTickets.length} selected</strong>
+      <button className="pt-btn" onClick={() => {
+        if (!window.confirm(`Resolve + delete ${selectedTickets.length} selected ticket(s) from the queue?`)) return;
+        void act(async () => {
+          const r = await post("/nexus/support/resolve-delete-bulk", {
+            ids: selectedTickets, reason: "Resolved by Nexus and removed from the support queue." });
+          setSelectedTickets([]); return r;
+        }, "Selected tickets resolved + deleted ✓");
+      }}>✓ Resolve + delete selected</button>
+      <button className="pt-btn-ghost" onClick={() => setSelectedTickets([])}>Clear selection</button>
+    </div>}
 
     <h3>Tickets</h3>
     {data?.tickets?.map((t: any) => { const d = draft(t.id); return <article className="pt-item" key={t.id}>
-      <div className="pt-flex"><strong>{t.subject}</strong>
+      <div className="pt-flex">
+        <label className="pt-check"><input type="checkbox"
+          checked={selectedTickets.includes(t.id)}
+          onChange={(e) => setSelectedTickets(e.target.checked
+            ? [...selectedTickets, t.id]
+            : selectedTickets.filter((id) => id !== t.id))} /> Select</label>
+        <strong>{t.subject}</strong>
         <span className={`pt-badge ${t.overdue || t.priority === "urgent" ? "warn" : ""}`}>
           {label(t.category)} · {label(t.priority)} · {label(t.status)}{t.overdue ? " · OVERDUE" : ""}</span></div>
       <p className="pt-muted">{t.vendorName ?? t.customerName ?? "Guest"} · {t.source} ·
         assigned {t.assignedName ?? "—"} · due {when(t.dueAt)} · opened {when(t.createdAt)}
-        {t.claimCode ? ` · code ${t.claimCode}` : ""}</p>
+        {t.claimCode ? ` · code ${t.claimCode}` : ""}
+        {t.spamScore ? ` · spam score ${t.spamScore}` : ""}
+        {t.spamFlags?.length ? ` (${t.spamFlags.join(", ")})` : ""}</p>
+      {(() => { const phone = t.contactPhone ?? t.customerMobile ?? t.vendorMobile;
+        const email = t.contactEmail ?? t.customerEmail ?? t.vendorEmail;
+        const name = t.contactName ?? t.customerName ?? t.vendorOwnerName ?? t.vendorName;
+        return (phone || email) ? <p className="pt-muted">Contact {name ?? ""}{" "}
+          {phone && <><a href={`tel:${phone}`}>📞 {phone}</a>{" · "}
+            <a href={`https://wa.me/${String(phone).replace(/[^0-9]/g, "")}`}
+              target="_blank" rel="noreferrer">WhatsApp</a></>}
+          {email && <>{" · "}<a href={`mailto:${email}`}>✉️ {email}</a></>}</p> : null; })()}
       {t.body && <p>{t.body}</p>}
       {t.transcript && <details><summary>Chat transcript</summary><pre className="pt-pre">{t.transcript}</pre></details>}
       {!!t.messages?.length && <div className="pt-list">{t.messages.map((m: any) =>

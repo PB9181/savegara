@@ -15,12 +15,15 @@ Future business admin only. Development/launch tooling stays separate
    password reset; subtabs Review (documents, price proof) and
    Duplicate offer
 3. **Customers** — filtered segments/exceptions at scale, reset/block,
-   Plus verification, scratch/wheel/prize controls + fulfilment
+   per-customer points ledger (earned/redeemed/returned/balance-after),
+   global points liability, Plus verification, scratch/wheel/prize controls
 4. **Money** — payout queue (held → released on redemption → paid out),
    customer refund queue, Nepali-standard vendor invoices
    (issue/email/payments/credit notes), CSV/PDF exports
-5. **Support** — auto-assigned SLA tickets (reply/internal/resolution),
-   Purchase Guarantee, community, reported reviews/deal reports
+5. **Support** — genuine-only auto-assigned SLA tickets (Ask solves first;
+   spam/duplicate/rate gates), contact phone/WhatsApp/email, reply/internal/
+   resolution, one-click resolve + delete, Purchase Guarantee, community,
+   reported reviews/deal reports
 6. **Insights** — period/category/vendor/payment/status/place filters,
    previous-period comparison, SQL aggregates only
 7. **Settings** — Company profile (legal/contact/bank/eSewa once),
