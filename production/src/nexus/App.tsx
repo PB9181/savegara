@@ -534,7 +534,7 @@ function Rewards() {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
   const [config, setConfig] = useState<any>(null);
-  const [drawForm, setDrawForm] = useState({ title: "", prizeDescription: "",
+  const [drawForm, setDrawForm] = useState({ title: "", prizeDescription: "", cadence: "weekly",
     sponsorName: "", prizeValue: "", terms: "", maxEntriesPerUser: "20", endsAt: "" });
   const [fulfil, setFulfil] = useState<Record<string, any>>({});
   useEffect(() => {
@@ -585,7 +585,7 @@ function Rewards() {
       </>}
     </section>
 
-    <section className="pt-card pt-rewards-admin"><h2>Scratch, wheel &amp; prize controls</h2>
+    <section className="pt-card pt-rewards-admin"><h2>Scratch, Weekly/Monthly Drops &amp; prizes</h2>
       <p className="pt-muted">Decide budget first, then odds. Expected cost is shown before saving;
         daily cap stops points when the day budget is used. Real prizes need sponsor, value,
         terms and fulfilment follow-up.</p>
@@ -604,6 +604,10 @@ function Rewards() {
             onChange={(e) => setConfig({ ...config, scratchEnabled: e.target.checked })} /> Scratch on</label>
           <label className="pt-check"><input type="checkbox" checked={!!config.wheelEnabled}
             onChange={(e) => setConfig({ ...config, wheelEnabled: e.target.checked })} /> Wheel / draw entry on</label>
+          <label className="pt-check"><input type="checkbox" checked={config.weeklyDropEnabled !== false}
+            onChange={(e) => setConfig({ ...config, weeklyDropEnabled: e.target.checked })} /> Weekly Drop on</label>
+          <label className="pt-check"><input type="checkbox" checked={config.monthlyDropEnabled !== false}
+            onChange={(e) => setConfig({ ...config, monthlyDropEnabled: e.target.checked })} /> Monthly Drop on</label>
           <span className={`pt-badge ${oddsTotal === 100 ? "" : "warn"}`}>Odds total {oddsTotal}%</span>
           <span className="pt-badge">Expected {expectedPoints.toFixed(2)} points/play ·
             {(expectedPoints * 100).toFixed(0)} points / 100 plays ·
@@ -619,6 +623,21 @@ function Rewards() {
           {num("weightLarge", "Large odds %", 0, 100)}
           {num("weightDrawEntry", "Draw-entry odds %", 0, 100)}
           {num("weightNone", "No-prize odds %", 0, 100)}
+        </div>
+        <h3>Weekly &amp; Monthly Drop cards</h3>
+        <p className="pt-muted">These titles/prizes show in Rewards before a live draw is created.
+          Create the matching cadence below when the real prize is ready.</p>
+        <div className="pt-filter-grid">
+          <label>Weekly title<input value={config.weeklyDropTitle ?? "Weekly Drop"}
+            onChange={(e) => setConfig({ ...config, weeklyDropTitle: e.target.value })} /></label>
+          <label>Weekly prize teaser<input value={config.weeklyDropPrize ?? ""}
+            placeholder="e.g. Free spa session"
+            onChange={(e) => setConfig({ ...config, weeklyDropPrize: e.target.value })} /></label>
+          <label>Monthly title<input value={config.monthlyDropTitle ?? "Monthly Drop"}
+            onChange={(e) => setConfig({ ...config, monthlyDropTitle: e.target.value })} /></label>
+          <label>Monthly prize teaser<input value={config.monthlyDropPrize ?? ""}
+            placeholder="e.g. NPR 10,000 travel voucher"
+            onChange={(e) => setConfig({ ...config, monthlyDropPrize: e.target.value })} /></label>
         </div>
         <h3>Budget &amp; entry rules</h3>
         <div className="pt-filter-grid">
@@ -651,7 +670,7 @@ function Rewards() {
         const f = fulfil[d.id] ?? {};
         return <article className="pt-item" key={d.id}>
           <div className="pt-flex"><strong>{d.title}</strong>
-            <span className="pt-badge">{d.status} · {d.entries} entries ·
+            <span className="pt-badge">{d.cadence ?? "special"} · {d.status} · {d.entries} entries ·
               fulfilment {String(d.fulfilmentStatus).replaceAll("_", " ")}</span></div>
           <p className="pt-muted">{d.prizeDescription}
             {d.prizeValuePaisa ? ` · value ${npr(d.prizeValuePaisa)}` : ""}
@@ -700,18 +719,25 @@ function Rewards() {
         void act("create", async () => {
           await post("/nexus/draws", {
             title: drawForm.title, prizeDescription: drawForm.prizeDescription,
+            cadence: drawForm.cadence,
             sponsorName: drawForm.sponsorName || undefined,
             prizeValuePaisa: drawForm.prizeValue
               ? Math.round(Number(drawForm.prizeValue) * 100) : undefined,
             terms: drawForm.terms || undefined,
             maxEntriesPerUser: Number(drawForm.maxEntriesPerUser) || undefined,
             ...(drawForm.endsAt ? { endsAt: new Date(drawForm.endsAt).toISOString() } : {}) });
-          setDrawForm({ title: "", prizeDescription: "", sponsorName: "", prizeValue: "",
-            terms: "", maxEntriesPerUser: String(config?.maxEntriesPerUser ?? 20), endsAt: "" });
+          setDrawForm({ title: "", prizeDescription: "", cadence: "weekly", sponsorName: "",
+            prizeValue: "", terms: "", maxEntriesPerUser: String(config?.maxEntriesPerUser ?? 20), endsAt: "" });
           return "Lucky draw created and open ✓ — customers enter free in Rewards.";
         }); }}>
-        <h3>Create draw</h3>
+        <h3>Create Weekly / Monthly Drop</h3>
         <div className="pt-filter-grid pt-filter-grid-3">
+          <label>Drop type<select value={drawForm.cadence}
+            onChange={(e) => setDrawForm({ ...drawForm, cadence: e.target.value })}>
+            <option value="weekly">Weekly Drop</option>
+            <option value="monthly">Monthly Drop</option>
+            <option value="special">Special draw</option>
+          </select></label>
           <label>Draw title<input required value={drawForm.title}
             onChange={(e) => setDrawForm({ ...drawForm, title: e.target.value })}
             placeholder="Kathmandu Launch Draw" /></label>
