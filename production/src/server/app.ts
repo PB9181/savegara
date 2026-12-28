@@ -19,6 +19,8 @@ import { isGoogleShortMapLink, parseLocationInput } from "../shared/location-inp
 import { CONTRACT_VERSION, CONTRACT_KIND, CONTRACT_TITLE, CONTRACT_SECTIONS, CONTRACT_SUMMARY_NP, CONTRACT_CANONICAL_TEXT, CONTRACT_ONE_PAGE, CONTRACT_FULL_CLAUSES, CONTRACT_DOWNLOADS } from "../shared/vendor-contract";
 import { parseChatDealQuery, type ChatDealQuery } from "../shared/chat-query";
 import { SITE_TEXT_DEFS, SITE_TEXT_DEFAULTS, SITE_TEXT_KEYS, cleanSiteTextOverrides, fillTemplate, mergeSiteTexts } from "../shared/site-text";
+import { BUILTIN_ROLES, NEXUS_PERMISSIONS, cleanPermissions, permissionsForRole } from "../shared/nexus-permissions";
+import { SUPPORT_SECTIONS, supportSectionFor } from "../shared/support-sections";
 
 type Vars = { session?: import("./lib").SessionUser };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -35,6 +37,76 @@ app.use("*", async (c, next) => {
       c.req.path.startsWith("/api/v1/") && !allowed.has(c.req.path))
     return c.json({ error: "password_change_required",
       message: "Set your own Nexus password first (Settings -> My account). Temporary passwords cannot open Nexus." }, 403);
+  await next();
+});
+/** Custom-role enforcement: built-in roles use their preset permissions,
+ * custom roles use exactly what Super Admin ticked. Super Admin bypasses.
+ * Route -> permission map; unmapped Nexus routes need a signed-in admin. */
+function nexusPermissionFor(method: string, path: string): string | null {
+  const m = method.toUpperCase();
+  if (/\/nexus\/(me|auth|setup)/.test(path)) return null;
+  if (path.includes("/nexus/roles") || path.includes("/nexus/users")) return "settings.team";
+  if (path.includes("/nexus/site-texts")) return m === "GET" ? "settings.site_text" : "settings.site_text";
+  if (path.includes("/nexus/company-profile") || path.includes("/nexus/invoice-profile") ||
+      path.includes("/nexus/settings")) return "settings.company";
+  if (path.includes("/nexus/categories")) return m === "GET" ? "settings.categories" : "settings.categories";
+  if (path.includes("/nexus/audit") || path.includes("/export/audit")) return "audit.view";
+  if (path.includes("/nexus/api-monitoring") || path.includes("/nexus/api-keys") || path.includes("/nexus/dev")) return "dev.view";
+  if (path.includes("/nexus/analytics")) return "insights.view";
+  if (path.includes("/nexus/guarantee") || path.includes("/nexus/community") ||
+      path.includes("/nexus/reviews") || path.includes("/nexus/deal-reports") ||
+      path.includes("resolve-delete"))
+    return m === "GET" ? "support.view" : "support.resolve";
+  if (path.includes("/nexus/support"))
+    return m === "GET" ? "support.view" : "support.reply";
+  if (path.includes("/nexus/invoices") || path.includes("/export/invoices")) return "money.invoices";
+  if (path.includes("/nexus/payouts")) return "money.payouts";
+  if (path.includes("/nexus/refunds")) return m === "GET" ? "money.view" : "money.refunds";
+  if (path.includes("/nexus/export/")) return "money.exports";
+  if (path.includes("/nexus/money")) return "money.view";
+  if (path.includes("/nexus/plus")) return "plus.verify";
+  if (path.includes("/nexus/rewards") || path.includes("/nexus/draws")) return "rewards.manage";
+  if (path.includes("/nexus/customers")) return m === "GET" ? "customers.view" : "customers.manage";
+  if (path.includes("/nexus/documents") || path.includes("/nexus/price-proof")) return "vendors.review";
+  if (/\/nexus\/vendors\/[^/]+\/(approve|status)$/.test(path)) return "vendors.approve";
+  if (path.includes("/payout-details")) return "money.payouts";
+  if (path.includes("/nexus/vendors") || path.includes("/nexus/crm") ||
+      path.includes("/nexus/takeover") || path.includes("/nexus/offers"))
+    return m === "GET" ? "vendors.view" : "vendors.manage";
+  if (path.includes("/nexus/overview") || path.includes("/nexus/activity")) return "dashboard.view";
+  return null;
+}
+async function nexusPermissionsFor(c: any): Promise<{ role: string; roleId: string | null; roleName: string; permissions: string[] }> {
+  const session = c.get("session");
+  const role = session?.nexusRole ?? "support_admin";
+  let roleId: string | null = null, roleName = BUILTIN_ROLES[role]?.name ?? role, custom: unknown = null;
+  try {
+    const row = await first<any>(c.env.DB,
+      `SELECT u.role_id, r.name AS role_name, r.permissions_json, r.is_active
+         FROM nexus_users u LEFT JOIN nexus_roles r ON r.id=u.role_id WHERE u.id=?`,
+      session?.nexusUserId);
+    if (row?.role_id) {
+      roleId = row.role_id; roleName = row.role_name ?? roleName;
+      if (row.is_active === 0) custom = [];
+      else try { custom = JSON.parse(row.permissions_json ?? "[]"); } catch { custom = []; }
+    }
+  } catch { /* migration 023 not run yet: built-in preset still applies */ }
+  return { role, roleId, roleName, permissions: permissionsForRole(role, custom) };
+}
+async function hasNexusPermission(c: any, permission: string): Promise<boolean> {
+  if (c.get("session")?.nexusRole === "nexus_super_admin") return true;
+  return (await nexusPermissionsFor(c)).permissions.includes(permission);
+}
+app.use("/api/v1/nexus/*", async (c, next) => {
+  const session = c.get("session");
+  if (!session || session.kind !== "nexus") { await next(); return; }
+  if (session.nexusRole === "nexus_super_admin") { await next(); return; }
+  const needed = nexusPermissionFor(c.req.method, c.req.path);
+  if (!needed) { await next(); return; }
+  const { permissions, roleName } = await nexusPermissionsFor(c);
+  if (!permissions.includes(needed))
+    return c.json({ error: "forbidden", permission: needed,
+      message: `Your role (${roleName}) does not include ${needed}. Ask Super Admin to edit the role in Settings -> Team & roles.` }, 403);
   await next();
 });
 app.onError((err, c) => {
@@ -376,17 +448,18 @@ async function saveSiteSetting(db: D1Database, key: string, value: unknown, by: 
 
 
 // ------------------------------------------------ support operations
-export const SUPPORT_CATEGORIES = ["general", "booking", "payment_refund", "vendor", "account", "guarantee", "technical", "other"] as const;
+export const SUPPORT_CATEGORIES = ["general", "customer", "vendor", "deal", "booking", "payment_refund", "account", "account_password", "guarantee", "technical", "webpage_app", "other"] as const;
 export const SUPPORT_PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 export function triageSupport(subject: string, bodyText = "", source = "") {
   const text = `${subject} ${bodyText}`.toLowerCase();
   let category: string = "general";
-  if (/password|login|sign in|account|otp|locked/.test(text)) category = "account";
-  else if (/refund|payment|paid|esewa|khalti|fonepay|bank|invoice|payout|money/.test(text)) category = "payment_refund";
-  else if (/guarantee|dishonour|refused|not honoured|scam|fraud/.test(text)) category = "guarantee";
-  else if (/booking|claim|code|slot|redeem|vendor refused|cancel/.test(text)) category = "booking";
-  else if (/vendor|offer|listing|contract|commission/.test(text)) category = "vendor";
-  else if (/bug|error|not working|crash|website|app/.test(text)) category = "technical";
+  if (/password|login|sign in|account|otp|locked|verify|verification/.test(text)) category = "account_password";
+  else if (/refund|payment|paid|esewa|khalti|fonepay|bank|invoice|payout|money|plus/.test(text)) category = "payment_refund";
+  else if (/guarantee|dishonour|not honoured|refused entry|vendor refused|code was refused|scam|fraud/.test(text)) category = "guarantee";
+  else if (/booking|claim|code|slot|redeem|vendor refused|refused|cancel/.test(text)) category = "booking";
+  else if (/deal|offer price|wrong price|expired deal|misleading/.test(text)) category = "deal";
+  else if (/vendor|listing|contract|commission|partner/.test(text)) category = "vendor";
+  else if (/bug|error|not working|crash|website|webpage|app|voice|chatbot/.test(text)) category = "webpage_app";
   let priority: string = "normal";
   if (/urgent|today|now|fraud|scam|safety|charged twice|money taken|refused entry/.test(text)) priority = "urgent";
   else if (category === "guarantee" || category === "payment_refund" || source === "chatbot") priority = "high";
@@ -643,11 +716,11 @@ function partnerNextAction(vendor: any, acceptance: any, setup?: any) {
   if (setup) {
     if (!setup.pinnedBranches) missing.push("map pin");
     if (!setup.liveDeals) missing.push("first live offer");
-    if (!setup.payoutConfigured) missing.push("payout details (only needed for token/prepay)");
+    if (!setup.payoutConfigured) missing.push("payout details");
   }
   if (missing.length)
     return { code: "finish_setup", owner: "vendor",
-      label: `Partner parked - finish setup: ${missing.join(", ")}`,
+      label: `Setup: ${missing.join(", ")}`,
       detail: "Contract is acknowledged. Help the vendor finish setup; no Nexus approval is waiting." };
   return { code: "partner_active", owner: "none",
     label: "Business Partner active",
@@ -712,12 +785,13 @@ async function publishGate(db: any, vendorId: string) {
 async function resolvePendingApprovalNotifications(db: any, vendorId?: string) {
   const now = nowIso();
   await run(db, `UPDATE notifications SET dismissed_at = COALESCE(dismissed_at, ?),
-      read_at = COALESCE(read_at, ?)
+      read_at = COALESCE(read_at, ?), archived_at = COALESCE(archived_at, ?),
+      archive_reason = COALESCE(archive_reason, 'resolved')
     WHERE recipient_kind = 'nexus' AND kind = 'vendor_joined' AND dismissed_at IS NULL
       ${vendorId ? "AND entity_id = ?" : ""}
       AND NOT EXISTS (SELECT 1 FROM vendors v WHERE v.id = notifications.entity_id
         AND v.status = 'pending_approval' AND v.deleted_at IS NULL)`,
-    ...(vendorId ? [now, now, vendorId] : [now, now])).catch(() => {});
+    ...(vendorId ? [now, now, now, vendorId] : [now, now, now])).catch(() => {});
 }
 
 const mapCategory = (r: any) => ({ id: r.id, name: r.name, slug: r.slug,
@@ -1723,9 +1797,10 @@ app.post("/api/v1/nexus/vendors/:id/contract/acknowledge", requireKind("nexus"),
     "vendor", vendorId);
   await run(c.env.DB,
     `UPDATE notifications SET dismissed_at = COALESCE(dismissed_at, ?),
-       read_at = COALESCE(read_at, ?)
+       read_at = COALESCE(read_at, ?), archived_at = COALESCE(archived_at, ?),
+       archive_reason = COALESCE(archive_reason, 'resolved')
      WHERE recipient_kind = 'nexus' AND kind = 'contract_signed' AND entity_id = ?`,
-    now, now, vendorId).catch(() => {});
+    now, now, now, vendorId).catch(() => {});
   await run(c.env.DB,
     `UPDATE activity_events SET archived_at = COALESCE(archived_at, ?), archived_by = ?
      WHERE vendor_id = ? AND event_kind = 'contract_accepted' AND archived_at IS NULL`,
@@ -2830,8 +2905,67 @@ app.get("/api/v1/nexus/money", requireKind("nexus"), async (c) => {
         ? `${summary.invoiceOverdueCount} overdue. Record payments received; correct issued invoices by credit note.`
         : "Issued vendor invoices waiting for payment. Record each payment received." },
   ];
+  const days = [7, 30, 90, 365].includes(parseInt(c.req.query("days") ?? "")) ? parseInt(c.req.query("days")!) : 30;
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const [dailyLedger, dailyClaims, vatRow, invoiceAging, plusRow] = await Promise.all([
+    all<any>(c.env.DB, `SELECT substr(created_at,1,10) day, entry_kind,
+        COALESCE(SUM(amount_paisa),0) amount, COUNT(*) n FROM payout_ledger
+        WHERE created_at>=? GROUP BY day, entry_kind ORDER BY day`, since).catch(() => []),
+    all<any>(c.env.DB, `SELECT substr(created_at,1,10) day, COUNT(*) claims,
+        COALESCE(SUM(amount_paid_paisa),0) gross_paid,
+        COALESCE(SUM(commission_paisa),0) commission,
+        COALESCE(SUM(vendor_payable_paisa),0) vendor_payable
+        FROM claims WHERE created_at>=? GROUP BY day ORDER BY day`, since).catch(() => []),
+    first<any>(c.env.DB, `SELECT
+        COALESCE(SUM(CASE WHEN status<>'void' THEN taxable_paisa ELSE 0 END),0) taxable,
+        COALESCE(SUM(CASE WHEN status<>'void' THEN vat_paisa ELSE 0 END),0) output_vat,
+        COALESCE(SUM(CASE WHEN status<>'void' THEN total_paisa ELSE 0 END),0) invoiced,
+        COALESCE(SUM(paid_paisa),0) received, COALESCE(SUM(credited_paisa),0) credited
+        FROM vendor_invoices`).catch(() => null),
+    all<any>(c.env.DB, `SELECT CASE
+          WHEN due_date >= date('now') THEN 'current'
+          WHEN due_date >= date('now','-30 days') THEN '1-30 days overdue'
+          WHEN due_date >= date('now','-60 days') THEN '31-60 days overdue'
+          ELSE '60+ days overdue' END bucket, COUNT(*) n,
+          COALESCE(SUM(total_paisa-paid_paisa-credited_paisa),0) amount
+        FROM vendor_invoices WHERE status IN ('issued','partially_paid')
+        GROUP BY bucket`).catch(() => []),
+    first<any>(c.env.DB, `SELECT COALESCE(SUM(CASE WHEN status='active' THEN price_paisa ELSE 0 END),0) active_value
+        FROM plus_subscriptions`).catch(() => null),
+  ]);
+  const profile = await companyProfile(c.env.DB).catch(() => null);
+  const creditVat = vatRow && vatRow.invoiced > 0
+    ? Math.round((vatRow.credited ?? 0) * (vatRow.output_vat ?? 0) / vatRow.invoiced) : 0;
+  const accounting = {
+    days, since,
+    vat: {
+      country: "Nepal", standardRatePct: 13,
+      registered: !!profile?.vatRegistered,
+      panVat: profile?.panVat ?? "",
+      explanation: profile?.vatRegistered
+        ? "Nepal VAT is 13% on most services. SaveGara is marked VAT-registered, so vendor invoices charge 13% VAT separately and say TAX INVOICE."
+        : "Nepal VAT is 13% on most services, but SaveGara is currently marked PAN-only (not VAT-registered), so invoices charge no VAT and must not say TAX INVOICE. Switch on VAT-registered in Settings -> Company profile only after IRD VAT registration. Service businesses generally register after NPR 3 million taxable turnover in 12 months; confirm with a Nepal accountant/IRD.",
+      taxablePaisa: vatRow?.taxable ?? 0, outputVatPaisa: vatRow?.output_vat ?? 0,
+      creditedVatPaisa: creditVat,
+      netVatPaisa: (vatRow?.output_vat ?? 0) - creditVat,
+      invoicedPaisa: vatRow?.invoiced ?? 0, receivedPaisa: vatRow?.received ?? 0,
+    },
+    accounts: [
+      { code: "1000", account: "Cash held for vendors (liability)", debitPaisa: 0, creditPaisa: summary.held.vendorPayablePaisa, note: "Token/prepay waiting for redemption" },
+      { code: "1010", account: "Vendor payables — released", debitPaisa: 0, creditPaisa: summary.released.vendorPayablePaisa, note: "Redeemed, ready to pay" },
+      { code: "1020", account: "Customer refunds payable", debitPaisa: 0, creditPaisa: summary.refundDue.customerPaidPaisa, note: "Refund due queue" },
+      { code: "1100", account: "Vendor invoices receivable", debitPaisa: summary.invoiceOutstandingPaisa, creditPaisa: 0, note: "Issued, not yet received" },
+      { code: "1200", account: "Plus payments to verify", debitPaisa: summary.plusPendingPaisa, creditPaisa: 0, note: "Transaction IDs waiting" },
+      { code: "4000", account: "Commission income (token/prepay only)", debitPaisa: 0, creditPaisa: summary.commissionEarnedPaisa, note: "Pay-at-venue = NPR 0 commission" },
+      { code: "2100", account: "VAT payable (output, net of credits)", debitPaisa: 0, creditPaisa: Math.max(0, (vatRow?.output_vat ?? 0) - creditVat), note: profile?.vatRegistered ? "Nepal VAT 13%" : "PAN-only: no VAT charged" },
+      { code: "4100", account: "Plus membership value (active)", debitPaisa: 0, creditPaisa: plusRow?.active_value ?? 0, note: "Active subscriptions at list price" },
+    ],
+    dailyLedger: dailyLedger.map((r: any) => ({ day: r.day, kind: r.entry_kind, amountPaisa: r.amount, count: r.n })),
+    dailyClaims: dailyClaims.map((r: any) => ({ day: r.day, claims: r.claims, grossPaidPaisa: r.gross_paid, commissionPaisa: r.commission, vendorPayablePaisa: r.vendor_payable })),
+    invoiceAging: invoiceAging.map((r: any) => ({ bucket: r.bucket, count: r.n, amountPaisa: r.amount })),
+  };
   return c.json({
-    summary, actions,
+    summary, actions, accounting,
     guide: {
       purpose: "Money is SaveGara's cash desk. It only tracks money SaveGara must hold, pay, refund, verify or collect.",
       flows: [
@@ -2898,35 +3032,63 @@ app.post("/api/v1/nexus/payouts/:claimId/mark-paid", requireKind("nexus"), async
 });
 
 // ---------------------------------------------------------------- notifications
-// Informational notices (password/security confirmations, approval and
-// copy confirmations) are dismissible and auto-removed after 7 days.
-// Sales, bookings, cancellations/refunds, payouts, messages and every
-// other kind are important: never auto-removed and not dismissible.
+// Archive rule (Silver, 28 Dec 2026): seen notifications archive after
+// 24 hours, unseen informational after 72 hours, unseen important after
+// 7 days. Archiving is recoverable (Archived view + Restore), never a
+// silent delete. Dismiss = archive now. Sales/refund records themselves
+// stay in Bookings/Money/audit — the notification is only the alert.
 const INFORMATIONAL_NOTIFICATION_KINDS = [
   "password_security", "vendor_approved", "offer_duplicated",
 ] as const;
-const INFORMATIONAL_NOTIFICATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const isInformationalNotification = (kind: string) =>
   (INFORMATIONAL_NOTIFICATION_KINDS as readonly string[]).includes(kind);
 const notificationRecipientId = (s: any) =>
   s.kind === "customer" ? s.userId! : s.kind === "vendor" ? s.vendorId! : "nexus";
+const NOTIF_ARCHIVE = { seenHours: 24, infoHours: 72, importantHours: 24 * 7 };
+async function sweepNotificationArchive(db: D1Database, kind: string, recipientId: string) {
+  const now = Date.now(), iso = (ms: number) => new Date(ms).toISOString();
+  const seenCut = iso(now - NOTIF_ARCHIVE.seenHours * 3600_000);
+  const infoCut = iso(now - NOTIF_ARCHIVE.infoHours * 3600_000);
+  const importantCut = iso(now - NOTIF_ARCHIVE.importantHours * 3600_000);
+  const infoMarks = INFORMATIONAL_NOTIFICATION_KINDS.map(() => "?").join(",");
+  await run(db, `UPDATE notifications SET archived_at=?, archive_reason='seen_24h',
+      dismissed_at=COALESCE(dismissed_at,?)
+    WHERE recipient_kind=? AND recipient_id=? AND archived_at IS NULL
+      AND read_at IS NOT NULL AND read_at<?`,
+    iso(now), iso(now), kind, recipientId, seenCut).catch(() => {});
+  await run(db, `UPDATE notifications SET archived_at=?, archive_reason='info_72h',
+      dismissed_at=COALESCE(dismissed_at,?)
+    WHERE recipient_kind=? AND recipient_id=? AND archived_at IS NULL AND read_at IS NULL
+      AND kind IN (${infoMarks}) AND created_at<?`,
+    iso(now), iso(now), kind, recipientId, ...INFORMATIONAL_NOTIFICATION_KINDS, infoCut).catch(() => {});
+  await run(db, `UPDATE notifications SET archived_at=?, archive_reason='important_7d',
+      dismissed_at=COALESCE(dismissed_at,?)
+    WHERE recipient_kind=? AND recipient_id=? AND archived_at IS NULL AND read_at IS NULL
+      AND kind NOT IN (${infoMarks}) AND created_at<?`,
+    iso(now), iso(now), kind, recipientId, ...INFORMATIONAL_NOTIFICATION_KINDS, importantCut).catch(() => {});
+}
+function notificationArchiveAt(r: any): string {
+  const base = r.read_at ? new Date(r.read_at).getTime() + NOTIF_ARCHIVE.seenHours * 3600_000
+    : new Date(r.created_at).getTime() +
+      (isInformationalNotification(r.kind) ? NOTIF_ARCHIVE.infoHours : NOTIF_ARCHIVE.importantHours) * 3600_000;
+  return new Date(base).toISOString();
+}
 
 app.get("/api/v1/notifications", async (c) => {
   const s = c.get("session");
   if (!s) return c.json({ error: "unauthorized" }, 401);
   const recipientId = notificationRecipientId(s);
   if (s.kind === "nexus") await resolvePendingApprovalNotifications(c.env.DB);
-  const cutoff = new Date(Date.now() - INFORMATIONAL_NOTIFICATION_TTL_MS).toISOString();
-  await run(c.env.DB,
-    `DELETE FROM notifications
-      WHERE recipient_kind = ? AND recipient_id = ?
-        AND kind IN (${INFORMATIONAL_NOTIFICATION_KINDS.map(() => "?").join(",")})
-        AND created_at < ?`,
-    s.kind, recipientId, ...INFORMATIONAL_NOTIFICATION_KINDS, cutoff);
+  await sweepNotificationArchive(c.env.DB, s.kind, recipientId);
+  const view = c.req.query("view") === "archived" ? "archived" : "inbox";
   const rows = await all<any>(c.env.DB,
     `SELECT * FROM notifications
-      WHERE recipient_kind = ? AND recipient_id = ? AND dismissed_at IS NULL
+      WHERE recipient_kind = ? AND recipient_id = ?
+        AND ${view === "archived" ? "archived_at IS NOT NULL" : "archived_at IS NULL AND dismissed_at IS NULL"}
       ORDER BY created_at DESC LIMIT 100`, s.kind, recipientId);
+  const archivedCount = (await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM notifications WHERE recipient_kind=? AND recipient_id=?
+      AND archived_at IS NOT NULL`, s.kind, recipientId).catch(() => null))?.n ?? 0;
   const notifications = rows.map((r) => {
     const informational = isInformationalNotification(r.kind);
     return {
@@ -2934,50 +3096,80 @@ app.get("/api/v1/notifications", async (c) => {
       entityKind: r.entity_kind, entityId: r.entity_id,
       read: !!r.read_at, createdAt: r.created_at,
       category: informational ? "info" : "important",
-      dismissible: informational,
-      autoRemoveAt: informational
-        ? new Date(new Date(r.created_at).getTime() + INFORMATIONAL_NOTIFICATION_TTL_MS).toISOString()
-        : null,
+      dismissible: true, archived: !!r.archived_at,
+      archivedAt: r.archived_at ?? null, archiveReason: r.archive_reason ?? null,
+      autoArchiveAt: r.archived_at ? null : notificationArchiveAt(r),
+      autoRemoveAt: r.archived_at ? null : notificationArchiveAt(r),
     };
   });
   return c.json({
-    notifications,
+    notifications, view, archivedCount,
+    archiveRule: "Seen -> archived after 24 hours. Unseen info -> 72 hours. Unseen important -> 7 days. Restore from Archived anytime.",
     unread: notifications.filter((n) => !n.read).length,
     importantUnread: notifications.filter((n) => !n.read && n.category === "important").length,
     infoUnread: notifications.filter((n) => !n.read && n.category === "info").length,
   });
 });
 
+app.post("/api/v1/notifications/read-all", async (c) => {
+  const s = c.get("session");
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  const recipientId = notificationRecipientId(s);
+  const r: any = await run(c.env.DB,
+    `UPDATE notifications SET read_at=COALESCE(read_at,?)
+      WHERE recipient_kind=? AND recipient_id=? AND archived_at IS NULL AND dismissed_at IS NULL`,
+    nowIso(), s.kind, recipientId);
+  return c.json({ ok: true, seen: r?.meta?.changes ?? 0,
+    message: "Seen. These archive automatically after 24 hours." });
+});
+app.post("/api/v1/notifications/archive-seen", async (c) => {
+  const s = c.get("session");
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  const recipientId = notificationRecipientId(s), now = nowIso();
+  const r: any = await run(c.env.DB,
+    `UPDATE notifications SET archived_at=?, archive_reason='manual_seen',
+        dismissed_at=COALESCE(dismissed_at,?)
+      WHERE recipient_kind=? AND recipient_id=? AND archived_at IS NULL AND read_at IS NOT NULL`,
+    now, now, s.kind, recipientId);
+  return c.json({ ok: true, archived: r?.meta?.changes ?? 0 });
+});
 app.post("/api/v1/notifications/:id/read", async (c) => {
   const s = c.get("session");
   if (!s) return c.json({ error: "unauthorized" }, 401);
   const recipientId = notificationRecipientId(s);
   await run(c.env.DB,
-    "UPDATE notifications SET read_at = ? WHERE id = ? AND recipient_kind = ? AND recipient_id = ? AND dismissed_at IS NULL",
+    "UPDATE notifications SET read_at = COALESCE(read_at, ?) WHERE id = ? AND recipient_kind = ? AND recipient_id = ?",
     nowIso(), c.req.param("id"), s.kind, recipientId);
-  return c.json({ ok: true });
+  return c.json({ ok: true, message: "Seen — archives after 24 hours." });
 });
-
 app.post("/api/v1/notifications/:id/dismiss", async (c) => {
   const s = c.get("session");
   if (!s) return c.json({ error: "unauthorized" }, 401);
   const recipientId = notificationRecipientId(s);
   const row = await first<any>(c.env.DB,
     `SELECT * FROM notifications
-      WHERE id = ? AND recipient_kind = ? AND recipient_id = ? AND dismissed_at IS NULL`,
+      WHERE id = ? AND recipient_kind = ? AND recipient_id = ? AND archived_at IS NULL`,
     c.req.param("id"), s.kind, recipientId);
   if (!row) return c.json({ error: "not_found", message: "Notification not found." }, 404);
-  if (!isInformationalNotification(row.kind)) {
-    return c.json({
-      error: "notification_important",
-      message: "Sales, refund and other important notifications cannot be dismissed.",
-    }, 409);
-  }
   const now = nowIso();
   await run(c.env.DB,
-    "UPDATE notifications SET dismissed_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ?",
-    now, now, row.id);
-  return c.json({ ok: true, id: row.id, dismissedAt: now });
+    `UPDATE notifications SET archived_at=?, archive_reason='manual',
+        dismissed_at=?, read_at=COALESCE(read_at,?) WHERE id=?`,
+    now, now, now, row.id);
+  return c.json({ ok: true, id: row.id, archivedAt: now, dismissedAt: now,
+    message: "Archived. Restore it from Archived notifications if needed." });
+});
+app.post("/api/v1/notifications/:id/restore", async (c) => {
+  const s = c.get("session");
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  const recipientId = notificationRecipientId(s);
+  const r: any = await run(c.env.DB,
+    `UPDATE notifications SET archived_at=NULL, archive_reason=NULL, dismissed_at=NULL,
+        read_at=NULL
+      WHERE id=? AND recipient_kind=? AND recipient_id=? AND archived_at IS NOT NULL`,
+    c.req.param("id"), s.kind, recipientId);
+  if (!(r?.meta?.changes)) return c.json({ error: "not_found", message: "Archived notification not found." }, 404);
+  return c.json({ ok: true, message: "Restored to inbox." });
 });
 
 // ---------------------------------------------------------------- Nexus
@@ -3887,24 +4079,48 @@ app.get("/api/v1/nexus/me", requireKind("nexus"), async (c) => {
   const user = await first<any>(c.env.DB,
     "SELECT * FROM nexus_users WHERE id=?", c.get("session")!.nexusUserId);
   if (!user) return c.json({ error: "not_found" }, 404);
+  const perm = await nexusPermissionsFor(c);
   return c.json({ nexus: { id: user.id, name: user.name, email: user.email,
-    role: user.role, mustChangePassword: !!user.must_change_password,
+    role: user.role, roleId: perm.roleId, roleName: perm.roleName,
+    permissions: perm.permissions,
+    mustChangePassword: !!user.must_change_password,
     passwordChangedAt: user.password_changed_at ?? null,
     twoFactorEnabled: !!user.totp_enabled_at } });
 });
 app.get("/api/v1/nexus/users", requireKind("nexus"), async (c) => {
   const denied = superAdminOnly(c); if (denied) return denied;
   const rows = await all<any>(c.env.DB,
-    `SELECT u.id, u.name, u.email, u.role, u.status, u.created_at,
+    `SELECT u.id, u.name, u.email, u.role, u.role_id, r.name AS role_name,
+            r.permissions_json, u.status, u.created_at,
             u.must_change_password, u.password_changed_at, u.totp_enabled_at,
             (SELECT MAX(s.last_seen_at) FROM sessions s
               WHERE s.nexus_user_id=u.id AND s.revoked_at IS NULL) last_seen_at,
             (SELECT COUNT(*) FROM sessions s
               WHERE s.nexus_user_id=u.id AND s.revoked_at IS NULL
                 AND s.expires_at > ?) active_sessions
-     FROM nexus_users u ORDER BY u.created_at`, nowIso());
+     FROM nexus_users u LEFT JOIN nexus_roles r ON r.id=u.role_id
+     ORDER BY u.created_at`, nowIso()).catch(async () => {
+       const fallback = await all<any>(c.env.DB,
+         `SELECT u.id, u.name, u.email, u.role, u.status, u.created_at,
+            u.must_change_password, u.password_changed_at, u.totp_enabled_at,
+            NULL AS role_id, NULL AS role_name, NULL AS permissions_json,
+            NULL AS role_is_active,
+            (SELECT MAX(s.last_seen_at) FROM sessions s
+              WHERE s.nexus_user_id=u.id AND s.revoked_at IS NULL) last_seen_at,
+            (SELECT COUNT(*) FROM sessions s
+              WHERE s.nexus_user_id=u.id AND s.revoked_at IS NULL
+                AND s.expires_at > ?) active_sessions
+          FROM nexus_users u ORDER BY u.created_at`, nowIso());
+       return fallback;
+     });
   return c.json({ users: rows.map((u) => ({ id: u.id, name: u.name, email: u.email,
-    role: u.role, status: u.status, createdAt: u.created_at,
+    role: u.role, roleId: u.role_id ?? null,
+    roleName: u.role_name ?? BUILTIN_ROLES[u.role]?.name ?? u.role,
+    permissions: permissionsForRole(u.role, u.role_id
+      ? (u.role_is_active === 0 ? []
+        : (() => { try { return JSON.parse(u.permissions_json ?? "[]"); } catch { return []; } })())
+      : null),
+    status: u.status, createdAt: u.created_at,
     mustChangePassword: !!u.must_change_password,
     passwordChangedAt: u.password_changed_at ?? null,
     twoFactorEnabled: !!u.totp_enabled_at,
@@ -5957,6 +6173,18 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
   if (view === "overdue") { where.push("t.status IN ('open','in_progress') AND t.due_at IS NOT NULL AND t.due_at<?"); params.push(nowIso()); }
   if (q.status) { where.push("t.status=?"); params.push(q.status); }
   if (q.category) { where.push("t.category=?"); params.push(q.category); }
+  const section = q.section ?? "all";
+  const sectionWhere: Record<string, string> = {
+    customers: "(t.category='customer' OR (t.user_id IS NOT NULL AND t.category IN ('general','other')))",
+    vendors: "(t.category='vendor' OR (t.vendor_id IS NOT NULL AND t.user_id IS NULL AND t.category IN ('general','other')))",
+    deals: "t.category IN ('booking','deal')",
+    payments: "t.category='payment_refund'",
+    account_password: "t.category IN ('account','account_password')",
+    webpage_app: "t.category IN ('technical','webpage_app')",
+    guarantee: "t.category='guarantee'",
+    community_reports: "t.category IN ('community','report')",
+  };
+  if (section !== "all" && sectionWhere[section]) where.push(sectionWhere[section]);
   if (q.priority) { where.push("t.priority=?"); params.push(q.priority); }
   if (q.source) { where.push("t.source=?"); params.push(q.source); }
   if (q.assignee === "unassigned") where.push("t.assigned_to IS NULL");
@@ -6039,8 +6267,23 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
     (SELECT COUNT(*) FROM reviews WHERE status='reported') reported_reviews,
     (SELECT COUNT(*) FROM deal_reports WHERE status='open') deal_reports`, me, nowIso());
   const total = totalRow?.n ?? 0;
+  const sectionRows = await all<any>(c.env.DB,
+    `SELECT category, user_id, vendor_id, COUNT(*) n FROM support_tickets
+      WHERE deleted_at IS NULL AND status IN ('open','in_progress')
+      GROUP BY category, user_id IS NOT NULL, vendor_id IS NOT NULL`).catch(() => []);
+  const sectionCounts: Record<string, number> = { all: counts.open_tickets };
+  for (const r of sectionRows) {
+    const sec = supportSectionFor({ category: r.category,
+      userId: r.user_id ? "x" : null, vendorId: r.vendor_id ? "x" : null });
+    sectionCounts[sec] = (sectionCounts[sec] ?? 0) + r.n;
+  }
+  sectionCounts.guarantee = (sectionCounts.guarantee ?? 0) + counts.guarantees;
+  sectionCounts.community_reports = counts.community + counts.reported_reviews + counts.deal_reports;
   return c.json({
+    sections: SUPPORT_SECTIONS.map((x) => ({ ...x, open: sectionCounts[x.id] ?? 0 })),
+    section,
     tickets: tickets.map((t) => ({ id: t.id, subject: t.subject, body: t.body,
+      section: supportSectionFor({ category: t.category, userId: t.user_id, vendorId: t.vendor_id }),
       transcript: t.transcript, status: t.status, source: t.source, category: t.category,
       priority: t.priority, assignedTo: t.assigned_to, assignedName: t.assigned_name,
       dueAt: t.due_at, overdue: !!t.due_at && t.due_at < nowIso() &&
@@ -6096,6 +6339,10 @@ app.patch("/api/v1/nexus/support/:id", requireKind("nexus"), async (c) => {
     resolution: z.string().trim().min(3).max(1000).optional(),
   }));
   if (isResponse(input)) return input;
+  if (["resolved", "closed"].includes(input.status ?? "") &&
+      !(await hasNexusPermission(c, "support.resolve")))
+    return c.json({ error: "forbidden", permission: "support.resolve",
+      message: "Your role can reply/assign but cannot resolve or close tickets." }, 403);
   const t = await first<any>(c.env.DB,
     "SELECT * FROM support_tickets WHERE id=? AND deleted_at IS NULL", c.req.param("id"));
   if (!t) return c.json({ error: "not_found" }, 404);
@@ -7484,15 +7731,14 @@ app.get("/api/v1/referral/me", requireKind("customer"), async (c) => {
     how: "Share your code. When your friend redeems their first deal, you both get 100 points (100 points = NPR 10 off)." });
 });
 function nexusRole(c: any) { return c.get("session")?.nexusRole ?? ""; }
-const canManageCategories = (c: any) =>
-  ["nexus_super_admin", "platform_admin", "vendor_manager"].includes(nexusRole(c));
+const canManageCategories = (c: any) => hasNexusPermission(c, "settings.categories");
 app.get("/api/v1/nexus/categories", requireKind("nexus"), async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT cat.*, (SELECT COUNT(DISTINCT d.id) FROM deals d
        LEFT JOIN deal_categories dc ON dc.deal_id=d.id
        WHERE d.deleted_at IS NULL AND (dc.category_id=cat.id OR d.category_id=cat.id)) AS deal_count
      FROM categories cat ORDER BY cat.sort_order, cat.name`);
-  return c.json({ categories: rows.map(mapCategory), canManage: canManageCategories(c) });
+  return c.json({ categories: rows.map(mapCategory), canManage: await canManageCategories(c) });
 });
 const categoryInput = z.object({
   name: z.string().trim().min(2).max(80),
@@ -7506,7 +7752,7 @@ const categoryInput = z.object({
   isHero: z.boolean().optional(), isActive: z.boolean().optional(),
 });
 app.post("/api/v1/nexus/categories", requireKind("nexus"), async (c) => {
-  if (!canManageCategories(c)) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
+  if (!(await canManageCategories(c))) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
   const input = await body(c, categoryInput);
   if (isResponse(input)) return input;
   const slug = slugify(input.slug || input.name);
@@ -7525,7 +7771,7 @@ app.post("/api/v1/nexus/categories", requireKind("nexus"), async (c) => {
   return c.json({ category: mapCategory(await first(c.env.DB, "SELECT * FROM categories WHERE id=?", id)) }, 201);
 });
 app.patch("/api/v1/nexus/categories/:id", requireKind("nexus"), async (c) => {
-  if (!canManageCategories(c)) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
+  if (!(await canManageCategories(c))) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
   const input = await body(c, categoryInput.partial());
   if (isResponse(input)) return input;
   const cat = await first<any>(c.env.DB, "SELECT * FROM categories WHERE id=?", c.req.param("id"));
@@ -7559,7 +7805,7 @@ app.patch("/api/v1/nexus/categories/:id", requireKind("nexus"), async (c) => {
   return c.json({ category: mapCategory(await first(c.env.DB, "SELECT * FROM categories WHERE id=?", cat.id)) });
 });
 app.delete("/api/v1/nexus/categories/:id", requireKind("nexus"), async (c) => {
-  if (!canManageCategories(c)) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
+  if (!(await canManageCategories(c))) return c.json({ error: "forbidden", message: "Your Nexus role cannot manage categories" }, 403);
   const cat = await first<any>(c.env.DB, "SELECT * FROM categories WHERE id=?", c.req.param("id"));
   if (!cat) return c.json({ error: "not_found" }, 404);
   const used = await first<any>(c.env.DB,
@@ -7573,52 +7819,186 @@ app.delete("/api/v1/nexus/categories/:id", requireKind("nexus"), async (c) => {
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "category_delete", "category", cat.id, null, cat.slug);
   return c.json({ ok: true });
 });
-// Nexus team roles: only super admin creates/changes admins.
+// Nexus team roles: built-in presets + custom roles created by Super Admin.
+// Custom role = name + ticked permissions, stored in nexus_roles and
+// assigned via nexus_users.role_id. API enforces permissions (middleware).
 const NEXUS_ROLES = ["nexus_super_admin", "platform_admin", "vendor_manager", "finance_admin", "support_admin"] as const;
+async function seedSystemRoles(db: D1Database) {
+  for (const [slug, def] of Object.entries(BUILTIN_ROLES)) {
+    await run(db, `INSERT OR IGNORE INTO nexus_roles
+      (id, slug, name, description, permissions_json, is_system, is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)`,
+      `role_${slug}`, slug, def.name, def.description,
+      JSON.stringify(def.permissions), nowIso(), nowIso()).catch(() => {});
+  }
+}
+function mapRole(r: any, memberCount = 0) {
+  let permissions: string[] = [];
+  try { permissions = cleanPermissions(JSON.parse(r.permissions_json ?? "[]")); } catch { permissions = []; }
+  return { id: r.id, slug: r.slug, name: r.name, description: r.description ?? "",
+    permissions, isSystem: !!r.is_system, isActive: r.is_active !== 0,
+    memberCount, createdAt: r.created_at, updatedAt: r.updated_at };
+}
+app.get("/api/v1/nexus/roles", requireKind("nexus"), async (c) => {
+  await seedSystemRoles(c.env.DB);
+  const rows = await all<any>(c.env.DB,
+    `SELECT r.*, (SELECT COUNT(*) FROM nexus_users u WHERE u.role_id=r.id) members
+       FROM nexus_roles r ORDER BY r.is_system DESC, r.name`).catch(() => []);
+  const roles = rows.length ? rows.map((r) => mapRole(r, r.members ?? 0))
+    : Object.entries(BUILTIN_ROLES).map(([slug, def]) => ({
+        id: `role_${slug}`, slug, name: def.name, description: def.description,
+        permissions: def.permissions, isSystem: true, isActive: true, memberCount: 0 }));
+  return c.json({ roles, permissions: NEXUS_PERMISSIONS,
+    note: "Built-in roles are presets. Create a custom role, tick only needed permissions, then assign it to a team member. Super Admin always has full access." });
+});
+const roleInput = z.object({
+  name: z.string().trim().min(2).max(60),
+  description: z.string().trim().max(300).optional(),
+  permissions: z.array(z.string().trim().max(60)).min(1).max(60),
+});
+app.post("/api/v1/nexus/roles", requireKind("nexus"), async (c) => {
+  if (nexusRole(c) !== "nexus_super_admin")
+    return c.json({ error: "forbidden", message: "Super Admin only" }, 403);
+  const input = await body(c, roleInput); if (isResponse(input)) return input;
+  const permissions = cleanPermissions(input.permissions);
+  if (!permissions.length)
+    return c.json({ error: "validation", message: "Tick at least one real permission." }, 422);
+  await seedSystemRoles(c.env.DB);
+  const slug = slugify(input.name).slice(0, 48) || "custom-role";
+  if (await first(c.env.DB, "SELECT id FROM nexus_roles WHERE slug=?", slug).catch(() => null))
+    return c.json({ error: "conflict", message: "A role with that name already exists." }, 409);
+  const id = newId("role"), now = nowIso();
+  await run(c.env.DB, `INSERT INTO nexus_roles
+    (id, slug, name, description, permissions_json, is_system, is_active, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`, id, slug, input.name,
+    input.description ?? "", JSON.stringify(permissions),
+    c.get("session")!.nexusUserId, now, now);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_role_create", "nexus_role", id, null,
+    `${input.name}: ${permissions.join(", ")}`);
+  return c.json({ role: mapRole(await first(c.env.DB, "SELECT * FROM nexus_roles WHERE id=?", id)),
+    message: `Role "${input.name}" created. Assign it to a team member below.` }, 201);
+});
+app.patch("/api/v1/nexus/roles/:id", requireKind("nexus"), async (c) => {
+  if (nexusRole(c) !== "nexus_super_admin")
+    return c.json({ error: "forbidden", message: "Super Admin only" }, 403);
+  const input = await body(c, roleInput.partial().extend({
+    isActive: z.boolean().optional() }));
+  if (isResponse(input)) return input;
+  await seedSystemRoles(c.env.DB);
+  const role = await first<any>(c.env.DB, "SELECT * FROM nexus_roles WHERE id=?", c.req.param("id"));
+  if (!role) return c.json({ error: "not_found" }, 404);
+  if (role.is_system && (input.permissions || input.isActive === false))
+    return c.json({ error: "conflict",
+      message: "Built-in preset permissions cannot be edited. Create a custom role instead." }, 409);
+  const permissions = input.permissions ? cleanPermissions(input.permissions) : null;
+  if (input.permissions && !permissions?.length)
+    return c.json({ error: "validation", message: "Tick at least one real permission." }, 422);
+  await run(c.env.DB, `UPDATE nexus_roles SET name=?, description=?,
+      permissions_json=?, is_active=?, updated_at=? WHERE id=?`,
+    input.name ?? role.name, input.description ?? role.description,
+    permissions ? JSON.stringify(permissions) : role.permissions_json,
+    input.isActive === undefined ? role.is_active : input.isActive ? 1 : 0,
+    nowIso(), role.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_role_update", "nexus_role", role.id, null,
+    JSON.stringify(input));
+  return c.json({ role: mapRole(await first(c.env.DB, "SELECT * FROM nexus_roles WHERE id=?", role.id)),
+    message: "Role updated. Members get the new permissions on their next request." });
+});
+app.delete("/api/v1/nexus/roles/:id", requireKind("nexus"), async (c) => {
+  if (nexusRole(c) !== "nexus_super_admin")
+    return c.json({ error: "forbidden", message: "Super Admin only" }, 403);
+  const role = await first<any>(c.env.DB, "SELECT * FROM nexus_roles WHERE id=?", c.req.param("id"));
+  if (!role) return c.json({ error: "not_found" }, 404);
+  if (role.is_system) return c.json({ error: "conflict", message: "Built-in roles cannot be deleted." }, 409);
+  const members = await first<any>(c.env.DB,
+    "SELECT COUNT(*) n FROM nexus_users WHERE role_id=?", role.id);
+  if ((members?.n ?? 0) > 0)
+    return c.json({ error: "conflict",
+      message: `${members.n} member(s) still use this role. Reassign them first, or deactivate the role.` }, 409);
+  await run(c.env.DB, "DELETE FROM nexus_roles WHERE id=?", role.id);
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_role_delete", "nexus_role", role.id, null, role.name);
+  return c.json({ ok: true, message: `Role "${role.name}" deleted.` });
+});
+async function resolveRoleAssignment(db: D1Database, roleId?: string | null) {
+  if (!roleId) return { role: "support_admin", roleId: null, roleName: "Support Admin" };
+  await seedSystemRoles(db);
+  const role = await first<any>(db, "SELECT * FROM nexus_roles WHERE id=? AND is_active=1", roleId)
+    .catch(() => null);
+  if (!role) return null;
+  const builtin = (NEXUS_ROLES as readonly string[]).includes(role.slug);
+  return { role: builtin ? role.slug : "support_admin",
+    roleId: builtin ? null : role.id, roleName: role.name };
+}
 app.post("/api/v1/nexus/users", requireKind("nexus"), async (c) => {
   if (nexusRole(c) !== "nexus_super_admin")
     return c.json({ error: "forbidden", message: "Super Admin only" }, 403);
   const input = await body(c, z.object({ name: z.string().trim().min(2).max(80),
     email: emailSchema, password: z.string().min(12).max(200),
-    role: z.enum(NEXUS_ROLES).default("support_admin") }));
+    role: z.enum(NEXUS_ROLES).optional(),
+    roleId: z.string().trim().max(80).nullable().optional() }));
   if (isResponse(input)) return input;
   if (await first(c.env.DB, "SELECT id FROM nexus_users WHERE email=?", input.email))
     return c.json({ error: "conflict", message: "Email already has a Nexus account" }, 409);
+  let role = input.role ?? "support_admin", roleId: string | null = null, roleName = BUILTIN_ROLES[role].name;
+  if (input.roleId) {
+    const resolved = await resolveRoleAssignment(c.env.DB, input.roleId);
+    if (!resolved) return c.json({ error: "validation", message: "Role not found or inactive." }, 422);
+    role = resolved.role as typeof role; roleId = resolved.roleId; roleName = resolved.roleName;
+  }
   const id = newId("nex"), now = nowIso();
   await run(c.env.DB, `INSERT INTO nexus_users
+      (id, name, email, password_hash, role, role_id, status, must_change_password, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?, ?)`, id, input.name, input.email,
+    await hashPassword(input.password), role, roleId, now, now)
+    .catch(async () => run(c.env.DB, `INSERT INTO nexus_users
       (id, name, email, password_hash, role, status, must_change_password, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 'active', 1, ?, ?)`, id, input.name, input.email,
-    await hashPassword(input.password), input.role ?? "support_admin", now, now);
-  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_user_create", "nexus_user", id, null, input.role ?? "support_admin");
+      VALUES (?, ?, ?, ?, ?, 'active', 1, ?, ?)`, id, input.name, input.email,
+      await hashPassword(input.password), role, now, now));
+  await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_user_create", "nexus_user", id, null, roleName);
   return c.json({ user: { id, name: input.name, email: input.email,
-    role: input.role ?? "support_admin", status: "active", mustChangePassword: true },
+    role, roleId, roleName, status: "active", mustChangePassword: true },
     message: "Temporary password only: they must set their own password at first sign-in, then turn on 2FA." }, 201);
 });
 app.patch("/api/v1/nexus/users/:id", requireKind("nexus"), async (c) => {
   if (nexusRole(c) !== "nexus_super_admin")
     return c.json({ error: "forbidden", message: "Super Admin only" }, 403);
   const input = await body(c, z.object({ role: z.enum(NEXUS_ROLES).optional(),
+    roleId: z.string().trim().max(80).nullable().optional(),
     status: z.enum(["active", "disabled"]).optional() }));
   if (isResponse(input)) return input;
   const target = await first<any>(c.env.DB, "SELECT * FROM nexus_users WHERE id=?", c.req.param("id"));
   if (!target) return c.json({ error: "not_found" }, 404);
-  const losingSuper = target.role === "nexus_super_admin" &&
-    ((input.role && input.role !== "nexus_super_admin") || input.status === "disabled");
+  let role = input.role ?? target.role, roleId = target.role_id ?? null;
+  if (input.role && input.roleId === undefined) roleId = null;
+  if (input.roleId !== undefined) {
+    if (!input.roleId) { roleId = null; }
+    else {
+      const resolved = await resolveRoleAssignment(c.env.DB, input.roleId);
+      if (!resolved) return c.json({ error: "validation", message: "Role not found or inactive." }, 422);
+      role = resolved.role; roleId = resolved.roleId;
+    }
+  }
+  const losingSuper = target.role === "nexus_super_admin" && !target.role_id &&
+    ((role !== "nexus_super_admin" || roleId) || input.status === "disabled");
   if (losingSuper) {
     const supers = await first<any>(c.env.DB,
-      "SELECT COUNT(*) n FROM nexus_users WHERE role='nexus_super_admin' AND status='active'");
+      "SELECT COUNT(*) n FROM nexus_users WHERE role='nexus_super_admin' AND role_id IS NULL AND status='active'")
+      .catch(() => first<any>(c.env.DB,
+        "SELECT COUNT(*) n FROM nexus_users WHERE role='nexus_super_admin' AND status='active'"));
     if ((supers?.n ?? 0) <= 1)
       return c.json({ error: "conflict", message: "Cannot remove the last active Super Admin" }, 409);
   }
-  await run(c.env.DB, "UPDATE nexus_users SET role=?, status=?, updated_at=? WHERE id=?",
-    input.role ?? target.role, input.status ?? target.status, nowIso(), target.id);
+  await run(c.env.DB, "UPDATE nexus_users SET role=?, role_id=?, status=?, updated_at=? WHERE id=?",
+    role, roleId, input.status ?? target.status, nowIso(), target.id)
+    .catch(() => run(c.env.DB, "UPDATE nexus_users SET role=?, status=?, updated_at=? WHERE id=?",
+      role, input.status ?? target.status, nowIso(), target.id));
   if (input.status === "disabled")
     await run(c.env.DB,
       "UPDATE sessions SET revoked_at=? WHERE nexus_user_id=? AND revoked_at IS NULL",
       nowIso(), target.id);
   await audit(c.env.DB, c.get("session")!.nexusUserId!, "nexus_user_update", "nexus_user", target.id, null,
-    JSON.stringify(input));
-  return c.json({ ok: true });
+    JSON.stringify({ ...input, role, roleId }));
+  return c.json({ ok: true, role, roleId });
 });
 // Refund queue: records the manual send (gateway refunds need merchant approval).
 app.get("/api/v1/nexus/refunds", requireKind("nexus"), async (c) => {
@@ -7634,8 +8014,9 @@ app.get("/api/v1/nexus/refunds", requireKind("nexus"), async (c) => {
     note: "Send the refund by the original route, then mark refunded with method + reference." });
 });
 app.post("/api/v1/nexus/refunds/:claimId/mark-refunded", requireKind("nexus"), async (c) => {
-  if (!["nexus_super_admin", "platform_admin", "finance_admin"].includes(nexusRole(c)))
-    return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await hasNexusPermission(c, "money.refunds")))
+    return c.json({ error: "forbidden", permission: "money.refunds",
+      message: "Your role cannot mark refunds sent." }, 403);
   const input = await body(c, z.object({ method: z.string().trim().min(2).max(40),
     reference: z.string().trim().min(2).max(120), confirmSent: z.literal(true) }));
   if (isResponse(input)) return input;
@@ -7889,13 +8270,13 @@ async function saveInvoice(c: AppContext, input: z.infer<typeof invoiceInputSche
   return { detail: await invoiceDetail(c.env.DB, id) };
 }
 function financeAllowed(c: AppContext) {
-  return ["nexus_super_admin", "platform_admin", "finance_admin"].includes(c.get("session")?.nexusRole ?? "");
+  return hasNexusPermission(c, "money.invoices");
 }
 app.get("/api/v1/nexus/invoice-profile", requireKind("nexus"), async (c) =>
   c.json({ profile: await invoiceProfile(c.env.DB),
     guidance: "Nepal VAT is 13% only if SaveGara is VAT-registered. PAN-only: vatRegistered=false and no VAT is charged. Confirm legal name, address, PAN/VAT and IRD e-billing/CBMS duties with Nepal accountant before live issue." }));
 app.put("/api/v1/nexus/invoice-profile", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const input = await body(c, invoiceProfileSchema); if (isResponse(input)) return input;
   const central = { ...(await companyProfile(c.env.DB)), legalName: input.legalName,
     address: input.address, panVat: input.panVat, registration: input.registration,
@@ -7930,7 +8311,7 @@ app.get("/api/v1/nexus/invoices", requireKind("nexus"), async (c) => {
   return c.json({ invoices: filtered, summary, profile: await invoiceProfile(c.env.DB) });
 });
 app.post("/api/v1/nexus/invoices", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const input = await body(c, invoiceInputSchema); if (isResponse(input)) return input;
   const saved: any = await saveInvoice(c, input as any);
   if (saved.error) return saved.error;
@@ -7941,7 +8322,7 @@ app.get("/api/v1/nexus/invoices/:id", requireKind("nexus"), async (c) => {
   return d ? c.json({ invoice: mapInvoice(d) }) : c.json({ error: "not_found" }, 404);
 });
 app.patch("/api/v1/nexus/invoices/:id", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const existing = await first<any>(c.env.DB, "SELECT status FROM vendor_invoices WHERE id=?", c.req.param("id"));
   if (!existing) return c.json({ error: "not_found" }, 404);
   if (existing.status !== "draft") return c.json({ error: "conflict", message: "Issued invoices cannot be edited; use a credit note" }, 409);
@@ -7951,7 +8332,7 @@ app.patch("/api/v1/nexus/invoices/:id", requireKind("nexus"), async (c) => {
   return c.json({ invoice: mapInvoice(saved.detail) });
 });
 app.post("/api/v1/nexus/invoices/:id/issue", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
   if (!d) return c.json({ error: "not_found" }, 404);
   if (d.inv.status !== "draft") return c.json({ invoice: mapInvoice(d) });
@@ -7999,7 +8380,7 @@ async function sendInvoiceEmail(c: AppContext, id: string) {
   return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, id)), emailSent: true });
 }
 app.post("/api/v1/nexus/invoices/:id/send", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   return sendInvoiceEmail(c, c.req.param("id")!);
 });
 app.get("/api/v1/nexus/invoices/:id/pdf", requireKind("nexus"), async (c) => {
@@ -8008,7 +8389,7 @@ app.get("/api/v1/nexus/invoices/:id/pdf", requireKind("nexus"), async (c) => {
   return invoicePdfResponse(`${d.inv.invoice_number ?? "savegara-invoice-draft"}.pdf`, invoicePdfData(d));
 });
 app.post("/api/v1/nexus/invoices/:id/payments", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const input = await body(c, z.object({ amountPaisa: z.number().int().positive(),
     method: z.string().trim().min(2).max(50), reference: z.string().trim().max(160).optional(),
     receivedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), note: z.string().trim().max(500).optional() }));
@@ -8033,7 +8414,7 @@ app.post("/api/v1/nexus/invoices/:id/payments", requireKind("nexus"), async (c) 
   return c.json({ invoice: mapInvoice(await invoiceDetail(c.env.DB, d.inv.id)) });
 });
 app.post("/api/v1/nexus/invoices/:id/credit-notes", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const input = await body(c, z.object({ reason: z.string().trim().min(3).max(500),
     taxablePaisa: z.number().int().min(0).optional(), totalPaisa: z.number().int().positive().optional(),
     issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }));
@@ -8065,7 +8446,7 @@ app.post("/api/v1/nexus/invoices/:id/credit-notes", requireKind("nexus"), async 
     creditNoteNumber: numbering.number }, 201);
 });
 app.post("/api/v1/nexus/invoices/:id/void", requireKind("nexus"), async (c) => {
-  if (!financeAllowed(c)) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
+  if (!(await financeAllowed(c))) return c.json({ error: "forbidden", message: "Finance/Super Admin only" }, 403);
   const input = await body(c, z.object({ reason: z.string().trim().min(3).max(500) }));
   if (isResponse(input)) return input;
   const d = await invoiceDetail(c.env.DB, c.req.param("id")!);
