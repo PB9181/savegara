@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, post, npr } from "../shared/portal-api";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date());
 const paisa = (v: string) => Math.round((parseFloat(v) || 0) * 100);
 type Line = { description: string; category: string; quantity: string; unit: string;
   unitPrice: string; discount: string; vatRate: string };
@@ -24,16 +24,18 @@ export function NexusInvoices({ onEditCompany }: { onEditCompany: () => void }) 
   const [payReference, setPayReference] = useState(""); const [creditAmount, setCreditAmount] = useState("");
   const [creditReason, setCreditReason] = useState("");
 
+  const [debouncedQ, setDebouncedQ] = useState("");
+  useEffect(() => { const t = setTimeout(() => setDebouncedQ(q.trim()), 350); return () => clearTimeout(t); }, [q]);
+  useEffect(() => { api<any>("/nexus/vendors").then((ven) => {
+    setVendors(ven.vendors ?? []);
+    if (ven.vendors?.[0]) setVendorId((v) => v || ven.vendors[0].id);
+  }).catch((e: any) => setError(e.message)); }, []);
   const load = useCallback(async () => {
     try {
-      const [inv, ven] = await Promise.all([
-        api<any>(`/nexus/invoices?q=${encodeURIComponent(q)}&status=${status}`),
-        api<any>("/nexus/vendors"),
-      ]);
-      setData(inv); setVendors(ven.vendors ?? []); setProfile(inv.profile);
-      if (!vendorId && ven.vendors?.[0]) setVendorId(ven.vendors[0].id);
+      const inv = await api<any>(`/nexus/invoices?q=${encodeURIComponent(debouncedQ)}&status=${status}`);
+      setData(inv); setProfile(inv.profile);
     } catch (e: any) { setError(e.message); }
-  }, [q, status, vendorId]);
+  }, [debouncedQ, status]);
   useEffect(() => { load(); }, [load]);
 
   const totals = useMemo(() => {

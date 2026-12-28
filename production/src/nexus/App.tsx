@@ -1,3 +1,4 @@
+import "../shared/portal.css";
 import { useCallback, useEffect, useState } from "react";
 import { api, patch, post, npr, when } from "../shared/portal-api";
 import { AccountSecurity, ApiMonitoring, AuditLog, VendorManage } from "./Extras";
@@ -16,19 +17,20 @@ type Tab = "today" | "vendors" | "customers" | "money" | "support" | "insights" 
  *  Categories & Roles + Account + Audit -> Settings; CRM vendor list ->
  *  Vendors registry "Manage"; Invoices + refund queue + exports -> Money;
  *  Plus & Rewards -> Customers; API monitoring -> Dev/QA. */
-const TABS: { id: Tab; label: string; purpose: string }[] = [
-  { id: "today", label: "Today", purpose: "What needs you now: pending approvals, exceptions inbox, headline numbers." },
-  { id: "vendors", label: "Vendors", purpose: "Vendor registry (SG-V numbers). Manage = CRM stage, notes, suspend, takeover, password reset. Review = documents + price proof. Duplicate = copy an offer to a vendor." },
-  { id: "customers", label: "Customers", purpose: "Customers, Plus payments, scratch & prizes — separate desks, filters first." },
-  { id: "money", label: "Money", purpose: "Accounting: payables, receivables, VAT, ledger, invoices and exports." },
-  { id: "support", label: "Support", purpose: "Desks: customers, vendors, deals, payments, account/password, webpage/app, guarantee, reports." },
-  { id: "insights", label: "Insights", purpose: "Filtered period/category/vendor/payment/place insights with previous-period comparison. Today has headline numbers." },
+const TABS: { id: Tab; label: string; purpose: string; permission?: string }[] = [
+  { id: "today", permission: "dashboard.view", label: "Today", purpose: "What needs you now: pending approvals, exceptions inbox, headline numbers." },
+  { id: "vendors", permission: "vendors.view", label: "Vendors", purpose: "Vendor registry (SG-V numbers). Manage = CRM stage, notes, suspend, takeover, password reset. Review = documents + price proof. Duplicate = copy an offer to a vendor." },
+  { id: "customers", permission: "customers.view", label: "Customers", purpose: "Customers, Plus payments, scratch & prizes — separate desks, filters first." },
+  { id: "money", permission: "money.view", label: "Money", purpose: "Accounting: payables, receivables, VAT, ledger, invoices and exports." },
+  { id: "support", permission: "support.view", label: "Support", purpose: "Desks: customers, vendors, deals, payments, account/password, webpage/app, guarantee, reports." },
+  { id: "insights", permission: "insights.view", label: "Insights", purpose: "Filtered period/category/vendor/payment/place insights with previous-period comparison. Today has headline numbers." },
   { id: "settings", label: "Settings", purpose: "Company, site text, categories, team & custom roles, account, audit, Nexus guide." },
-  { id: "dev", label: "Dev / QA", purpose: "Owner only: Coming Soon gate, site text, system checks, launch gates, QA checklist, API keys & logs." },
+  { id: "dev", permission: "dev.view", label: "Dev / QA", purpose: "Owner only: Coming Soon gate, site text, system checks, launch gates, QA checklist, API keys & logs." },
 ];
 
 export default function App() {
   const [nexus, setNexus] = useState<any>(null);
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [mustChange, setMustChange] = useState(false);
   const [checked, setChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("today");
@@ -40,10 +42,13 @@ export default function App() {
     try {
       const me: any = await api("/nexus/me");
       setMustChange(!!me.nexus?.mustChangePassword);
+      setPermissions(me.nexus?.permissions ?? []);
       setNexus(true);
     } catch { setNexus(null); setMustChange(false); } finally { setChecked(true); }
   }, []);
   useEffect(() => { check(); }, [check]);
+  const visibleTabs = TABS.filter((t) => !t.permission || permissions.includes(t.permission));
+  const activeTab = visibleTabs.some((t) => t.id === tab) ? tab : (visibleTabs[0]?.id ?? "settings");
   if (!checked) return <main className="pt-shell"><p className="pt-muted">Loading Nexus…</p></main>;
   if (!nexus) return <Login onDone={check} />;
   if (mustChange) return <main className="pt-shell"><div className="pt-auth">
@@ -66,25 +71,25 @@ export default function App() {
           <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setNexus(null); }}>Sign out</button></div>
       </header>
       <nav className="pt-tabs" aria-label="Nexus">
-        {TABS.map((t) => (
-          <button key={t.id} className={`pt-tab ${tab === t.id ? "active" : ""}`}
-            aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+        {visibleTabs.map((t) => (
+          <button key={t.id} className={`pt-tab ${activeTab === t.id ? "active" : ""}`}
+            aria-current={activeTab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
             {t.label}
           </button>))}
       </nav>
-      <p className="pt-tab-purpose">{TABS.find((t) => t.id === tab)?.purpose}</p>
-      {tab === "today" && <Overview
+      <p className="pt-tab-purpose">{TABS.find((t) => t.id === activeTab)?.purpose}</p>
+      {activeTab === "today" && <Overview
         openPartner={(id: string) => { setVendorFocus({ id }); setTab("vendors"); }}
         openContractQueue={() => { setVendorFocus({ contract: "needs_acknowledgement" }); setTab("vendors"); }} />}
-      {tab === "vendors" && <VendorsTab focus={vendorFocus} />}
-      {tab === "customers" && <CustomersTab />}
-      {tab === "money" && <MoneyTab
+      {activeTab === "vendors" && <VendorsTab focus={vendorFocus} />}
+      {activeTab === "customers" && <CustomersTab />}
+      {activeTab === "money" && <MoneyTab
         onEditCompany={() => { setSettingsSub("company"); setTab("settings"); }}
         onCustomers={() => setTab("customers")} />}
-      {tab === "support" && <Support />}
-      {tab === "insights" && <Analytics />}
-      {tab === "settings" && <SettingsTab sub={settingsSub} setSub={setSettingsSub} />}
-      {tab === "dev" && <><DevQa /><ApiMonitoring /></>}
+      {activeTab === "support" && <Support />}
+      {activeTab === "insights" && <Analytics />}
+      {activeTab === "settings" && <SettingsTab sub={settingsSub} setSub={setSettingsSub} />}
+      {activeTab === "dev" && <><DevQa /><ApiMonitoring /></>}
     </main>
     </SiteTextProvider>
   );
@@ -92,8 +97,8 @@ export default function App() {
 
 function SubTabs<T extends string>({ items, value, onChange, label }:
   { items: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string }) {
-  return <div className="pt-flex pt-subtabs" role="tablist" aria-label={label}>
-    {items.map((i) => <button key={i.id} role="tab" aria-selected={value === i.id}
+  return <div className="pt-flex pt-subtabs" role="group" aria-label={label}>
+    {items.map((i) => <button key={i.id} type="button" aria-pressed={value === i.id}
       className={`pt-tab ${value === i.id ? "active" : ""}`} onClick={() => onChange(i.id)}>{i.label}</button>)}
   </div>;
 }
