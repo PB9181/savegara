@@ -78,7 +78,8 @@ describe("mobile UI system", () => {
     expect(rewardsFx).toContain('className="sg-panel sg-why"');
     expect(app).toContain('className="sg-footer-alerts-col"');
     // Plus details still inside the Rewards page the button opens.
-    expect(app).toContain("member-only deals, member prices, show-&amp;-save card");
+    expect(app).toContain("sg-plus-perks");
+    expect(app).toContain("Show-&amp;-save card");
   });
   it("nearby: radius/area/GPS changes auto-detect with a clear status line", () => {
     expect(upgrade).toContain("}, [radiusState, preset, coords, showUnlocated]);");

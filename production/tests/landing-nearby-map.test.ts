@@ -68,7 +68,7 @@ describe("landing search, footer Nearby and sign-in", () => {
     expect(app).toContain('useState<"signup" | "login" | "forgot">("login")');
     expect(app.indexOf('onClick={() => setMode("login")}')).toBeLessThan(
       app.indexOf('onClick={() => setMode("signup")}'));
-    expect(app).toContain("Sign in to grab deals");
+    expect(app).toContain("Namaste 👋");
   });
 
   it("vendor photo guidance rejects test/unrelated photos", () => {

@@ -591,8 +591,8 @@ describe("Batch A delivery", () => {
   });
 });
 
-describe("Batch B reviews/alerts/community/cashback", () => {
-  it("verified review, saved/alert match, community moderation flow, bill cashback points", async () => {
+describe("Batch B reviews/alerts/community", () => {
+  it("verified review, saved/alert match, community moderation flow; bill cashback retired", async () => {
     const db = makeD1();
     const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
     const vt = vendor.json.token;
@@ -626,19 +626,12 @@ describe("Batch B reviews/alerts/community/cashback", () => {
     expect(com.json.status).toBe("pending");
     const pub = await req("/api/v1/community", { db });
     expect(pub.json.community).toHaveLength(0);
-    // bill cashback: demo vendor id from offers
-    const offers = await req("/api/v1/vendor/offers", { db, token: vt });
-    const vendorId = offers.json.offers[0].vendorId;
-    const bill = await req("/api/v1/cashback/bill", { db, method: "POST", token: ct,
-      body: { vendorId, billRef: "BILL-001", billAmountPaisa: 200000 } });
-    expect(bill.json.pointsIfApproved).toBe(100);
-    const dupBill = await req("/api/v1/cashback/bill", { db, method: "POST", token: ct,
-      body: { vendorId, billRef: "BILL-001", billAmountPaisa: 200000 } });
-    expect(dupBill.status).toBe(409);
-    const approve = await req(`/api/v1/vendor/cashback/${bill.json.id}/review`, { db, method: "POST", token: vt, body: { approve: true } });
-    expect(approve.json.pointsAwarded).toBe(100);
+    // Bill cashback retired: routes are gone, no points can be minted.
+    expect((await req("/api/v1/cashback/bill", { db, method: "POST", token: ct,
+      body: { vendorId: "demo_vendor", billRef: "BILL-001", billAmountPaisa: 200000 } })).status).toBe(404);
+    expect((await req("/api/v1/vendor/cashback", { db, token: vt })).status).toBe(404);
     const me = await req("/api/v1/me", { db, token: ct });
-    expect(me.json.user.pointsBalance).toBe(100);
+    expect(me.json.user.pointsBalance).toBe(0);
   });
 });
 

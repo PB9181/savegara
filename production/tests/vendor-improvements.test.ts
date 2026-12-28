@@ -91,7 +91,7 @@ describe("vendor improvements", () => {
     expect(vendorApp).toContain("⧉ Duplicate");
     expect(vendorApp).toContain("Video, delivery & Plus options");
     expect(vendorApp).toContain("Offer photos");
-    expect(vendorApp).toContain("Branches, staff, API, reviews & cashback");
+    expect(vendorApp).toContain("Branches, staff, API & reviews");
     expect(extras).not.toContain("Nexus actions on your account");
     expect(extras).not.toContain('"/vendor/audit"');
     expect(extras).toContain("Sales trend");

@@ -314,7 +314,7 @@ describe("Admin operations batch", () => {
     expect(operations).toContain("assigned queue, SLA, solve properly");
     expect(operations).toContain("exceptions, not journals");
     expect(operations).toContain("filtered, compared, aggregated");
-    expect(nexus).toContain("Scratch, wheel &amp; prize controls");
+    expect(nexus).toContain("Scratch, Weekly/Monthly Drops &amp; prizes");
     expect(nexus).toContain("Company profile");
     expect(invoices).toContain("Edit in Settings → Company profile");
     expect(invoices).not.toContain("Save invoice profile");
