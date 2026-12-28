@@ -63,7 +63,6 @@ describe("mobile UI system", () => {
     expect(app).toContain('t("hero.punch")');
     expect(app).not.toContain("We're onboarding Kathmandu Valley vendors now");
     expect(declutter).toMatch(/\.sg-hero-visual \{ display: none; \}/);
-    expect(declutter).toMatch(/\.sg-community \{ display: none; \}/);
     expect(declutter).toMatch(/\.sg-why \{ display: none; \}/);
     expect(declutter).toMatch(/\.sg-footer-alerts-col \{ display: none; \}/);
     expect(declutter).toMatch(/\.sg-plus-band h2, \.sg-plus-band p \{ display: none; \}/);
@@ -71,10 +70,16 @@ describe("mobile UI system", () => {
     expect(declutter).toMatch(/\.sg-collections \{ grid-template-columns: 1fr 1fr/);
     expect(declutter).toMatch(/\.sg-collection \{ min-height: 76px/);
     expect(declutter).toMatch(/\.sg-collection span \{ display: none; \}/);
-    // Desktop keeps the sections: removal is inside the mobile media query.
-    expect(declutter.indexOf("@media (max-width: 760px)"))
-      .toBeLessThan(declutter.indexOf(".sg-community { display: none; }"));
+    // Community spotted deals is removed from Home on every screen:
+    // App neither imports nor mounts it, so it cannot render or fetch.
+    // The component/backend stay available for a future deliberate return.
+    expect(app).not.toContain("<Community");
+    expect(app).not.toMatch(/import \{[^}]*\bCommunity\b[^}]*\} from "\.\/Extras"/);
+    expect(css).not.toContain(".sg-community");
     expect(extras).toContain('className="sg-panel sg-community"');
+    // Why/Never-miss removal remains inside the mobile media query.
+    expect(declutter.indexOf("@media (max-width: 760px)"))
+      .toBeLessThan(declutter.indexOf(".sg-why { display: none; }"));
     expect(rewardsFx).toContain('className="sg-panel sg-why"');
     expect(app).toContain('className="sg-footer-alerts-col"');
     // Plus details still inside the Rewards page the button opens.
