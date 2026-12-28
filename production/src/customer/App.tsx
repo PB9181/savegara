@@ -49,6 +49,8 @@ import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsA
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
 import { osmEmbedUrl } from "../shared/location-input";
+import { getSpeechRecognitionCtor, speakText, speechRecognitionSupported,
+  speechSynthesisSupported, stopSpeaking, type SpeechRecognitionLike } from "./voice";
 
 type Tab = "home" | "deals" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -1828,7 +1830,6 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
             {draw.myEntries != null && <span>Your entries {draw.myEntries}</span>}
             {draw.sponsorName && <span>By {draw.sponsorName}</span>}
           </div>
-          <LuckyWheel spinning={spinningDraw === draw.id} done={doneDraw === draw.id} />
           {rewards?.wheel && !rewards.wheel.enabled
             ? <p className="sg-muted">Entries paused.</p>
             : user ? <button className="sg-btn-grab" disabled={busy === draw.id || spinningDraw === draw.id}
@@ -1844,6 +1845,36 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
       </article>
     );
   };
+
+  const wheelDraw = rewards?.draw ?? rewards?.drops?.weekly.draw ??
+    rewards?.drops?.monthly.draw ?? null;
+  const wheelCard = (
+    <article className="sg-fun-card sg-wheel-card">
+      <span className="sg-fun-icon" aria-hidden>🎡</span><small>Free entry</small>
+      <h2>Lucky Wheel</h2>
+      <p className="sg-fun-prize">{wheelDraw
+        ? wheelDraw.prizeDescription || wheelDraw.title
+        : "Prize dropping soon 🎁"}</p>
+      <LuckyWheel spinning={!!wheelDraw && spinningDraw === wheelDraw.id}
+        done={!!wheelDraw && (doneDraw === wheelDraw.id || (wheelDraw.myEntries ?? 0) > 0)} />
+      {rewards?.wheel && !rewards.wheel.enabled
+        ? <p className="sg-muted">Wheel entries paused by SaveGara.</p>
+        : !wheelDraw ? <p className="sg-fun-soon">Wheel is here — entries open when Nexus publishes a real prize. Scratch daily meanwhile.</p>
+        : !user ? <button className="sg-btn-grab" onClick={onNeedAuth}>Sign in to spin</button>
+        : (wheelDraw.myEntries ?? 0) > 0 && doneDraw !== wheelDraw.id
+          ? <p className="sg-fun-result">✅ You're in — {wheelDraw.myEntries} entr{wheelDraw.myEntries === 1 ? "y" : "ies"}</p>
+          : <button className="sg-btn-grab"
+              disabled={busy === wheelDraw.id || spinningDraw === wheelDraw.id}
+              onClick={() => void act(wheelDraw.id, async () => {
+                const r = await enterDraw(wheelDraw.id);
+                setSpinningDraw(wheelDraw.id);
+                setTimeout(() => { setSpinningDraw(""); setDoneDraw(wheelDraw.id); }, 3700);
+                return r.message;
+              })}>{spinningDraw === wheelDraw.id ? "Spinning…" : "🎡 Spin / Enter free"}</button>}
+      {rewards?.wheel?.terms && <details className="sg-fun-terms"><summary>Terms</summary>
+        <p>{rewards.wheel.terms}</p></details>}
+    </article>
+  );
 
   return (
     <>
@@ -1885,6 +1916,7 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
               {rewards.scratch.terms && <p>{rewards.scratch.terms}</p>}
             </details>}
         </article>
+        {wheelCard}
         {dropCard("weekly")}
         {dropCard("monthly")}
       </div>
@@ -1894,6 +1926,34 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
         <span>{rewards && rewards.pointsBalance >= 100
           ? `${formatNpr(rewards.pointsCatalogue?.redeemableNowPaisa ?? 0)} ready to use`
           : "Scratch, invite friends, redeem deals."}</span>
+      </section>
+
+      <section className="sg-panel sg-points-panel">
+        <div className="sg-profile-head"><h2>⭐ Your points</h2>
+          <span>{rewards ? `${rewards.pointsBalance} pts · ${formatNpr(rewards.pointsSummary?.redeemableNowPaisa ?? rewards.pointsCatalogue?.redeemableNowPaisa ?? 0)} ready` : "Sign in to see points"}</span></div>
+        <div className="sg-points-how">
+          <div><strong>Earn</strong><p>Daily scratch · invite friends (+100 each after their first redemption) · approved spotted deal (+25) · guarantee credit.</p></div>
+          <div><strong>Redeem</strong><p>Grab a deal → tick <b>Use points</b>. 100 pts = NPR 10 off, blocks of 100, max 20% of the deal. Vendor is paid in full.</p></div>
+          <div><strong>Returned</strong><p>Vendor declines or you cancel an eligible claim → redeemed points come back automatically.</p></div>
+        </div>
+        {user && rewards?.pointsSummary && <div className="sg-points-totals">
+          <span>Earned <b>{rewards.pointsSummary.earned}</b></span>
+          <span>Redeemed <b>{rewards.pointsSummary.redeemed}</b></span>
+          <span>Returned <b>{rewards.pointsSummary.returned}</b></span>
+          <span>Balance <b>{rewards.pointsSummary.balance}</b></span>
+        </div>}
+        {user ? rewards?.pointsLedger?.length ? <div className="sg-points-ledger">
+          {rewards.pointsLedger.map((entry) => <div className="sg-points-row" key={entry.id}>
+            <div><strong>{entry.label}</strong>
+              <small>{new Date(entry.createdAt).toLocaleString()}
+                {entry.note ? ` · ${entry.note}` : ""}</small></div>
+            <div className={entry.delta >= 0 ? "sg-points-plus" : "sg-points-minus"}>
+              <strong>{entry.delta >= 0 ? "+" : ""}{entry.delta} pts</strong>
+              {entry.balanceAfter != null && <small>balance {entry.balanceAfter}</small>}
+            </div>
+          </div>)}
+        </div> : <p className="sg-muted">No points yet — scratch today or invite a friend.</p>
+        : <button className="sg-btn-primary" onClick={onNeedAuth}>Sign in to see point history</button>}
       </section>
 
       <section className="sg-panel sg-plus-card">
@@ -1948,35 +2008,134 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [msgs, setMsgs] = useState<ChatMsg[]>([
-    { from: "bot", text: "Namaste! Ask me about live deals, claiming, Plus or Scratch & Win. I only use real SaveGara data — never invented deals." },
+    { from: "bot", text: "Namaste! Ask me about live deals, claiming, Plus, points or Scratch & Win. I solve here first — a person/ticket is only for genuine unresolved issues." },
   ]);
   const [quick, setQuick] = useState<string[]>(["Cheapest deals", "Sasto deal chha?", "How do I claim?", "SaveGara Plus kati?"]);
+  const [lastIssue, setLastIssue] = useState("");
+  const [awaitingSolved, setAwaitingSolved] = useState(false);
+  const [showEscalation, setShowEscalation] = useState(false);
+  const [claimCode, setClaimCode] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceLang, setVoiceLang] = useState("en-NP");
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const canListen = speechRecognitionSupported();
+  const canSpeak = speechSynthesisSupported();
+
+  const addBot = (text: string, deals?: ChatDeal[]) => {
+    setMsgs((m) => [...m, { from: "bot", text, deals }]);
+    if (voiceOn) speakText(text, voiceLang);
+  };
 
   const send = async (text: string) => {
     const message = text.trim();
     if (!message || busy) return;
-    setInput(""); setBusy(true);
+    if (/^talk to a person$/i.test(message)) {
+      setInput("");
+      setMsgs((m) => [...m, { from: "user", text: message }]);
+      addBot("Tell me exactly what happened first — deal/vendor, claim code if you have one, and what went wrong. I will try to solve it here; if I cannot, you can confirm “Still need a person”.");
+      setAwaitingSolved(false);
+      return;
+    }
+    setInput(""); setBusy(true); setLastIssue(message); setShowEscalation(false);
     setMsgs((m) => [...m, { from: "user", text: message }]);
     try {
       const r = await askSaveGara(message);
       setQuick(r.quickPrompts);
-      setMsgs((m) => [...m, { from: "bot", text: r.reply, deals: r.deals }]);
+      addBot(r.reply, r.deals);
+      setAwaitingSolved(true);
     } catch (e) {
-      setMsgs((m) => [...m, { from: "bot", text: e instanceof Error ? e.message : "Could not reach SaveGara." }]);
+      addBot(e instanceof Error ? e.message : "Could not reach SaveGara.");
+      setAwaitingSolved(true);
     } finally { setBusy(false); }
   };
 
+  const solved = () => {
+    setAwaitingSolved(false); setShowEscalation(false);
+    addBot("Great — no ticket created. Anything else?");
+  };
+
   const escalate = async () => {
-    const problem = input.trim() || "I need help from a person";
+    const problem = input.trim() || lastIssue;
+    if (!problem || busy) return;
     setBusy(true);
     try {
       const transcript = msgs.map((m) => `${m.from}: ${m.text}`).join("\n");
-      const r = await escalateChat(problem, transcript);
-      setInput("");
-      setMsgs((m) => [...m, { from: "user", text: problem }, { from: "bot", text: r.message }]);
+      const r = await escalateChat({
+        message: problem, transcript,
+        attemptedResolution: true, stillNeedsHuman: true,
+        claimCode: claimCode.trim() || undefined,
+        contactPhone: contactPhone.trim() || undefined,
+        contactEmail: contactEmail.trim() || undefined,
+        contactConsent: true,
+      });
+      setInput(""); setAwaitingSolved(false); setShowEscalation(false);
+      setMsgs((m) => [...m, { from: "user", text: problem }]);
+      addBot(r.message);
     } catch (e) {
-      setMsgs((m) => [...m, { from: "bot", text: e instanceof Error ? e.message : "Could not create a ticket." }]);
+      // Server sends back vague/spam messages with guidance and creates no ticket.
+      addBot(e instanceof Error ? e.message :
+        "No ticket created yet — add what happened, deal/vendor and claim code if you have one.");
+      setShowEscalation(true);
     } finally { setBusy(false); }
+  };
+
+  const toggleListening = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNote("Voice input is not supported in this browser — type instead, or try Chrome/Android Chrome.");
+      return;
+    }
+    const recognition = new Ctor();
+    recognitionRef.current = recognition;
+    recognition.lang = voiceLang;
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (event: any) => {
+      let transcript = "";
+      let final = false;
+      for (const result of Array.from(event.results ?? []) as any[]) {
+        transcript += result[0]?.transcript ?? "";
+        if (result.isFinal) final = true;
+      }
+      setInput(transcript.trim());
+      if (final && transcript.trim()) {
+        setListening(false);
+        void send(transcript.trim());
+      }
+    };
+    recognition.onerror = (event: any) => {
+      setListening(false);
+      setVoiceNote(event?.error === "not-allowed"
+        ? "Microphone permission was blocked — allow mic access or type your question."
+        : "Could not hear that clearly — tap 🎤 and try again, or type.");
+    };
+    recognition.onend = () => setListening(false);
+    try {
+      recognition.start();
+      setListening(true);
+      setVoiceNote("Listening… speak now.");
+    } catch {
+      setListening(false);
+      setVoiceNote("Voice input could not start in this browser — type instead.");
+    }
+  };
+
+  const toggleVoice = () => {
+    const next = !voiceOn;
+    setVoiceOn(next);
+    if (!next) stopSpeaking();
+    else if (!canSpeak) setVoiceNote("Spoken answers are not supported in this browser.");
+    else speakText("Voice answers on. Ask me anything.", voiceLang);
   };
 
   if (!open)
@@ -1989,9 +2148,27 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
     <section className="sg-chat" aria-label="Ask SaveGara">
       <header>
         <strong>Ask SaveGara</strong>
-        <span className="sg-muted"> Live guide · real deals only</span>
-        <button className="sg-sheet-close" onClick={() => setOpen(false)} aria-label="Close chat">✕</button>
+        <span className="sg-muted"> Solves first · real deals only</span>
+        <button className="sg-sheet-close" onClick={() => { stopSpeaking(); setOpen(false); }}
+          aria-label="Close chat">✕</button>
       </header>
+      <div className="sg-chat-voicebar">
+        <button className="sg-chip" onClick={toggleListening} disabled={busy}
+          aria-pressed={listening} title={canListen ? "Speak your question" : "Voice input not supported here"}>
+          {listening ? "⏹ Stop listening" : "🎤 Speak"}
+        </button>
+        <button className={`sg-chip ${voiceOn ? "active" : ""}`} onClick={toggleVoice}
+          aria-pressed={voiceOn} title={canSpeak ? "Hear answers aloud" : "Spoken answers not supported here"}>
+          {voiceOn ? "🔊 Voice on" : "🔇 Voice off"}
+        </button>
+        <select aria-label="Voice language" value={voiceLang}
+          onChange={(e) => setVoiceLang(e.target.value)}>
+          <option value="en-NP">English (Nepal)</option>
+          <option value="ne-NP">नेपाली</option>
+          <option value="en-US">English (US)</option>
+        </select>
+      </div>
+      {voiceNote && <p className="sg-muted sg-chat-voicenote" role="status">{voiceNote}</p>}
       <div className="sg-chat-log">
         {msgs.map((m, i) => (
           <div key={i} className={m.from === "user" ? "sg-chat-msg user" : "sg-chat-msg"}>
@@ -2006,6 +2183,28 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
         ))}
         {busy && <p className="sg-muted">Checking live data…</p>}
       </div>
+      {awaitingSolved && !showEscalation && <div className="sg-chat-solved">
+        <span>Did that solve it?</span>
+        <button className="sg-btn-primary" disabled={busy} onClick={solved}>✓ Solved</button>
+        <button className="sg-btn-ghost" disabled={busy}
+          onClick={() => setShowEscalation(true)}>Still need a person</button>
+      </div>}
+      {showEscalation && <div className="sg-chat-escalation">
+        <strong>Genuine issue for Nexus</strong>
+        <p className="sg-muted">Add detail so a person can act without chasing you.
+          Vague/duplicate messages do not create tickets.</p>
+        <input value={claimCode} onChange={(e) => setClaimCode(e.target.value)}
+          placeholder="Claim code (if about a deal)" aria-label="Claim code" />
+        <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)}
+          placeholder="Phone for callback (if not signed in)" aria-label="Contact phone"
+          inputMode="tel" />
+        <input value={contactEmail} onChange={(e) => setContactEmail(e.target.value)}
+          placeholder="Email (optional)" aria-label="Contact email" inputMode="email" />
+        <button className="sg-btn-grab" disabled={busy || !(input.trim() || lastIssue)}
+          onClick={() => void escalate()}>
+          {busy ? "Checking…" : "Create ticket for a person"}
+        </button>
+      </div>}
       <div className="sg-chip-rail">
         {quick.map((q) => (
           <button key={q} className="sg-chip" disabled={busy} onClick={() => void send(q)}>{q}</button>
@@ -2014,12 +2213,13 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
       <div className="sg-row">
         <input value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void send(input); }}
-          placeholder="Ask… e.g. spa deal chha?" aria-label="Ask SaveGara" style={{ flex: 1 }} />
-        <button className="sg-btn-primary" disabled={busy || !input.trim()} onClick={() => void send(input)}>Send</button>
+          placeholder={showEscalation ? "Describe the unresolved issue…" : "Ask or speak… e.g. spa deal chha?"}
+          aria-label="Ask SaveGara" style={{ flex: 1 }} />
+        <button className="sg-btn-primary" disabled={busy || !input.trim()}
+          onClick={() => void send(input)}>Send</button>
       </div>
-      <button className="sg-btn-ghost" disabled={busy} onClick={() => void escalate()}>
-        Talk to a person
-      </button>
+      <p className="sg-muted sg-chat-privacy">🎤 Voice uses your browser speech service;
+        SaveGara receives only the text question, never your audio recording.</p>
     </section>
   );
 }

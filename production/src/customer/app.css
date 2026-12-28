@@ -1494,3 +1494,37 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-rewards-hero { align-items: flex-start; } .sg-rewards-balance { min-width: 104px; padding: 12px; }
   .sg-profile-actions > * { flex: 1 1 calc(50% - 10px); }
 }
+
+/* Wheel restored + points history + Ask voice/resolve-first (020) */
+.sg-fun-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sg-wheel-card { background: linear-gradient(160deg, #fff, #eeeafd); }
+.sg-wheel-card .sg-wheel { width: min(220px, 72vw); height: min(220px, 72vw); }
+.sg-points-panel { margin: 16px 0; }
+.sg-points-how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.sg-points-how > div { padding: 14px; border-radius: 16px; background: var(--sg-bg-soft, #f5f3fa); }
+.sg-points-how p { margin: 6px 0 0; line-height: 1.5; }
+.sg-points-totals { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.sg-points-totals span { padding: 8px 11px; border-radius: 999px; background: #fff;
+  border: 1px solid var(--sg-border, #e3def0); font-weight: 700; }
+.sg-points-ledger { display: grid; }
+.sg-points-row { display: flex; justify-content: space-between; gap: 16px;
+  padding: 12px 2px; border-top: 1px solid var(--sg-border, #e3def0); }
+.sg-points-row small { display: block; margin-top: 3px; color: var(--sg-muted, #6b6880); }
+.sg-points-row > div:last-child { text-align: right; white-space: nowrap; }
+.sg-points-plus { color: #147a3d; }
+.sg-points-minus { color: #9a3412; }
+.sg-chat-voicebar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.sg-chat-voicebar select { min-height: 38px; border: 1.5px solid var(--sg-border);
+  border-radius: 999px; padding: 6px 10px; font: inherit; background: #fff; }
+.sg-chat-voicenote, .sg-chat-privacy { margin: 0; font-size: 12.5px; }
+.sg-chat-solved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 11px; border-radius: 16px; background: var(--sg-primary-soft, #eeeafd); }
+.sg-chat-solved span { font-weight: 850; color: var(--sg-brand); }
+.sg-chat-escalation { display: grid; gap: 8px; padding: 13px; border-radius: 16px;
+  border: 1.5px solid var(--sg-border); background: #fff; }
+.sg-chat-escalation p { margin: 0; }
+@media (max-width: 1180px) { .sg-fun-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) {
+  .sg-fun-grid { grid-template-columns: 1fr; }
+  .sg-points-how { grid-template-columns: 1fr; }
+}

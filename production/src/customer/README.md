@@ -13,8 +13,10 @@ Screens to rebuild from the prototype, in order:
    terms, payment mode, money split, Grab deal, inline Verify-to-grab OTP
 4. Wallet — entitlement code/QR, slot, branch, balance due, guarantee,
    vendor messaging, cancel/reschedule, review
-5. Rewards — daily Scratch & Win, Weekly Drop, Monthly Drop, points, Plus;
-   visual cards, odds/terms collapsed, Nexus controls cadence/prizes
+5. Rewards — daily Scratch & Win, always-visible Lucky Wheel, Weekly Drop,
+   Monthly Drop, points earn/redeem/history ledger, Plus; visual cards,
+   odds/terms collapsed, Nexus controls cadence/prizes. Ask SaveGara solves
+   first, then genuine-ticket gate; browser voice in/out where supported.
 6. SaveGara Plus — plans, promo/trial, rotating QR member card,
    savings counter. No subscription needed for normal deals.
 7. Profile — compact identity/points/actions, invite friends, saved deals,
