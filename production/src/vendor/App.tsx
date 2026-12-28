@@ -576,6 +576,9 @@ function Offers({ me }: { me: VendorMe }) {
         </div>
         <div className="pt-gallery-box">
           <strong>Offer photos <span className="pt-muted">({totalPhotos}/8 — first photo is the cover customers see)</span></strong>
+          <p className="pt-muted">📸 Use a real, bright, landscape photo of this exact offer or venue.
+            No stock/test images, unrelated food, heavy text, logos or watermarks — customers
+            must recognise what they are buying. Make the clearest photo the ★ cover.</p>
           {totalPhotos === 0 && <p className="pt-muted">No photos yet. Add up to 8 — tap ★ Make cover on the best one.</p>}
           <div className="pt-gallery">
             {gallery.map((url, i) => (
