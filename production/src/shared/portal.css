@@ -360,3 +360,25 @@ details.pt-inv-section>summary{cursor:pointer;display:flex;gap:9px;align-items:c
 .pt-count-line{margin:8px 0}
 @media(max-width:900px){.pt-company .pt-filter-grid-3,.pt-rewards-admin .pt-filter-grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.pt-company .pt-filter-grid-3,.pt-rewards-admin .pt-filter-grid-3{grid-template-columns:1fr}.pt-kpi b{font-size:23px}}
+
+/* Admin contract / Money / audit / account security (28 Dec 2026) */
+.pt-contract-queue,.pt-contract-park{border:1.5px solid rgba(184,174,216,.9);background:#F5F3FA}
+.pt-contract-park{border-radius:14px;padding:14px;margin:14px 0}
+.pt-money-flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.pt-money-flow span{background:#F5F3FA;border:1px solid var(--sg-border);border-radius:999px;padding:7px 11px;font-weight:700;font-size:.86rem}
+.pt-money-flow b{color:#443B78}
+.pt-kpi small{display:block;color:var(--sg-text-muted);font-size:.82rem;line-height:1.35;margin-top:6px}
+.pt-action-card{text-align:left;font:inherit;cursor:pointer;width:100%}
+.pt-action-card.needs-action{border-color:#443B78;background:#F5F3FA}
+.pt-money-filters{grid-template-columns:minmax(0,2fr) minmax(180px,1fr)}
+.pt-audit-filters{grid-template-columns:minmax(0,2fr) repeat(6,minmax(0,1fr))}
+.pt-audit-day{margin:18px 0 8px;color:#443B78}
+.pt-audit-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:start;padding:12px;border:1px solid var(--sg-border);border-left:5px solid #B8AED8;border-radius:12px;background:#fff;margin:8px 0}
+.pt-audit-row.sev-critical{border-left-color:#B42318;background:#FFF7F5}
+.pt-audit-row.sev-important{border-left-color:#D97706;background:#FFFBEB}
+.pt-audit-row p{margin:5px 0 0}
+.pt-audit-row details{margin-top:7px}
+.pt-audit-row code{display:block;white-space:pre-wrap;word-break:break-word;background:#F5F3FA;border-radius:10px;padding:10px;margin-top:7px;font-size:.78rem}
+.pt-recovery-code{display:inline-block;background:#fff;border:1px solid var(--sg-border);border-radius:8px;padding:5px 8px;margin:3px;font-weight:700}
+@media(max-width:1100px){.pt-audit-filters{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:640px){.pt-audit-filters,.pt-money-filters{grid-template-columns:1fr}.pt-audit-row{grid-template-columns:1fr}.pt-money-flow span{flex:1 1 auto;text-align:center}}

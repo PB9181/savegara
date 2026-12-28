@@ -8,7 +8,8 @@ import { api, post } from "./portal-api";
  *  as fallback for accounts with no email. Passwords/tokens are cleared
  *  after submit and never stored in the browser. */
 
-export function PortalChangePassword({ minLength = 8 }: { minLength?: number }) {
+export function PortalChangePassword({ minLength = 8, onChanged }:
+  { minLength?: number; onChanged?: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -23,6 +24,7 @@ export function PortalChangePassword({ minLength = 8 }: { minLength?: number }) 
       const r = await post<any>("/auth/password/change", { currentPassword: current, newPassword: next });
       setCurrent(""); setNext(""); setConfirm("");
       setMsg(r.message ?? "Password changed ✓");
+      onChanged?.();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
   return <section className="pt-card"><h2>Change password</h2>
