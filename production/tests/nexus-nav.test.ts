@@ -35,7 +35,7 @@ describe("Nexus simplified navigation (11 tabs -> 8, no duplication)", () => {
   });
 
   it("money things together: payouts + refunds + invoices + exports", () => {
-    expect(app).toContain("Payouts & refunds");
+    expect(app).toContain("Pay vendors & refunds");
     expect(app).toContain("<RefundQueue />");
     expect(app).toContain("<NexusInvoices onEditCompany={onEditCompany} />");
     expect(app).toContain("<NexusExports />");
