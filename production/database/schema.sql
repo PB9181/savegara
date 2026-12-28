@@ -47,7 +47,9 @@ CREATE TABLE sessions (
   device_info TEXT,
   expires_at  TEXT NOT NULL,
   revoked_at  TEXT,
-  created_at  TEXT NOT NULL
+  created_at  TEXT NOT NULL,
+  last_seen_at TEXT,
+  ip_hash     TEXT                    -- SHA-256 only, never plain IP
 );
 
 -- -------------------------------------------------------------- vendors
@@ -416,6 +418,9 @@ CREATE TABLE contract_acceptances (
   device_info   TEXT,
   session_ref   TEXT,
   accepted_at   TEXT NOT NULL,
+  acknowledged_at TEXT,               -- Nexus checked + parked partner (022)
+  acknowledged_by TEXT,
+  acknowledgement_note TEXT,
   UNIQUE (vendor_id, contract_id)
 );
 CREATE INDEX idx_acceptances_vendor ON contract_acceptances(vendor_id);
@@ -502,6 +507,12 @@ CREATE TABLE nexus_users (
                                 'vendor_manager','finance_admin','support_admin')),
   status        TEXT NOT NULL DEFAULT 'active'
                 CHECK (status IN ('active','disabled')),
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  password_changed_at TEXT,
+  totp_secret_encrypted TEXT,         -- AES-GCM, never plain (022)
+  totp_pending_secret_encrypted TEXT,
+  totp_enabled_at TEXT,
+  totp_last_used_step INTEGER,
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 );
@@ -892,3 +903,37 @@ CREATE INDEX IF NOT EXISTS idx_users_points ON users(points_balance DESC, create
 CREATE INDEX IF NOT EXISTS idx_claims_user_status_created ON claims(user_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_claims_insights ON claims(created_at, status, vendor_id, deal_id);
 CREATE INDEX IF NOT EXISTS idx_plus_user_status_expiry ON plus_subscriptions(user_id, status, expires_at);
+
+
+-- Migration 022: Nexus 2FA recovery/login challenges + admin scale indexes.
+CREATE TABLE IF NOT EXISTS nexus_recovery_codes (
+  id TEXT PRIMARY KEY,
+  nexus_user_id TEXT NOT NULL REFERENCES nexus_users(id),
+  code_hash TEXT NOT NULL UNIQUE,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nexus_login_challenges (
+  id TEXT PRIMARY KEY,
+  nexus_user_id TEXT NOT NULL REFERENCES nexus_users(id),
+  token_hash TEXT NOT NULL UNIQUE,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  consumed_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contract_ack_queue
+  ON contract_acceptances(acknowledged_at, accepted_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_nexus_active
+  ON sessions(nexus_user_id, revoked_at, expires_at, last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_nexus_recovery_user
+  ON nexus_recovery_codes(nexus_user_id, used_at);
+CREATE INDEX IF NOT EXISTS idx_nexus_login_challenge_user
+  ON nexus_login_challenges(nexus_user_id, consumed_at, expires_at);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_action_created ON audit_log(action, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_entity_created ON audit_log(entity_kind, entity_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_actor_created ON audit_log(actor_kind, actor_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_claims_payout_status ON claims(payout_status, redeemed_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_payout_ledger_created ON payout_ledger(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payout_ledger_kind_created ON payout_ledger(entry_kind, created_at DESC);
