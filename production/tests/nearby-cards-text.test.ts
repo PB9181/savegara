@@ -43,13 +43,14 @@ describe("Nearby real cards + editable helper text (27 Dec 2026)", () => {
     expect(upgrade).toContain('import { DealCard } from "./DealCard"');
     expect(upgrade.match(/<DealCard/g)).toHaveLength(2); // located + unlocated
     expect(upgrade).toContain("distanceLabel=");
-    expect(upgrade).toContain("directionsUrl=");
+    expect(upgrade).not.toContain("directionsUrl="); // Grab only on listings (28 Dec)
     expect(upgrade).not.toContain("sg-claim-card");
     const card = read("src/customer/DealCard.tsx");
     expect(card).toContain("sg-deal-media");
     expect(card).toContain("deal.photoUrl || deal.imageUrl");
     expect(card).toContain("sg-off-badge");
-    expect(card).toContain("Directions ↗");
+    expect(card).not.toContain("Directions ↗");
+    expect(card).toContain("Grab deal");
     // Home uses the same shared card (one card everywhere)
     expect(read("src/customer/App.tsx")).toContain('from "./DealCard"');
   });
