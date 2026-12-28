@@ -38,7 +38,7 @@ import {
   type Deal,
   type DealsResult,
 } from "../shared/api";
-import { Community, DealReviews, MyExtras, ReviewClaim } from "./Extras";
+import { DealReviews, MyExtras, ReviewClaim } from "./Extras";
 import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiGet, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
@@ -878,7 +878,6 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               {t("plus.bandButton")}
             </button>
           </section></Reveal>
-          <Community user={user} onNeedAuth={() => setTab("profile")} />
           <LandingInfo onVendor={goVendor} onPlus={() => setTab("rewards")}
             onCategory={(slug) => { setCategory(slug); setTab("deals"); }} />
           </>)}

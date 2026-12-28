@@ -1290,9 +1290,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 
 /* ---------- mobile declutter pass (27 Dec 2026, Silver) ----------
-   Customers first: one punch line, no Today card, no Community/Why/
+   Customers first: one punch line, no Today card, no Why/
    Never-miss sections, Plus info only inside its page, compact
-   collections. Desktop keeps everything. */
+   collections. Community spotted deals is not mounted on Home. */
 .sg-nearby-status { font-weight: 650; color: var(--sg-brand); background: #F5F3FA;
   border: 1px solid var(--sg-border); border-radius: 12px; padding: 10px 14px; }
 @media (max-width: 760px) {
@@ -1319,7 +1319,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-plus-band .sg-btn-primary { width: 100%; min-height: 50px; font-size: 16px; }
 
   /* Sections removed on mobile/app for now. */
-  .sg-community { display: none; }
   .sg-why { display: none; }
   .sg-footer-alerts-col { display: none; }
   .sg-footer-grid > div:first-child { grid-column: 1 / -1; }
