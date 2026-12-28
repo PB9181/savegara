@@ -53,6 +53,60 @@ function pointsDiscount(totalPaisa: number, requested: number, balance: number) 
   return { discountPaisa: discount, pointsUsed: discount / POINTS_RULES.paisaPer100Points * POINTS_RULES.pointsPer10Npr };
 }
 
+export const POINTS_REASON_LABELS: Record<string, string> = {
+  scratch_win: "Scratch & Win", referral: "Invite friends reward",
+  claim_redeem: "Redeemed on a deal", claim_decline_refund: "Points returned — vendor declined",
+  claim_cancelled_refund: "Points returned — claim cancelled",
+  guarantee: "Purchase Guarantee credit", community_scout: "Community spotted-deal reward",
+  admin_adjustment: "SaveGara adjustment",
+};
+/** Single write path for every points change: balance + auditable ledger row
+ *  with the running balance, so customer and Nexus history always agree. */
+async function recordPoints(db: D1Database, userId: string, delta: number, reason: string,
+  entityKind: string | null, entityId: string | null,
+  opts: { note?: string | null; actorKind?: string | null; actorId?: string | null } = {}) {
+  const now = nowIso();
+  await run(db, "UPDATE users SET points_balance = points_balance + ?, updated_at = ? WHERE id = ?",
+    delta, now, userId);
+  const user = await first<any>(db, "SELECT points_balance FROM users WHERE id = ?", userId);
+  const balanceAfter = user?.points_balance ?? delta;
+  await run(db,
+    `INSERT INTO points_ledger
+       (id, user_id, delta, reason, entity_kind, entity_id, balance_after, note,
+        actor_kind, actor_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId("pts"), userId, delta, reason, entityKind, entityId, balanceAfter,
+    opts.note ?? null, opts.actorKind ?? "system", opts.actorId ?? null, now);
+  return balanceAfter;
+}
+function mapPointsEntry(r: any, computedBalance?: number) {
+  return { id: r.id, delta: r.delta, reason: r.reason,
+    label: POINTS_REASON_LABELS[r.reason] ?? String(r.reason).replaceAll("_", " "),
+    entityKind: r.entity_kind, entityId: r.entity_id,
+    balanceAfter: r.balance_after ?? computedBalance ?? null,
+    note: r.note ?? null, actorKind: r.actor_kind ?? null,
+    createdAt: r.created_at };
+}
+async function pointsSummary(db: D1Database, userId: string, balance: number) {
+  const row = await first<any>(db, `SELECT
+    COALESCE(SUM(CASE WHEN delta > 0 AND reason NOT LIKE '%refund%' THEN delta ELSE 0 END),0) earned,
+    COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END),0) redeemed,
+    COALESCE(SUM(CASE WHEN delta > 0 AND reason LIKE '%refund%' THEN delta ELSE 0 END),0) returned,
+    COUNT(*) entries FROM points_ledger WHERE user_id = ?`, userId).catch(() => null);
+  return { balance, earned: row?.earned ?? 0, redeemed: row?.redeemed ?? 0,
+    returned: row?.returned ?? 0, entries: row?.entries ?? 0,
+    redeemableNowPaisa: Math.floor(balance / POINTS_RULES.pointsPer10Npr) *
+      POINTS_RULES.paisaPer100Points,
+    valuePaisa: Math.floor(balance / POINTS_RULES.pointsPer10Npr) *
+      POINTS_RULES.paisaPer100Points,
+    rules: { ...POINTS_RULES,
+      earn: ["Daily Scratch & Win", "Invite a friend — both get 100 points after their first redemption",
+        "Community spotted deal approved (+25)", "Purchase Guarantee credit when Nexus awards it"],
+      redeem: "At Grab deal, tick Use points. 100 points = NPR 10 off, in blocks of 100, " +
+        "maximum 20% of the deal. SaveGara funds the discount; the vendor is paid in full. " +
+        "Points return automatically if the vendor declines or you cancel an eligible claim." } };
+}
+
 // ---- webhook delivery with retry/backoff (migration 007) ----
 const WEBHOOK_EVENTS = ["claim_new", "claim_accepted", "claim_declined", "claim_redeemed", "payout_released"] as const;
 function webhookUrlSafe(url: string): boolean {
@@ -322,11 +376,64 @@ export function triageSupport(subject: string, bodyText = "", source = "") {
   return { category, priority, slaHours,
     dueAt: new Date(Date.now() + slaHours * 3600_000).toISOString() };
 }
+export interface ChatEscalationAssessment {
+  ok: boolean; score: number; flags: string[]; genuineSignals: string[];
+  code: "genuine" | "needs_detail" | "likely_spam";
+  guidance: string;
+}
+/** Ticket gate for Ask SaveGara. A person is for genuine unresolved issues,
+ *  not greetings/tests/link spam. Detailed money/booking/account problems
+ *  pass; vague messages are sent back with questions and create NO ticket. */
+export function assessChatEscalation(message: string, transcript = ""): ChatEscalationAssessment {
+  const raw = String(message ?? "").trim();
+  const text = raw.toLowerCase().replace(/\s+/g, " ");
+  const words = text.split(/[^a-z0-9]+/).filter(Boolean);
+  const flags: string[] = [], genuineSignals: string[] = [];
+  let score = 0;
+  const generic = /^(hi+|hello+|hey+|namaste|help( me)?|support|talk to (a )?(person|human)|human|person|test(ing)?|asdf+|qwerty+|ok|yes|no|please|problem|issue|complaint)[.!? ]*$/.test(text);
+  if (generic) { flags.push("generic_message"); score += 45; }
+  if (raw.length < 20) { flags.push("too_short"); score += 30; }
+  if (words.length < 4) { flags.push("too_few_words"); score += 25; }
+  if (/(https?:\/\/|www\.|\.com\b|\.net\b|\.xyz\b)/i.test(raw)) {
+    flags.push("contains_link"); score += 35;
+  }
+  if (/(.)\1{7,}/.test(text) || /(\b\w+\b)(?:\s+\1){3,}/.test(text)) {
+    flags.push("repeated_text"); score += 30;
+  }
+  const letters = text.replace(/[^a-z]/g, "");
+  if (letters.length >= 12 && !/[aeiou]/.test(letters)) {
+    flags.push("gibberish"); score += 35;
+  }
+  if (/\b(crypto|forex|casino|loan offer|seo service|buy followers|work from home earn)\b/.test(text)) {
+    flags.push("promotional_spam"); score += 50;
+  }
+  const signal = (re: RegExp, name: string, points: number) => {
+    if (re.test(text)) { genuineSignals.push(name); score -= points; }
+  };
+  signal(/\b(sg|claim|code|voucher|booking|order)\b.{0,24}\b[a-z0-9]{5,}\b|\b[a-z]{2,4}-\d{4,}\b/, "claim_or_booking_reference", 35);
+  signal(/refund|charged|payment|paid|esewa|khalti|fonepay|bank|token|money/, "money_issue", 25);
+  signal(/refused|dishonou?r|not honou?red|redeem|vendor|venue|slot|expired|cancel/, "booking_issue", 22);
+  signal(/login|password|otp|locked|account|verify|verification/, "account_issue", 20);
+  signal(/error|not working|failed|crash|blank|stuck/, "technical_issue", 18);
+  signal(/today|tomorrow|yesterday|\d{1,2}[:.]\d{2}|\d{1,2} (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/, "specific_timing", 10);
+  if (raw.length >= 60 && words.length >= 10) score -= 15;
+  if (/user:/i.test(transcript) && /bot:/i.test(transcript)) score -= 5;
+  score = Math.max(0, Math.min(100, score));
+  const ok = !generic && raw.length >= 20 && words.length >= 4 && score < 55 &&
+    (genuineSignals.length > 0 || (raw.length >= 60 && words.length >= 10));
+  return { ok, score, flags, genuineSignals,
+    code: ok ? "genuine" : score >= 70 ? "likely_spam" : "needs_detail",
+    guidance: ok ? "Genuine unresolved issue — a ticket can be created."
+      : "No ticket created yet. Tell us what happened, the deal/vendor, your claim code if you have one, and what you already tried. Example: “Vendor refused my code ABC123 today and asked me to pay full price.”" };
+}
+function normalizedTicketText(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 240);
+}
 async function leastLoadedNexusAssignee(db: D1Database, roles = ["support_admin", "platform_admin", "nexus_super_admin"]) {
   const marks = roles.map(() => "?").join(",");
   const row = await first<any>(db,
     `SELECT n.id, n.name, n.email, n.role,
-       (SELECT COUNT(*) FROM support_tickets t WHERE t.assigned_to=n.id AND t.status IN ('open','in_progress')) +
+       (SELECT COUNT(*) FROM support_tickets t WHERE t.deleted_at IS NULL AND t.assigned_to=n.id AND t.status IN ('open','in_progress')) +
        (SELECT COUNT(*) FROM guarantee_cases g WHERE g.assigned_to=n.id AND g.status='open') AS open_load
      FROM nexus_users n WHERE n.status='active' AND n.role IN (${marks})
      ORDER BY open_load ASC, CASE n.role WHEN 'support_admin' THEN 0 WHEN 'platform_admin' THEN 1 ELSE 2 END,
@@ -342,6 +449,8 @@ async function createSupportTicket(db: D1Database, input: {
   userId?: string | null; vendorId?: string | null; claimId?: string | null;
   source: string; subject: string; body?: string | null; transcript?: string | null;
   category?: string; priority?: string;
+  contactName?: string | null; contactPhone?: string | null; contactEmail?: string | null;
+  spamScore?: number; spamFlags?: string[];
 }) {
   const triage = triageSupport(input.subject, input.body ?? "", input.source);
   const category = input.category ?? triage.category;
@@ -352,11 +461,14 @@ async function createSupportTicket(db: D1Database, input: {
   const id = newId("tkt"), now = nowIso();
   await run(db, `INSERT INTO support_tickets
     (id,user_id,vendor_id,claim_id,source,subject,body,transcript,status,category,priority,
-     assigned_to,due_at,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?)`,
+     assigned_to,due_at,contact_name,contact_phone,contact_email,spam_score,spam_flags_json,
+     created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,?,?)`,
     id, input.userId ?? null, input.vendorId ?? null, input.claimId ?? null, input.source,
     input.subject, input.body ?? null, input.transcript ?? null, category, priority,
-    assignee?.id ?? null, dueAt, now, now);
+    assignee?.id ?? null, dueAt, input.contactName ?? null, input.contactPhone ?? null,
+    input.contactEmail ?? null, input.spamScore ?? 0,
+    input.spamFlags?.length ? JSON.stringify(input.spamFlags) : null, now, now);
   await run(db, `INSERT INTO support_ticket_messages
     (id,ticket_id,author_kind,author_id,visibility,body,created_at)
     VALUES (?,?, 'system', NULL, 'internal', ?, ?)`, newId("stm"), id,
@@ -370,7 +482,7 @@ async function sweepSupportAssignments(db: D1Database) {
   // guarantee cases get finance/platform-capable owners where possible.
   const tickets = await all<any>(db,
     `SELECT id,subject,body,source FROM support_tickets
-     WHERE status IN ('open','in_progress') AND (assigned_to IS NULL OR due_at IS NULL)
+     WHERE deleted_at IS NULL AND status IN ('open','in_progress') AND (assigned_to IS NULL OR due_at IS NULL)
      ORDER BY created_at ASC LIMIT 100`).catch(() => []);
   for (const t of tickets) {
     const triage = triageSupport(t.subject, t.body ?? "", t.source);
@@ -1203,14 +1315,10 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     commission, vendorPayable, balanceDuePaisa,
     status === "issued" ? now : null, deal.expires_at ?? null, now, now,
     points.pointsUsed, points.discountPaisa);
-  if (points.pointsUsed > 0) {
-    await run(c.env.DB, "UPDATE users SET points_balance = points_balance - ?, updated_at = ? WHERE id = ?",
-      points.pointsUsed, now, userId);
-    await run(c.env.DB,
-      `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
-       VALUES (?, ?, ?, 'claim_redeem', 'claim', ?, ?)`,
-      newId("pts"), userId, -points.pointsUsed, id, now).catch(() => {});
-  }
+  if (points.pointsUsed > 0)
+    await recordPoints(c.env.DB, userId, -points.pointsUsed, "claim_redeem", "claim", id,
+      { note: `${points.pointsUsed} points = NPR ${points.discountPaisa / 100} off`,
+        actorKind: "customer", actorId: userId });
   if (delivery) await run(c.env.DB,
     `INSERT INTO claim_deliveries (id, claim_id, partner, address, distance_km, speed, fee_paisa, estimate_json, status, created_at, updated_at,
        address_id, landmark, ward, tole, plus_code, lat, lng)
@@ -1721,9 +1829,8 @@ app.post("/api/v1/vendor/orders/redeem", requireKind("vendor"), async (c) => {
   if (referral) {
     await run(c.env.DB, "UPDATE referrals SET status='rewarded', rewarded_at=? WHERE id=?", now, referral.id);
     for (const uid of [referral.referrer_user_id, referral.referred_user_id]) {
-      await run(c.env.DB, "UPDATE users SET points_balance=points_balance+? WHERE id=?", referral.points_each, uid);
-      await run(c.env.DB, `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
-        VALUES (?, ?, ?, 'referral', 'referral', ?, ?)`, newId("pts"), uid, referral.points_each, referral.id, now);
+      await recordPoints(c.env.DB, uid, referral.points_each, "referral", "referral", referral.id,
+        { note: "Friend redeemed their first deal" });
       await notify(c.env.DB, "customer", uid, "referral_reward", "Referral reward 🎉",
         `+${referral.points_each} points — your referral redeemed their first deal.`, "referral", referral.id);
     }
@@ -1878,14 +1985,9 @@ app.post("/api/v1/vendor/orders/:id/decline", requireKind("vendor"), async (c) =
     `${claim.deal_title}: ${input.reason}${payout === "refund_due" ? " · refund due through SaveGara" : ""}`, "claim", claim.id);
   // Redeemed points come back when the vendor declines.
   const pointsBack = claim.points_redeemed ?? 0;
-  if (pointsBack > 0) {
-    await run(c.env.DB, "UPDATE users SET points_balance = points_balance + ?, updated_at = ? WHERE id = ?",
-      pointsBack, now, claim.user_id);
-    await run(c.env.DB,
-      `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
-       VALUES (?, ?, ?, 'claim_decline_refund', 'claim', ?, ?)`,
-      newId("pts"), claim.user_id, pointsBack, claim.id, now).catch(() => {});
-  }
+  if (pointsBack > 0)
+    await recordPoints(c.env.DB, claim.user_id, pointsBack, "claim_decline_refund", "claim", claim.id,
+      { actorKind: "vendor", actorId: claim.vendor_id });
   await activity(c.env.DB, "vendor", claim.vendor_id, "claim_declined", "claim", claim.id, `Declined ${claim.deal_title}: ${input.reason}`);
   await emailClaimParties(c, claim.id, "declined",
     `Booking declined: ${claim.deal_title}`,
@@ -2558,7 +2660,7 @@ app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
     count("SELECT COUNT(*) n FROM users WHERE deleted_at IS NULL"),
     count("SELECT COUNT(*) n FROM claims"),
     count("SELECT COUNT(*) n FROM claims WHERE status='redeemed'"),
-    count("SELECT COUNT(*) n FROM support_tickets WHERE status='open'"),
+    count("SELECT COUNT(*) n FROM support_tickets WHERE deleted_at IS NULL AND status='open'"),
   ]);
   const pending = await all<any>(c.env.DB,
     `SELECT id, business_name, email, mobile, category, created_at FROM vendors
@@ -3597,11 +3699,7 @@ function mapDraw(d: any, myEntries?: number) {
   } : null;
 }
 async function awardPoints(db: D1Database, userId: string, points: number, reason: string, entityId: string) {
-  await run(db, "UPDATE users SET points_balance = points_balance + ?, updated_at = ? WHERE id = ?",
-    points, nowIso(), userId);
-  await run(db,
-    `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
-     VALUES (?, ?, ?, ?, 'rewards', ?, ?)`, newId("pts"), userId, points, reason, entityId, nowIso());
+  return recordPoints(db, userId, points, reason, "rewards", entityId);
 }
 
 app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
@@ -3627,8 +3725,20 @@ app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
       draw: row ? mapDraw(row, mine) : null };
   };
   const drops = { weekly: await dropFor("weekly"), monthly: await dropFor("monthly") };
+  const balance = user?.points_balance ?? 0;
+  const ledgerRows = await all<any>(c.env.DB,
+    `SELECT * FROM points_ledger WHERE user_id = ?
+     ORDER BY created_at DESC, rowid DESC LIMIT 50`, userId).catch(() => []);
+  let running = balance;
+  const pointsLedger = ledgerRows.map((r) => {
+    const entry = mapPointsEntry(r, running);
+    running -= r.delta;
+    return entry;
+  });
   return c.json({
-    pointsBalance: user?.points_balance ?? 0,
+    pointsBalance: balance,
+    pointsSummary: await pointsSummary(c.env.DB, userId, balance),
+    pointsLedger,
     scratch: { enabled: cfg.scratchEnabled, playedToday: !!today, today: today ? {
       prizeKind: today.prize_kind, pointsAwarded: today.points_awarded,
       drawEntriesAwarded: today.draw_entries_awarded } : null,
@@ -3908,12 +4018,16 @@ app.post("/api/v1/chat", async (c) => {
   const has = (...words: string[]) => words.some((w) => msg.includes(w));
   const session = c.get("session");
   const userId = session?.kind === "customer" ? session.userId : undefined;
-  const reply = (text: string, deals: any[] = []) =>
-    c.json({ reply: text, deals, quickPrompts: CHAT_QUICK, source: "live-guide" });
+  const reply = (text: string, deals: any[] = [], extra: Record<string, unknown> = {}) =>
+    c.json({ reply: text, deals, quickPrompts: CHAT_QUICK, source: "live-guide",
+      resolved: true, needsHuman: false, ...extra });
   const npr = (p: number) => `NPR ${Math.round(p / 100).toLocaleString("en-IN")}`;
 
-  if (has("talk to a person", "human", "manche", "support", "complaint", "problem", "help me"))
-    return reply("Tap “Talk to a person” below and tell us the problem — it creates a support ticket for Nexus with this chat. For a dishonoured deal, mention your claim code: Purchase Guarantee means token refund or free rebook.");
+  if (has("talk to a person", "human", "manche") &&
+      !has("refund", "refused", "dishonour", "charged", "payment", "code", "login", "otp"))
+    return reply("I can usually solve it here first. Tell me exactly what happened — deal/vendor, claim code if you have one, and what went wrong. If my answer does not solve it, tap “Still need a person” and only then will a ticket be created.",
+      [], { resolved: false, needsHuman: false, intent: "needs_detail",
+        suggestedAction: "describe_issue" });
   if (has("wallet", "my code", "mero code", "claim code", "entitled", "booked")) {
     if (!userId) return reply("Sign in first (Profile tab), then your codes live in Wallet. Grab a deal and the code appears there instantly — show it at the venue.");
     const claims = await all<any>(c.env.DB,
@@ -3949,7 +4063,9 @@ app.post("/api/v1/chat", async (c) => {
   if (has("vendor", "sell", "business", "list my", "join as"))
     return reply("Vendors: open Vendor Portal (/vendor), register, tick the contract sections, and Nexus approves you. Then publish offers with photo, prices, quantity, terms and redemption method. Pay-at-venue deals carry no commission; token/prepay money passes through SaveGara first and is released on redemption — nobody chases commission afterwards.");
   if (has("refund", "guarantee", "dishonour", "cancel", "no-show", "no show"))
-    return reply("Purchase Guarantee: if a vendor dishonours your deal, SaveGara refunds your token or rebooks you free. Cancel rules are on each deal. Talk to a person below with your claim code and Nexus will handle it.");
+    return reply("Purchase Guarantee: if a vendor dishonours your deal, SaveGara refunds your token or rebooks you free. Cancel rules are on each deal. Did that solve it? If not, tap “Still need a person”, add your claim code and what the vendor said — Nexus will handle the genuine case.",
+      [], { resolved: false, needsHuman: true, intent: "guarantee",
+        suggestedAction: "confirm_unresolved" });
   if (has("otp", "verify", "verification", "sms", "code aayena"))
     return reply("Mobile OTP: pay-at-venue deals can be claimed with just your free account. Token/prepay deals need a verified mobile — the SMS provider is not connected yet, so those claims open once it is. We never ask for your password or OTP in chat.");
   if (has("pay", "esewa", "khalti", "fonepay", "payment", "token"))
@@ -3988,20 +4104,98 @@ app.post("/api/v1/chat/escalate", async (c) => {
   const input = await body(c, z.object({
     message: z.string().trim().min(3).max(2000),
     transcript: z.string().max(8000).optional(),
+    attemptedResolution: z.boolean().optional(),
+    stillNeedsHuman: z.boolean().optional(),
+    category: z.enum(SUPPORT_CATEGORIES).optional(),
+    claimCode: z.string().trim().max(80).optional(),
+    contactName: z.string().trim().max(120).optional(),
+    contactPhone: z.string().trim().max(32).optional(),
+    contactEmail: z.string().trim().email().max(160).optional(),
+    contactConsent: z.boolean().optional(),
   }));
   if (isResponse(input)) return input;
   const session = c.get("session");
+  const detail = [input.message,
+    input.claimCode ? `Claim code: ${input.claimCode}` : ""].filter(Boolean).join("\n");
+  const assessment = assessChatEscalation(detail, input.transcript ?? "");
+  if (input.attemptedResolution === false || input.stillNeedsHuman === false)
+    return c.json({ ok: false, error: "resolve_first", ticketCreated: false,
+      assessment, message: "Ask SaveGara first and confirm it did not solve the issue. No ticket was created." }, 422);
+  if (!assessment.ok)
+    return c.json({ ok: false, error: assessment.code, ticketCreated: false,
+      assessment, message: assessment.guidance }, 422);
+
+  // Contact route is required so Nexus can actually reply or phone back.
+  let contactName = input.contactName ?? null;
+  let contactPhone = input.contactPhone?.replace(/[^+0-9]/g, "") || null;
+  let contactEmail = input.contactEmail ?? null;
+  if (session?.kind === "customer" && session.userId) {
+    const u = await first<any>(c.env.DB,
+      "SELECT name,mobile,email FROM users WHERE id=?", session.userId).catch(() => null);
+    contactName ??= u?.name ?? null; contactPhone ??= u?.mobile ?? null;
+    contactEmail ??= u?.email ?? null;
+  }
+  if (session?.kind === "vendor" && session.vendorId) {
+    const v = await first<any>(c.env.DB,
+      "SELECT business_name,owner_name,mobile,email FROM vendors WHERE id=?",
+      session.vendorId).catch(() => null);
+    contactName ??= v?.owner_name ?? v?.business_name ?? null;
+    contactPhone ??= v?.mobile ?? null; contactEmail ??= v?.email ?? null;
+  }
+  if (!session && !contactPhone && !contactEmail)
+    return c.json({ ok: false, error: "contact_required", ticketCreated: false,
+      message: "Add a phone number or email so Nexus can reply. No ticket was created yet." }, 422);
+  if (contactPhone && !/^\+?[0-9]{7,15}$/.test(contactPhone))
+    return c.json({ ok: false, error: "validation", ticketCreated: false,
+      message: "Check the phone number — Nexus needs a real number to call back." }, 422);
+
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const ownerWhere = session?.kind === "customer" && session.userId
+    ? { sql: "user_id=?", value: session.userId }
+    : session?.kind === "vendor" && session.vendorId
+      ? { sql: "vendor_id=?", value: session.vendorId }
+      : contactPhone ? { sql: "contact_phone=?", value: contactPhone }
+        : { sql: "contact_email=?", value: contactEmail };
+  const recent = await all<any>(c.env.DB,
+    `SELECT id,subject,body,status,created_at FROM support_tickets
+     WHERE deleted_at IS NULL AND source='chatbot' AND ${ownerWhere.sql}
+       AND created_at>=? ORDER BY created_at DESC LIMIT 10`,
+    ownerWhere.value, since).catch(() => []);
+  const normalized = normalizedTicketText(detail);
+  const duplicate = recent.find((t) =>
+    ["open", "in_progress"].includes(t.status) &&
+    normalizedTicketText(`${t.subject} ${t.body ?? ""}`).includes(normalized.slice(0, 120)));
+  if (duplicate)
+    return c.json({ ok: true, ticketCreated: false, duplicate: true,
+      ticketId: duplicate.id, assessment,
+      message: "This is already with Nexus — no duplicate ticket created. We will reply in-app or contact you on the number/email provided." });
+  const openRecent = recent.filter((t) => ["open", "in_progress"].includes(t.status));
+  if (openRecent.length >= 3)
+    return c.json({ ok: false, error: "ticket_rate_limit", ticketCreated: false,
+      assessment, openTicketIds: openRecent.map((t) => t.id),
+      message: "You already have 3 open Ask SaveGara tickets from the last 24 hours, so no new ticket was created. Nexus will work those first; add the new detail when they reply or phone you." }, 429);
+
+  let claimId: string | null = null;
+  if (input.claimCode && session?.kind === "customer") {
+    const claim = await first<any>(c.env.DB,
+      "SELECT id FROM claims WHERE claim_code=? AND user_id=?",
+      input.claimCode, session.userId).catch(() => null);
+    claimId = claim?.id ?? null;
+  }
   const created = await createSupportTicket(c.env.DB, {
     userId: session?.kind === "customer" ? session.userId : null,
     vendorId: session?.kind === "vendor" ? session.vendorId : null,
-    source: "chatbot", subject: input.message.slice(0, 120), body: input.message,
-    transcript: input.transcript ?? null });
+    claimId, source: "chatbot", subject: input.message.slice(0, 120), body: detail,
+    transcript: input.transcript ?? null, category: input.category,
+    contactName, contactPhone, contactEmail,
+    spamScore: assessment.score, spamFlags: assessment.flags });
   const id = created.id;
-  await notify(c.env.DB, "nexus", "nexus", "support_ticket", "New support ticket (Ask SaveGara)",
+  await notify(c.env.DB, "nexus", "nexus", "support_ticket", "New genuine support ticket (Ask SaveGara)",
     input.message.slice(0, 200), "support_ticket", id);
-  await activity(c.env.DB, "customer", session?.userId ?? null, "support_escalated", "support_ticket", id, "Chatbot escalation");
-  return c.json({ ok: true, ticketId: id,
-    message: "Ticket created for Nexus with this chat attached. We reply in-app; include your claim code if it is about a deal." }, 201);
+  await activity(c.env.DB, "customer", session?.userId ?? null, "support_escalated", "support_ticket", id, "Chatbot escalation after self-service attempt");
+  return c.json({ ok: true, ticketCreated: true, duplicate: false, ticketId: id,
+    assessment, assignedName: created.assignedName, dueAt: created.dueAt,
+    message: `Ticket created for Nexus${created.assignedName ? ` and assigned to ${created.assignedName}` : ""}. We reply in-app${contactPhone ? ` or phone ${contactPhone}` : contactEmail ? ` or email ${contactEmail}` : ""}.` }, 201);
 });
 
 
@@ -4025,11 +4219,39 @@ app.post("/api/v1/support/tickets", async (c) => {
       input.claimId, session.userId ?? "", session.vendorId ?? "");
     if (!claim) return c.json({ error: "not_found", message: "Claim not found for your account" }, 404);
   }
+  const assessment = assessChatEscalation(`${input.subject}. ${input.body}`);
+  if (!assessment.ok)
+    return c.json({ ok: false, error: assessment.code, ticketCreated: false,
+      assessment, message: assessment.guidance }, 422);
+  const ownerSql = session.kind === "customer" ? "user_id=?" : "vendor_id=?";
+  const ownerId = session.kind === "customer" ? session.userId : session.vendorId;
+  const recent = await all<any>(c.env.DB,
+    `SELECT id,subject,body,status FROM support_tickets
+     WHERE deleted_at IS NULL AND ${ownerSql} AND created_at>=?
+     ORDER BY created_at DESC LIMIT 10`, ownerId,
+    new Date(Date.now() - 24 * 3600_000).toISOString()).catch(() => []);
+  const normalized = normalizedTicketText(`${input.subject} ${input.body}`);
+  const duplicate = recent.find((t) => ["open", "in_progress"].includes(t.status) &&
+    normalizedTicketText(`${t.subject} ${t.body ?? ""}`).includes(normalized.slice(0, 120)));
+  if (duplicate)
+    return c.json({ ok: true, ticketCreated: false, duplicate: true,
+      ticket: { id: duplicate.id },
+      message: "This is already with Nexus — no duplicate ticket created." });
+  if (recent.filter((t) => ["open", "in_progress"].includes(t.status)).length >= 5)
+    return c.json({ ok: false, error: "ticket_rate_limit", ticketCreated: false,
+      message: "You already have 5 open support tickets from the last 24 hours. Nexus will work those first." }, 429);
+  const contact = session.kind === "customer"
+    ? await first<any>(c.env.DB, "SELECT name,mobile,email FROM users WHERE id=?", session.userId).catch(() => null)
+    : await first<any>(c.env.DB,
+        "SELECT owner_name AS name,mobile,email FROM vendors WHERE id=?", session.vendorId).catch(() => null);
   const created = await createSupportTicket(c.env.DB, {
     userId: session.kind === "customer" ? session.userId : null,
     vendorId: session.kind === "vendor" ? session.vendorId : null,
     claimId: claim?.id ?? null, source: "in_app", subject: input.subject,
-    body: input.body, category: input.category });
+    body: input.body, category: input.category,
+    contactName: contact?.name ?? null, contactPhone: contact?.mobile ?? null,
+    contactEmail: contact?.email ?? null,
+    spamScore: assessment.score, spamFlags: assessment.flags });
   const company = publicCompanyProfile(await companyProfile(c.env.DB));
   await notify(c.env.DB, "nexus", "nexus", "support_ticket", "New support ticket",
     `${created.category} / ${created.priority}: ${input.subject}`, "support_ticket", created.id);
@@ -4045,7 +4267,8 @@ app.get("/api/v1/support/tickets", async (c) => {
   const rows = await all<any>(c.env.DB,
     `SELECT t.*, n.name AS assigned_name FROM support_tickets t
      LEFT JOIN nexus_users n ON n.id=t.assigned_to
-     WHERE (t.user_id=? OR t.vendor_id=?) ORDER BY t.updated_at DESC LIMIT 50`,
+     WHERE t.deleted_at IS NULL AND (t.user_id=? OR t.vendor_id=?)
+     ORDER BY t.updated_at DESC LIMIT 50`,
     session.userId ?? "", session.vendorId ?? "");
   const messages = rows.length ? await all<any>(c.env.DB,
     `SELECT m.ticket_id,m.body,m.created_at,n.name author_name
@@ -4426,6 +4649,10 @@ app.get("/api/v1/nexus/customers", requireKind("nexus"), async (c) => {
             (SELECT COUNT(*) FROM claims cl WHERE cl.user_id=u.id) claims,
             (SELECT COUNT(*) FROM claims cl WHERE cl.user_id=u.id AND cl.status='redeemed') redeemed,
             (SELECT MAX(cl.created_at) FROM claims cl WHERE cl.user_id=u.id) last_claim_at,
+            (SELECT COALESCE(SUM(delta),0) FROM points_ledger pl WHERE pl.user_id=u.id
+              AND pl.delta>0 AND pl.reason NOT LIKE '%refund%') points_earned,
+            (SELECT COALESCE(SUM(-delta),0) FROM points_ledger pl WHERE pl.user_id=u.id
+              AND pl.delta<0) points_redeemed,
             (SELECT status FROM plus_subscriptions p WHERE p.user_id=u.id ORDER BY p.created_at DESC LIMIT 1) plus_status,
             (SELECT expires_at FROM plus_subscriptions p WHERE p.user_id=u.id AND p.status='active'
               ORDER BY p.expires_at DESC LIMIT 1) plus_expires_at
@@ -4440,6 +4667,10 @@ app.get("/api/v1/nexus/customers", requireKind("nexus"), async (c) => {
       AND (expires_at IS NULL OR expires_at>?)) plus_active,
     (SELECT COUNT(*) FROM plus_subscriptions WHERE status='pending_payment') plus_pending,
     (SELECT COUNT(DISTINCT user_id) FROM claims WHERE created_at>=?) active30,
+    (SELECT COALESCE(SUM(points_balance),0) FROM users WHERE deleted_at IS NULL) points_outstanding,
+    (SELECT COALESCE(SUM(delta),0) FROM points_ledger WHERE delta>0
+      AND reason NOT LIKE '%refund%') points_issued,
+    (SELECT COALESCE(SUM(-delta),0) FROM points_ledger WHERE delta<0) points_redeemed_total,
     (SELECT COUNT(*) FROM users u WHERE u.deleted_at IS NULL AND u.points_balance>=500
       AND NOT EXISTS (SELECT 1 FROM claims cl WHERE cl.user_id=u.id AND cl.created_at>=?)) dormant_points`,
     nowIso(), new Date(Date.now() - 30 * 86400000).toISOString(),
@@ -4451,6 +4682,7 @@ app.get("/api/v1/nexus/customers", requireKind("nexus"), async (c) => {
     customers: rows.map((u) => ({ id: u.id, name: u.name, mobile: u.mobile, email: u.email,
       mobileVerified: !!u.mobile_verified_at, pointsBalance: u.points_balance, status: u.status,
       noShowCount: u.no_show_count, claims: u.claims, redeemed: u.redeemed,
+      pointsEarned: u.points_earned ?? 0, pointsRedeemed: u.points_redeemed ?? 0,
       lastClaimAt: u.last_claim_at, plusStatus: u.plus_status, plusExpiresAt: u.plus_expires_at,
       createdAt: u.created_at, segment: u.segment })),
     total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)),
@@ -4458,6 +4690,11 @@ app.get("/api/v1/nexus/customers", requireKind("nexus"), async (c) => {
       repeatNoShow: summary.repeat_no_show, plusActive: summary.plus_active,
       plusPending: summary.plus_pending, active30: summary.active30,
       dormantPoints: summary.dormant_points,
+      pointsOutstanding: summary.points_outstanding ?? 0,
+      pointsIssued: summary.points_issued ?? 0,
+      pointsRedeemed: summary.points_redeemed_total ?? 0,
+      pointsLiabilityPaisa: Math.floor((summary.points_outstanding ?? 0) /
+        POINTS_RULES.pointsPer10Npr) * POINTS_RULES.paisaPer100Points,
       segments: Object.fromEntries(segments.map((r: any) => [r.segment, r.n])) },
     automation: [
       "Segments are calculated from claims/Plus — nobody maintains them by hand.",
@@ -4466,6 +4703,57 @@ app.get("/api/v1/nexus/customers", requireKind("nexus"), async (c) => {
     ] });
 });
 
+/** Per-customer points audit: balance, lifetime earned/redeemed/returned and
+ *  a filtered, paginated ledger. Nexus never loads every customer's journal. */
+app.get("/api/v1/nexus/customers/:id/points", requireKind("nexus"), async (c) => {
+  const user = await first<any>(c.env.DB,
+    `SELECT id,name,mobile,email,points_balance,status,created_at
+     FROM users WHERE id=? AND deleted_at IS NULL`, c.req.param("id"));
+  if (!user) return c.json({ error: "not_found", message: "Customer not found" }, 404);
+  const q = c.req.query();
+  const page = Math.max(1, parseInt(q.page ?? "1") || 1);
+  const pageSize = Math.min(100, Math.max(10, parseInt(q.pageSize ?? "25") || 25));
+  const where = ["user_id=?"], params: any[] = [user.id];
+  if (q.type === "earned") where.push("delta>0 AND reason NOT LIKE '%refund%'");
+  if (q.type === "redeemed") where.push("delta<0");
+  if (q.type === "returned") where.push("delta>0 AND reason LIKE '%refund%'");
+  if (q.reason) { where.push("reason=?"); params.push(q.reason); }
+  if (q.from) { where.push("created_at>=?"); params.push(q.from); }
+  if (q.to) { where.push("created_at<=?"); params.push(q.to); }
+  if (q.q?.trim()) { where.push("(reason LIKE ? OR note LIKE ? OR entity_id LIKE ?)");
+    const like = `%${q.q.trim()}%`; params.push(like, like, like); }
+  const whereSql = where.join(" AND ");
+  const total = (await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM points_ledger WHERE ${whereSql}`, ...params))?.n ?? 0;
+  const rows = await all<any>(c.env.DB,
+    `SELECT * FROM points_ledger WHERE ${whereSql}
+     ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+    ...params, pageSize, (page - 1) * pageSize);
+  // For older rows without balance_after, derive the running balance only on
+  // the unfiltered first page; filtered pages show stored values or null.
+  let running: number | null = page === 1 && !q.type && !q.reason && !q.q
+    ? user.points_balance : null;
+  const ledger = rows.map((r) => {
+    const entry = mapPointsEntry(r, running ?? undefined);
+    if (running != null) running -= r.delta;
+    return entry;
+  });
+  const byReason = await all<any>(c.env.DB,
+    `SELECT reason, COUNT(*) entries, COALESCE(SUM(delta),0) net,
+            COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) credited,
+            COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) debited
+     FROM points_ledger WHERE user_id=? GROUP BY reason ORDER BY entries DESC`, user.id)
+    .catch(() => []);
+  return c.json({
+    customer: { id: user.id, name: user.name, mobile: user.mobile, email: user.email,
+      status: user.status, createdAt: user.created_at },
+    summary: await pointsSummary(c.env.DB, user.id, user.points_balance ?? 0),
+    byReason: byReason.map((r) => ({ reason: r.reason,
+      label: POINTS_REASON_LABELS[r.reason] ?? r.reason, entries: r.entries,
+      net: r.net, credited: r.credited, debited: r.debited })),
+    ledger, total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)),
+  });
+});
 app.post("/api/v1/nexus/customers/:id/status", requireKind("nexus"), async (c) => {
   const input = await body(c, z.object({ status: z.enum(["active", "blocked"]), reason: z.string().trim().min(3).max(300) }));
   if (isResponse(input)) return input;
@@ -4660,7 +4948,7 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
   const page = Math.max(1, parseInt(q.page ?? "1") || 1);
   const pageSize = Math.min(100, Math.max(10, parseInt(q.pageSize ?? "25") || 25));
   const view = q.view ?? "action"; // action|mine|unassigned|overdue|all|closed
-  const where: string[] = [], params: any[] = [];
+  const where: string[] = ["t.deleted_at IS NULL"], params: any[] = [];
   if (view === "action") where.push("t.status IN ('open','in_progress')");
   if (view === "closed") where.push("t.status IN ('resolved','closed')");
   if (view === "mine") { where.push("t.assigned_to=? AND t.status IN ('open','in_progress')"); params.push(me); }
@@ -4683,6 +4971,7 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
   const tickets = await all<any>(c.env.DB,
     `SELECT t.*, u.name AS customer_name, u.email AS customer_email, u.mobile AS customer_mobile,
             v.business_name AS vendor_name, v.email AS vendor_email,
+            v.mobile AS vendor_mobile, v.owner_name AS vendor_owner_name,
             n.name AS assigned_name, cl.claim_code
      FROM support_tickets t LEFT JOIN users u ON u.id=t.user_id
      LEFT JOIN vendors v ON v.id=t.vendor_id
@@ -4736,14 +5025,14 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
      WHERE r.status=? ORDER BY r.created_at ASC LIMIT 50`, q.reportStatus ?? "open").catch(() => []);
   const team = await all<any>(c.env.DB,
     `SELECT n.id,n.name,n.email,n.role,n.status,
-       (SELECT COUNT(*) FROM support_tickets t WHERE t.assigned_to=n.id AND t.status IN ('open','in_progress')) open_tickets,
+       (SELECT COUNT(*) FROM support_tickets t WHERE t.deleted_at IS NULL AND t.assigned_to=n.id AND t.status IN ('open','in_progress')) open_tickets,
        (SELECT COUNT(*) FROM guarantee_cases g WHERE g.assigned_to=n.id AND g.status='open') open_guarantees
      FROM nexus_users n WHERE n.status='active' ORDER BY n.role,n.name`);
   const counts = await first<any>(c.env.DB, `SELECT
-    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress')) open_tickets,
-    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress') AND assigned_to=?) mine,
-    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress') AND assigned_to IS NULL) unassigned,
-    (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','in_progress') AND due_at<?) overdue,
+    (SELECT COUNT(*) FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open','in_progress')) open_tickets,
+    (SELECT COUNT(*) FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open','in_progress') AND assigned_to=?) mine,
+    (SELECT COUNT(*) FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open','in_progress') AND assigned_to IS NULL) unassigned,
+    (SELECT COUNT(*) FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open','in_progress') AND due_at<?) overdue,
     (SELECT COUNT(*) FROM guarantee_cases WHERE status='open') guarantees,
     (SELECT COUNT(*) FROM community_deals WHERE status='pending') community,
     (SELECT COUNT(*) FROM reviews WHERE status='reported') reported_reviews,
@@ -4758,6 +5047,10 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
       firstResponseAt: t.first_response_at, resolvedAt: t.resolved_at,
       resolution: t.resolution, customerName: t.customer_name, customerEmail: t.customer_email,
       customerMobile: t.customer_mobile, vendorName: t.vendor_name, vendorEmail: t.vendor_email,
+      vendorMobile: t.vendor_mobile, vendorOwnerName: t.vendor_owner_name,
+      contactName: t.contact_name, contactPhone: t.contact_phone,
+      contactEmail: t.contact_email, spamScore: t.spam_score ?? 0,
+      spamFlags: (() => { try { return JSON.parse(t.spam_flags_json ?? "[]"); } catch { return []; } })(),
       userId: t.user_id, vendorId: t.vendor_id, claimId: t.claim_id, claimCode: t.claim_code,
       messages: byTicket.get(t.id) ?? [], createdAt: t.created_at, updatedAt: t.updated_at })),
     total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)),
@@ -4784,7 +5077,7 @@ app.get("/api/v1/nexus/support", requireKind("nexus"), async (c) => {
       reason: r.reason, status: r.status, assignedTo: r.assigned_to,
       assignedName: r.assigned_name, createdAt: r.created_at })),
     workflow: {
-      tickets: "Auto-triaged + assigned to least-loaded support admin. Reply publicly, note internally, resolve with a resolution; customer/vendor is notified in-app (email when configured).",
+      tickets: "Ask SaveGara solves first; only genuine detailed issues become tickets (duplicates/rate limits blocked). Reply in-app, phone/WhatsApp the contact, note internally, resolve — or one-click Resolve + delete for spam/duplicates/solved noise.",
       guarantee: "Vendor dishonoured a valid claim: check claim/payment/vendor response, then refund (Money queue), rebook, points, or reject with evidence note.",
       community: "Customer-spotted deal: verify vendor/price/area before approving; approval awards scout 25 points once. Reject with reason.",
       reports: "Reported review/deal: hide/restore review or resolve/dismiss deal report; 3 open deal reports auto-pause the deal.",
@@ -4802,7 +5095,8 @@ app.patch("/api/v1/nexus/support/:id", requireKind("nexus"), async (c) => {
     resolution: z.string().trim().min(3).max(1000).optional(),
   }));
   if (isResponse(input)) return input;
-  const t = await first<any>(c.env.DB, "SELECT * FROM support_tickets WHERE id=?", c.req.param("id"));
+  const t = await first<any>(c.env.DB,
+    "SELECT * FROM support_tickets WHERE id=? AND deleted_at IS NULL", c.req.param("id"));
   if (!t) return c.json({ error: "not_found" }, 404);
   if (input.assignedTo) {
     const assignee = await first(c.env.DB,
@@ -4862,6 +5156,53 @@ Phone/WhatsApp: ${company.supportPhone}` : ""}`,
     { status, assignedTo: input.assignedTo, priority: input.priority, category: input.category });
   return c.json({ ok: true, status });
 });
+/** One-click queue cleanup: resolve + soft-delete. The ticket leaves every
+ *  queue/count immediately; an audit row remains so deletion is accountable. */
+async function resolveDeleteTicket(c: any, id: string, reason: string) {
+  const t = await first<any>(c.env.DB,
+    "SELECT * FROM support_tickets WHERE id=? AND deleted_at IS NULL", id);
+  if (!t) return null;
+  const now = nowIso(), actor = c.get("session")!.nexusUserId!;
+  const resolution = t.resolution || reason;
+  await run(c.env.DB, `UPDATE support_tickets SET status='resolved', resolution=?,
+      resolved_at=COALESCE(resolved_at,?), closed_at=COALESCE(closed_at,?),
+      deleted_at=?, deleted_by=?, delete_reason=?, updated_at=? WHERE id=?`,
+    resolution, now, now, now, actor, reason, now, id);
+  await run(c.env.DB, `INSERT INTO support_ticket_messages
+    (id,ticket_id,author_kind,author_id,visibility,body,created_at)
+    VALUES (?,?, 'nexus', ?, 'internal', ?, ?)`, newId("stm"), id, actor,
+    `Resolved + deleted from queue: ${reason}`, now).catch(() => {});
+  if (t.user_id) await notify(c.env.DB, "customer", t.user_id, "support_reply",
+    "SaveGara support resolved", resolution, "support_ticket", id);
+  if (t.vendor_id) await notify(c.env.DB, "vendor", t.vendor_id, "support_reply",
+    "SaveGara support resolved", resolution, "support_ticket", id);
+  await audit(c.env.DB, actor, "support_resolved_deleted", "support_ticket", id,
+    t.vendor_id, reason, { previousStatus: t.status, source: t.source,
+      spamScore: t.spam_score ?? 0 });
+  return { id, status: "resolved", deleted: true };
+}
+app.post("/api/v1/nexus/support/:id/resolve-delete", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    reason: z.string().trim().min(3).max(500).optional() }));
+  if (isResponse(input)) return input;
+  const done = await resolveDeleteTicket(c, c.req.param("id")!,
+    input.reason ?? "Resolved by Nexus and removed from the support queue.");
+  if (!done) return c.json({ error: "not_found", message: "Ticket not found or already deleted" }, 404);
+  return c.json({ ok: true, ...done,
+    message: "Resolved + deleted from queue ✓" });
+});
+app.post("/api/v1/nexus/support/resolve-delete-bulk", requireKind("nexus"), async (c) => {
+  const input = await body(c, z.object({
+    ids: z.array(z.string().trim().min(1).max(80)).min(1).max(100),
+    reason: z.string().trim().min(3).max(500).optional() }));
+  if (isResponse(input)) return input;
+  let deleted = 0;
+  for (const id of [...new Set(input.ids)])
+    if (await resolveDeleteTicket(c, id,
+      input.reason ?? "Resolved by Nexus and removed from the support queue.")) deleted++;
+  return c.json({ ok: true, deleted,
+    message: `${deleted} ticket${deleted === 1 ? "" : "s"} resolved + deleted ✓` });
+});
 app.post("/api/v1/nexus/guarantee/:id/resolve", requireKind("nexus"), async (c) => {
   const input = await body(c, z.object({ resolution: z.enum(["refund", "rebook", "points_credit", "rejected"]),
     points: z.number().int().min(0).max(10000).optional(),
@@ -4880,9 +5221,9 @@ app.post("/api/v1/nexus/guarantee/:id/resolve", requireKind("nexus"), async (c) 
     input.assignedTo === undefined ? g.assigned_to : input.assignedTo,
     input.priority ?? g.priority, input.vendorResponse ?? g.vendor_response, now, g.id);
   if (input.resolution === "points_credit" && (input.points ?? 0) > 0) {
-    await run(c.env.DB, "UPDATE users SET points_balance=points_balance+? WHERE id=?", input.points, g.user_id);
-    await run(c.env.DB, `INSERT INTO points_ledger (id,user_id,delta,reason,entity_kind,entity_id,created_at)
-      VALUES (?, ?, ?, 'guarantee', 'guarantee_case', ?, ?)`, newId("pts"), g.user_id, input.points, g.id, now);
+    await recordPoints(c.env.DB, g.user_id, input.points ?? 0, "guarantee", "guarantee_case", g.id,
+      { note: input.note ?? null, actorKind: "nexus",
+        actorId: c.get("session")!.nexusUserId });
   }
   if (input.resolution === "refund")
     await run(c.env.DB, "UPDATE claims SET payout_status='refund_due', status='disputed', updated_at=? WHERE id=?", now, g.claim_id);
@@ -4946,9 +5287,8 @@ app.post("/api/v1/nexus/community/:id/moderate", requireKind("nexus"), async (c)
     input.assignedTo === undefined ? row.assigned_to : input.assignedTo,
     actor, input.reason ?? null, now, now, row.id);
   if (input.approve) {
-    await run(c.env.DB, "UPDATE users SET points_balance=points_balance+25 WHERE id=?", row.user_id);
-    await run(c.env.DB, `INSERT INTO points_ledger (id,user_id,delta,reason,entity_kind,entity_id,created_at)
-      VALUES (?, ?, 25, 'community_scout', 'community_deal', ?, ?)`, newId("pts"), row.user_id, row.id, now);
+    await recordPoints(c.env.DB, row.user_id, 25, "community_scout", "community_deal", row.id,
+      { actorKind: "nexus", actorId: actor });
   }
   await audit(c.env.DB, actor, input.approve ? "community_approved" : "community_rejected",
     "community_deal", row.id, null, input.reason ?? row.title);
@@ -6043,11 +6383,9 @@ app.post("/api/v1/claims/:id/cancel", requireKind("customer"), async (c) => {
     await run(c.env.DB, "UPDATE deal_slots SET booked=MAX(0, booked-?) WHERE id=?",
       claim.party_size, claim.slot_id);
   if ((claim.points_redeemed ?? 0) > 0) {
-    await run(c.env.DB, "UPDATE users SET points_balance=points_balance+? WHERE id=?",
-      claim.points_redeemed, claim.user_id);
-    await run(c.env.DB, `INSERT INTO points_ledger (id, user_id, delta, reason, entity_kind, entity_id, created_at)
-      VALUES (?, ?, ?, 'claim_cancelled_refund', 'claim', ?, ?)`,
-      newId("pts"), claim.user_id, claim.points_redeemed, claim.id, now);
+    await recordPoints(c.env.DB, claim.user_id, claim.points_redeemed,
+      "claim_cancelled_refund", "claim", claim.id,
+      { actorKind: "customer", actorId: claim.user_id });
   }
   await bookingEvent(c.env.DB, claim.id, "customer", claim.user_id, "cancelled",
     bookingStage(claim), "cancelled", input.reason ?? "Customer cancelled");
