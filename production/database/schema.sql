@@ -101,6 +101,7 @@ CREATE TABLE vendor_branches (
   updated_at  TEXT NOT NULL
 );
 CREATE INDEX idx_branches_vendor ON vendor_branches(vendor_id);
+CREATE INDEX idx_branches_area ON vendor_branches(area, city);
 
 CREATE TABLE vendor_staff (
   id            TEXT PRIMARY KEY,
@@ -222,6 +223,8 @@ CREATE TABLE deals (
 );
 CREATE INDEX idx_deals_vendor ON deals(vendor_id, status);
 CREATE INDEX idx_deals_live ON deals(status, expires_at);
+CREATE INDEX idx_deals_live_price ON deals(status, deal_price_paisa);
+CREATE INDEX idx_deals_live_discount ON deals(status, normal_price_paisa, deal_price_paisa);
 
 CREATE TABLE deal_slots (
   id          TEXT PRIMARY KEY,
@@ -238,6 +241,7 @@ CREATE TABLE deal_slots (
   UNIQUE (deal_id, branch_id, slot_date, starts_at)
 );
 CREATE INDEX idx_slots_deal ON deal_slots(deal_id, slot_date);
+CREATE INDEX idx_slots_date_time ON deal_slots(slot_date, starts_at);
 
 -- --------------------------------------------------------------- claims
 CREATE TABLE claims (
