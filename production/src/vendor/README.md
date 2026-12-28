@@ -8,8 +8,8 @@ Modules to rebuild from the prototype, in order:
 1. Join/Login — business info, documents, hours, payout, contract
    acceptance (7 sections, signer name, recorded acceptance),
    approval-status tracking
-2. Today — bookings by slot, important sales/refund notifications kept,
-   informational notices dismissible and auto-removed after 7 days, accept/decline,
+2. Today — bookings by slot, notifications inbox/archive (seen 24h,
+   unseen info 72h, unseen important 7d; restore anytime), accept/decline,
    redeem by claim code/QR, customer messaging (numbers private)
 3. Offers — full editor (title/category/photos/video, normal/deal/
    peak/off-peak/member prices, quantity, expiry, slots/capacity,

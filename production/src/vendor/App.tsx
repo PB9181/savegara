@@ -214,7 +214,8 @@ function Bookings() {
   const [total, setTotal] = useState(0);
   const [ordersError, setOrdersError] = useState("");
   const [loading, setLoading] = useState(true);
-  const notes = useLoad<{ notifications: Notification[]; unread: number; importantUnread?: number; infoUnread?: number }>("/notifications");
+  const [notesView, setNotesView] = useState<"inbox" | "archived">("inbox");
+  const notes = useLoad<{ notifications: Notification[]; unread: number; importantUnread?: number; infoUnread?: number; archivedCount?: number; archiveRule?: string }>(`/notifications?view=${notesView}`);
   const [noteError, setNoteError] = useState("");
   const [code, setCode] = useState(""); const [msg, setMsg] = useState(""); const [error, setError] = useState("");
   const [scanMode, setScanMode] = useState<"redeem" | "check-in">("redeem");
@@ -397,23 +398,49 @@ function Bookings() {
       const importantUnread = notes.data?.importantUnread ?? important.filter((n) => !n.read).length;
       return <details className="pt-card pt-notifications" open={importantUnread > 0}>
         <summary><span>Notifications{importantUnread ? ` (${importantUnread} important unread)` : ""}</span>
-          <span className="pt-muted">Sales & refunds stay here</span></summary>
+          <span className="pt-muted">Seen archives after 24h</span></summary>
         <div className="pt-notifications-body">
+          <p className="pt-muted">{notes.data?.archiveRule ??
+            "Seen → archived after 24 hours. Unseen info → 72 hours. Unseen important → 7 days."}
+            {" "}Bookings, sales and refunds themselves stay in Bookings/Sales.</p>
+          <div className="pt-flex pt-subtabs">
+            <button type="button" className={`pt-tab ${notesView === "inbox" ? "active" : ""}`}
+              onClick={() => setNotesView("inbox")}>Inbox</button>
+            <button type="button" className={`pt-tab ${notesView === "archived" ? "active" : ""}`}
+              onClick={() => setNotesView("archived")}>Archived ({notes.data?.archivedCount ?? 0})</button>
+            {notesView === "inbox" && <button type="button" className="pt-btn-ghost"
+              onClick={async () => { await post("/notifications/archive-seen", {}).catch(() => {}); notes.reload(); }}>
+              Archive seen now</button>}
+          </div>
           {noteError && <p className="pt-error" role="alert">{noteError}</p>}
           {important.length ? <div className="pt-list">{important.slice(0,20).map((n) => (
             <article className={`pt-note important${n.read ? "" : " unread"}`} key={n.id}>
               <span className="pt-note-icon" aria-hidden="true">{n.kind.includes("payout") || n.kind.includes("refund") ? "💰" : n.kind.includes("message") ? "💬" : "🛎️"}</span>
-              <div><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></div>
+              <div><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}
+                {n.archivedAt ? ` · archived ${when(n.archivedAt)}` : n.autoArchiveAt ? ` · archives ${when(n.autoArchiveAt)}` : ""}</p></div>
+              <button type="button" className="pt-note-dismiss"
+                aria-label={`${notesView === "archived" ? "Restore" : "Archive"}: ${n.title}`}
+                title={notesView === "archived" ? "Restore" : "Archive"}
+                onClick={async () => {
+                  await post(`/notifications/${n.id}/${notesView === "archived" ? "restore" : "dismiss"}`, {})
+                    .catch(() => {}); notes.reload();
+                }}>{notesView === "archived" ? "↩" : "×"}</button>
             </article>))}
-          </div> : <p className="pt-empty">No sales, refund or booking notifications yet.</p>}
+          </div> : <p className="pt-empty">{notesView === "archived" ? "Nothing archived yet." : "No important notifications."}</p>}
           {!!info.length && <div className="pt-note-info">
-            <p className="pt-note-info-head">Information <span>auto-removed after 7 days</span></p>
+            <p className="pt-note-info-head">Information <span>unseen archives after 72 hours</span></p>
             <div className="pt-list">{info.slice(0,20).map((n) => (
               <article className="pt-note info" key={n.id}>
                 <span className="pt-note-icon" aria-hidden="true">ℹ️</span>
                 <div><strong>{n.title}</strong><p className="pt-muted">{n.body} · {when(n.createdAt)}</p></div>
-                <button type="button" className="pt-note-dismiss" aria-label={`Dismiss: ${n.title}`}
-                  title="Dismiss" onClick={() => dismissNote(n.id)}>×</button>
+                <button type="button" className="pt-note-dismiss"
+                  aria-label={`${notesView === "archived" ? "Restore" : "Archive"}: ${n.title}`}
+                  title={notesView === "archived" ? "Restore" : "Archive"}
+                  onClick={async () => {
+                    if (notesView === "archived") {
+                      await post(`/notifications/${n.id}/restore`, {}).catch(() => {}); notes.reload();
+                    } else dismissNote(n.id);
+                  }}>{notesView === "archived" ? "↩" : "×"}</button>
               </article>))}
             </div>
           </div>}
