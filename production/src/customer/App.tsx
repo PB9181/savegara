@@ -49,8 +49,9 @@ import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsA
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
 import { osmEmbedUrl } from "../shared/location-input";
-import { getSpeechRecognitionCtor, speakText, speechRecognitionSupported,
-  speechSynthesisSupported, stopSpeaking, type SpeechRecognitionLike } from "./voice";
+import { getSpeechRecognitionCtor, pickTranscript, recognitionLangFor, speakText,
+  speechRecognitionSupported, speechSynthesisSupported, stopSpeaking,
+  type SpeechRecognitionLike, type VoiceLanguageMode } from "./voice";
 
 type Tab = "home" | "deals" | "categories" | "rewards" | "wallet" | "profile";
 
@@ -1016,7 +1017,9 @@ export default function App() {
         />
       )}
 
-      {!comingSoonGate && !selected && <AskSaveGara onOpenDeal={(d) => void openDeal(d as Deal)} />}
+      {!comingSoonGate && !selected && <AskSaveGara user={user} company={site?.company}
+        onSignIn={() => setTab("profile")}
+        onOpenDeal={(d) => void openDeal(d as Deal)} />}
 
       <nav className="sg-bottom-nav" aria-label="Main">
         {(
@@ -2003,27 +2006,59 @@ function Rewards({ user, onNeedAuth }: { user: Customer | null; onNeedAuth: () =
 
 interface ChatMsg { from: "user" | "bot"; text: string; deals?: ChatDeal[] }
 
-function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
+function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
+  user: Customer | null;
+  company?: SiteStatus["company"];
+  onSignIn: () => void;
+  onOpenDeal: (d: ChatDeal) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [msgs, setMsgs] = useState<ChatMsg[]>([
-    { from: "bot", text: "Namaste! Ask me about live deals, claiming, Plus, points or Scratch & Win. I solve here first — a person/ticket is only for genuine unresolved issues." },
+    { from: "bot", text: "Namaste! Ask me about live deals, claiming, Plus, points or Scratch & Win — type, or tap 🎤 and speak Nepali or English." },
   ]);
   const [quick, setQuick] = useState<string[]>(["Cheapest deals", "Sasto deal chha?", "How do I claim?", "SaveGara Plus kati?"]);
   const [lastIssue, setLastIssue] = useState("");
-  const [awaitingSolved, setAwaitingSolved] = useState(false);
-  const [showEscalation, setShowEscalation] = useState(false);
+  // Only shown when Ask genuinely cannot solve it: email / call / ticket.
+  const [needsHelp, setNeedsHelp] = useState(false);
   const [claimCode, setClaimCode] = useState("");
-  const [contactPhone, setContactPhone] = useState("");
-  const [contactEmail, setContactEmail] = useState("");
   const [voiceOn, setVoiceOn] = useState(false);
-  const [voiceLang, setVoiceLang] = useState("en-NP");
+  const [voiceLang, setVoiceLang] = useState<VoiceLanguageMode>("auto");
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
+  const [showLatest, setShowLatest] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceFallbackUsed = useRef(false);
+  const logRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
   const canListen = speechRecognitionSupported();
   const canSpeak = speechSynthesisSupported();
+
+  const scrollToLatest = useCallback((smooth = true) => {
+    const log = logRef.current;
+    if (!log) return;
+    log.scrollTo({ top: log.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    nearBottomRef.current = true;
+    setShowLatest(false);
+  }, []);
+
+  // Follow new messages only while the reader is at the latest end, so
+  // scrolling back through the conversation is never fought. After
+  // speaking, the answer lands in view and 🎤/typing stay reachable.
+  useEffect(() => {
+    if (!open) return;
+    if (nearBottomRef.current) {
+      const id = window.requestAnimationFrame(() => scrollToLatest(false));
+      return () => window.cancelAnimationFrame(id);
+    }
+    setShowLatest(true);
+  }, [msgs, busy, needsHelp, open, scrollToLatest]);
+
+  useEffect(() => () => {
+    recognitionRef.current?.abort?.();
+    stopSpeaking();
+  }, []);
 
   const addBot = (text: string, deals?: ChatDeal[]) => {
     setMsgs((m) => [...m, { from: "bot", text, deals }]);
@@ -2033,34 +2068,29 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
   const send = async (text: string) => {
     const message = text.trim();
     if (!message || busy) return;
-    if (/^talk to a person$/i.test(message)) {
-      setInput("");
-      setMsgs((m) => [...m, { from: "user", text: message }]);
-      addBot("Tell me exactly what happened first — deal/vendor, claim code if you have one, and what went wrong. I will try to solve it here; if I cannot, you can confirm “Still need a person”.");
-      setAwaitingSolved(false);
+    nearBottomRef.current = true;
+    setInput(""); setVoiceNote("");
+    setMsgs((m) => [...m, { from: "user", text: message }]);
+    if (/^(talk to a person|human|manche chahiyo|मान्छे चाहियो)$/i.test(message)) {
+      setNeedsHelp(false);
+      addBot("Tell me exactly what happened — deal/vendor, claim code if you have one, and what went wrong. I will try to solve it here first.");
       return;
     }
-    setInput(""); setBusy(true); setLastIssue(message); setShowEscalation(false);
-    setMsgs((m) => [...m, { from: "user", text: message }]);
+    setBusy(true); setLastIssue(message); setNeedsHelp(false);
     try {
       const r = await askSaveGara(message);
       setQuick(r.quickPrompts);
       addBot(r.reply, r.deals);
-      setAwaitingSolved(true);
+      setNeedsHelp(!!r.needsHuman);
     } catch (e) {
       addBot(e instanceof Error ? e.message : "Could not reach SaveGara.");
-      setAwaitingSolved(true);
+      setNeedsHelp(true);
     } finally { setBusy(false); }
-  };
-
-  const solved = () => {
-    setAwaitingSolved(false); setShowEscalation(false);
-    addBot("Great — no ticket created. Anything else?");
   };
 
   const escalate = async () => {
     const problem = input.trim() || lastIssue;
-    if (!problem || busy) return;
+    if (!problem || busy || !user) return;
     setBusy(true);
     try {
       const transcript = msgs.map((m) => `${m.from}: ${m.text}`).join("\n");
@@ -2068,66 +2098,88 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
         message: problem, transcript,
         attemptedResolution: true, stillNeedsHuman: true,
         claimCode: claimCode.trim() || undefined,
-        contactPhone: contactPhone.trim() || undefined,
-        contactEmail: contactEmail.trim() || undefined,
         contactConsent: true,
       });
-      setInput(""); setAwaitingSolved(false); setShowEscalation(false);
-      setMsgs((m) => [...m, { from: "user", text: problem }]);
+      setInput(""); setNeedsHelp(false);
       addBot(r.message);
     } catch (e) {
-      // Server sends back vague/spam messages with guidance and creates no ticket.
       addBot(e instanceof Error ? e.message :
         "No ticket created yet — add what happened, deal/vendor and claim code if you have one.");
-      setShowEscalation(true);
+      setNeedsHelp(true);
     } finally { setBusy(false); }
+  };
+
+  const startListening = (lang: string) => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNote("Voice input is not supported in this browser — type instead, or try Chrome/Android Chrome.");
+      return;
+    }
+    recognitionRef.current?.abort?.();
+    const recognition = new Ctor();
+    recognitionRef.current = recognition;
+    recognition.lang = lang;
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 3;
+    let sent = false;
+    recognition.onresult = (event: any) => {
+      const alternatives: string[] = [];
+      let final = false;
+      for (const result of Array.from(event.results ?? []) as any[]) {
+        for (const alt of Array.from(result ?? []) as any[])
+          if (alt?.transcript) alternatives.push(alt.transcript);
+        if (result.isFinal) final = true;
+      }
+      const transcript = pickTranscript(alternatives);
+      if (transcript) setInput(transcript);
+      if (final && transcript && !sent) {
+        sent = true;
+        setListening(false);
+        setVoiceNote("");
+        void send(transcript);
+      }
+    };
+    recognition.onerror = (event: any) => {
+      setListening(false);
+      // Auto mode: if the Nepali recogniser is unavailable on this phone,
+      // retry once in English instead of dead-ending the conversation.
+      if (voiceLang === "auto" && lang === "ne-NP" && !voiceFallbackUsed.current &&
+          ["language-not-supported", "service-not-allowed"].includes(event?.error)) {
+        voiceFallbackUsed.current = true;
+        setVoiceNote("Nepali voice is not available here — listening in English. Speak now.");
+        startListening("en-NP");
+        return;
+      }
+      setVoiceNote(event?.error === "not-allowed"
+        ? "Microphone permission was blocked — allow mic access or type your question."
+        : "Could not hear that clearly — tap 🎤 and try again, or type.");
+    };
+    recognition.onend = () => {
+      setListening(false);
+      if (recognitionRef.current === recognition) recognitionRef.current = null;
+    };
+    try {
+      recognition.start();
+      setListening(true);
+      setVoiceNote(voiceLang === "en-NP"
+        ? "Listening… speak now."
+        : "Listening… Nepali or English — बोल्नुहोस् / speak now.");
+    } catch {
+      setListening(false);
+      setVoiceNote("Voice input could not start in this browser — type instead.");
+    }
   };
 
   const toggleListening = () => {
     if (listening) {
       recognitionRef.current?.stop();
       setListening(false);
+      setVoiceNote("");
       return;
     }
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setVoiceNote("Voice input is not supported in this browser — type instead, or try Chrome/Android Chrome.");
-      return;
-    }
-    const recognition = new Ctor();
-    recognitionRef.current = recognition;
-    recognition.lang = voiceLang;
-    recognition.interimResults = true;
-    recognition.continuous = false;
-    recognition.maxAlternatives = 1;
-    recognition.onresult = (event: any) => {
-      let transcript = "";
-      let final = false;
-      for (const result of Array.from(event.results ?? []) as any[]) {
-        transcript += result[0]?.transcript ?? "";
-        if (result.isFinal) final = true;
-      }
-      setInput(transcript.trim());
-      if (final && transcript.trim()) {
-        setListening(false);
-        void send(transcript.trim());
-      }
-    };
-    recognition.onerror = (event: any) => {
-      setListening(false);
-      setVoiceNote(event?.error === "not-allowed"
-        ? "Microphone permission was blocked — allow mic access or type your question."
-        : "Could not hear that clearly — tap 🎤 and try again, or type.");
-    };
-    recognition.onend = () => setListening(false);
-    try {
-      recognition.start();
-      setListening(true);
-      setVoiceNote("Listening… speak now.");
-    } catch {
-      setListening(false);
-      setVoiceNote("Voice input could not start in this browser — type instead.");
-    }
+    voiceFallbackUsed.current = false;
+    startListening(recognitionLangFor(voiceLang));
   };
 
   const toggleVoice = () => {
@@ -2136,6 +2188,14 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
     if (!next) stopSpeaking();
     else if (!canSpeak) setVoiceNote("Spoken answers are not supported in this browser.");
     else speakText("Voice answers on. Ask me anything.", voiceLang);
+  };
+
+  const closeChat = () => {
+    recognitionRef.current?.abort?.();
+    recognitionRef.current = null;
+    setListening(false);
+    stopSpeaking();
+    setOpen(false);
   };
 
   if (!open)
@@ -2149,12 +2209,12 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
       <header>
         <strong>Ask SaveGara</strong>
         <span className="sg-muted"> Solves first · real deals only</span>
-        <button className="sg-sheet-close" onClick={() => { stopSpeaking(); setOpen(false); }}
+        <button className="sg-sheet-close" onClick={closeChat}
           aria-label="Close chat">✕</button>
       </header>
       <div className="sg-chat-voicebar">
         <button className="sg-chip" onClick={toggleListening} disabled={busy}
-          aria-pressed={listening} title={canListen ? "Speak your question" : "Voice input not supported here"}>
+          aria-pressed={listening} title={canListen ? "Speak Nepali or English" : "Voice input not supported here"}>
           {listening ? "⏹ Stop listening" : "🎤 Speak"}
         </button>
         <button className={`sg-chip ${voiceOn ? "active" : ""}`} onClick={toggleVoice}
@@ -2162,14 +2222,20 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
           {voiceOn ? "🔊 Voice on" : "🔇 Voice off"}
         </button>
         <select aria-label="Voice language" value={voiceLang}
-          onChange={(e) => setVoiceLang(e.target.value)}>
-          <option value="en-NP">English (Nepal)</option>
+          onChange={(e) => setVoiceLang(e.target.value as VoiceLanguageMode)}>
+          <option value="auto">Auto · नेपाली + English</option>
           <option value="ne-NP">नेपाली</option>
-          <option value="en-US">English (US)</option>
+          <option value="en-NP">English</option>
         </select>
       </div>
       {voiceNote && <p className="sg-muted sg-chat-voicenote" role="status">{voiceNote}</p>}
-      <div className="sg-chat-log">
+      <div className="sg-chat-log" ref={logRef} tabIndex={0} aria-label="Chat history"
+        onScroll={(e) => {
+          const log = e.currentTarget;
+          nearBottomRef.current =
+            log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+          setShowLatest(!nearBottomRef.current);
+        }}>
         {msgs.map((m, i) => (
           <div key={i} className={m.from === "user" ? "sg-chat-msg user" : "sg-chat-msg"}>
             <p style={{ whiteSpace: "pre-wrap" }}>{m.text}</p>
@@ -2183,37 +2249,43 @@ function AskSaveGara({ onOpenDeal }: { onOpenDeal: (d: ChatDeal) => void }) {
         ))}
         {busy && <p className="sg-muted">Checking live data…</p>}
       </div>
-      {awaitingSolved && !showEscalation && <div className="sg-chat-solved">
-        <span>Did that solve it?</span>
-        <button className="sg-btn-primary" disabled={busy} onClick={solved}>✓ Solved</button>
-        <button className="sg-btn-ghost" disabled={busy}
-          onClick={() => setShowEscalation(true)}>Still need a person</button>
-      </div>}
-      {showEscalation && <div className="sg-chat-escalation">
-        <strong>Genuine issue for Nexus</strong>
-        <p className="sg-muted">Add detail so a person can act without chasing you.
-          Vague/duplicate messages do not create tickets.</p>
-        <input value={claimCode} onChange={(e) => setClaimCode(e.target.value)}
-          placeholder="Claim code (if about a deal)" aria-label="Claim code" />
-        <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)}
-          placeholder="Phone for callback (if not signed in)" aria-label="Contact phone"
-          inputMode="tel" />
-        <input value={contactEmail} onChange={(e) => setContactEmail(e.target.value)}
-          placeholder="Email (optional)" aria-label="Contact email" inputMode="email" />
-        <button className="sg-btn-grab" disabled={busy || !(input.trim() || lastIssue)}
-          onClick={() => void escalate()}>
-          {busy ? "Checking…" : "Create ticket for a person"}
-        </button>
+      {showLatest && <button className="sg-chip sg-chat-latest"
+        onClick={() => scrollToLatest()}>↓ Latest</button>}
+      {needsHelp && <div className="sg-chat-escalation">
+        <strong>I can't fix this here — a person can.</strong>
+        <div className="sg-chat-contact">
+          {company?.supportEmail && <a className="sg-btn-ghost"
+            href={`mailto:${company.supportEmail}?subject=${encodeURIComponent("SaveGara help")}&body=${encodeURIComponent(lastIssue)}`}>
+            ✉️ Email us</a>}
+          {(company?.supportPhone || company?.whatsapp) && <a className="sg-btn-ghost"
+            href={`tel:${company.supportPhone || company.whatsapp}`}>
+            📞 Call {company.supportPhone || company.whatsapp}</a>}
+          {!company?.supportEmail && !company?.supportPhone && !company?.whatsapp &&
+            <p className="sg-muted">Email/call details are being set up in Nexus → Settings → Company profile.</p>}
+        </div>
+        {user ? <>
+          <input value={claimCode} onChange={(e) => setClaimCode(e.target.value)}
+            placeholder="Claim code (if about a deal)" aria-label="Claim code" />
+          <button className="sg-btn-grab" disabled={busy || !(input.trim() || lastIssue)}
+            onClick={() => void escalate()}>
+            {busy ? "Checking…" : "Open a ticket"}
+          </button>
+        </> : <>
+          <p className="sg-muted">Tickets are for registered customers — sign in and I will attach this chat.</p>
+          <button className="sg-btn-grab" onClick={() => { closeChat(); onSignIn(); }}>
+            Sign in to open a ticket
+          </button>
+        </>}
       </div>}
       <div className="sg-chip-rail">
         {quick.map((q) => (
           <button key={q} className="sg-chip" disabled={busy} onClick={() => void send(q)}>{q}</button>
         ))}
       </div>
-      <div className="sg-row">
+      <div className="sg-row sg-chat-compose">
         <input value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void send(input); }}
-          placeholder={showEscalation ? "Describe the unresolved issue…" : "Ask or speak… e.g. spa deal chha?"}
+          placeholder="Ask or speak… spa deal chha? / cheapest deals"
           aria-label="Ask SaveGara" style={{ flex: 1 }} />
         <button className="sg-btn-primary" disabled={busy || !input.trim()}
           onClick={() => void send(input)}>Send</button>
