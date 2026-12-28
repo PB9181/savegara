@@ -167,18 +167,16 @@ describe("wheel, points, Ask gate and voice", () => {
     expect(after.json.counts.openTickets).toBe(0);
   });
 
-  it("guest genuine issue needs a contact route; with phone it can ticket", async () => {
+  it("tickets are registered-customer only; guests get email/call route", async () => {
     const db = makeD1();
     const message = "Vendor refused my paid booking code XYZ987 at the venue today";
-    const noContact = await req(db, "/api/v1/chat/escalate", { method: "POST",
-      body: { message, attemptedResolution: true, stillNeedsHuman: true } });
-    expect(noContact.status).toBe(422);
-    expect(noContact.json.error).toBe("contact_required");
-    const withPhone = await req(db, "/api/v1/chat/escalate", { method: "POST",
+    const guest = await req(db, "/api/v1/chat/escalate", { method: "POST",
       body: { message, attemptedResolution: true, stillNeedsHuman: true,
         contactName: "Guest", contactPhone: "9846666666" } });
-    expect(withPhone.status).toBe(201);
-    expect(withPhone.json.message).toContain("9846666666");
+    expect(guest.status).toBe(401);
+    expect(guest.json).toMatchObject({ error: "registered_customers_only",
+      ticketCreated: false });
+    expect(guest.json.message).toContain("Sign in");
   });
 
   it("wheel is always visible; voice helpers and UI are wired honestly", () => {
@@ -191,8 +189,10 @@ describe("wheel, points, Ask gate and voice", () => {
     expect(app).toContain("{wheelCard}");
     expect(app).toContain("Your points");
     expect(app).toContain("pointsLedger");
-    expect(app).toContain("Did that solve it?");
-    expect(app).toContain("Still need a person");
+    expect(app).not.toContain("Did that solve it?");
+    expect(app).not.toContain("Still need a person");
+    expect(app).toContain("Auto · नेपाली + English");
+    expect(app).toContain("Open a ticket");
     expect(app).toContain("🎤 Speak");
     expect(app).toContain("Voice answers on");
     expect(app).toContain("SaveGara receives only the text question");
