@@ -40,10 +40,10 @@ describe("Deal card CTA cleanup + Where to redeem map (28 Dec 2026, Silver)", ()
     const app = read("src/customer/App.tsx");
     expect(app).toContain("function WhereToRedeem");
     expect(app).toContain("<WhereToRedeem deal={deal} />");
-    expect(app).toContain("<h3>Where to redeem</h3>");
+    expect(app).toContain('<h3>{t("deal.whereRedeem")}</h3>');
     expect(app).toContain("osmEmbedUrl({ lat, lng, zoom: 16 }, 800, 420)");
     expect(app).toContain('className="sg-redeem-pin"');
-    expect(app).toContain("Get directions ↗");
+    expect(app).toContain('t("deal.getDirections")');
     expect(app).toContain("OpenStreetMap contributors");
     expect(app).not.toContain("Where &amp; when");
     // No pin = honest note, never a fake map

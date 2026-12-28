@@ -8,8 +8,8 @@ describe("Filters in one line on desktop (28 Dec 2026, Silver)", () => {
   it("rating is in the top row, before Bookable slots; no NPR on Max price", () => {
     const app = read("src/customer/App.tsx");
     expect(app).not.toContain("Max price NPR");
-    expect(app).toContain('className="sg-filter-price">Max price<');
-    expect(app).toContain('className="sg-filter-discount">Min discount %<');
+    expect(app).toContain('className="sg-filter-price">{t("filters.maxPrice")}<');
+    expect(app).toContain('className="sg-filter-discount">{t("filters.minDiscount")}<');
     const order = ["sg-filter-area", "sg-filter-price", "sg-filter-discount",
       "sg-filter-payment", "sg-filter-ending", "sg-filter-rating",
       "sg-filter-bookable", "sg-filter-clear"];

@@ -528,7 +528,7 @@ describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
     expect(plusChat.json.reply).toContain("NPR 299");
     expect(plusChat.json.reply).toContain("member until");
     const none = await req("/api/v1/chat", { db, method: "POST", body: { message: "helicopter tour pokhara" } });
-    expect(none.json.reply).toMatch(/chhaina|No deals|live instead/);
+    expect(none.json.reply).toMatch(/chhaina|No live deal matches|No deals/);
     const esc = await req("/api/v1/chat/escalate", { db, method: "POST", token,
       body: { message: "Vendor dishonoured my deal", transcript: "user: help" } });
     expect(esc.status).toBe(201);

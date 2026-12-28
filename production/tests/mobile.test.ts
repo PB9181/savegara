@@ -47,9 +47,9 @@ describe("mobile UI system", () => {
   });
   it("visible-fix: mobile entry row, icon Ask, obvious filters, image shape", () => {
     expect(app).toContain("sg-mobile-links");
-    expect(app).toContain("Rewards &amp; Plus</button>");
-    expect(app).toContain("Sell on SaveGara</button>");
-    expect(app).toContain('placeholder="Search spa, food, dental…"');
+    expect(app).toContain('⭐ {t("nav.rewards")}</button>');
+    expect(app).toContain('🏪 {t("nav.sell")}</button>');
+    expect(app).toContain('placeholder={t("hero.searchPlaceholder")}');
     expect(app).toContain("Show filters");
     expect(app).toContain('aria-controls="sg-filters"');
     expect(dealCard).toContain("width={640} height={480}");
@@ -60,7 +60,7 @@ describe("mobile UI system", () => {
     expect(css).toMatch(/\.sg-mobile-links \{ display: none; \}/);
   });
   it("declutter: punch line, sections removed on mobile only, Plus button-only", () => {
-    expect(app).toContain("Real deals near you — grab, show your code, save.");
+    expect(app).toContain('t("hero.punch")');
     expect(app).not.toContain("We're onboarding Kathmandu Valley vendors now");
     expect(declutter).toMatch(/\.sg-hero-visual \{ display: none; \}/);
     expect(declutter).toMatch(/\.sg-community \{ display: none; \}/);

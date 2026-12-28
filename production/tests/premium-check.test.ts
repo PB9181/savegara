@@ -64,7 +64,7 @@ describe("premium check fixes", () => {
   });
 
   it("low-inventory copy is honest", () => {
-    expect(app).toContain("Real deals near you — grab, show your code, save.");
+    expect(app).toContain('t("hero.punch")');
     expect(app).not.toContain("Tables worth booking tonight");
     expect(app).not.toContain("slots dropping in real time");
     expect(app).not.toContain("today only</span>");

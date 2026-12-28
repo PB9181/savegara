@@ -110,22 +110,22 @@ describe("profile/rewards cleanup", () => {
     const migration = src("database/migrations/019-profile-rewards-cleanup.sql");
 
     expect(app).toContain("sg-profile-hero");
-    expect(app).toContain("📱 Verify mobile");
+    expect(app).toContain('📱 {t("profile.verifyMobile")}');
     expect(app).not.toContain("Mobile not verified yet");
     expect(app).not.toContain("Pay-at-venue deals can be claimed with your account");
     expect(app).not.toContain("function ChangePassword");
     expect(app).not.toContain("<AddressBook");
-    expect(app).toContain("What do you like?");
-    expect(app).toContain("Enter your address");
+    expect(app).toContain('t("auth.interestsTitle")');
+    expect(app).toContain('t("auth.addressTitle")');
     for (const field of ["Municipality", "Ward", "Tole", "Landmark", "Directions", "Add GPS pin"])
       expect(app).toContain(field);
-    expect(app).toContain("Play. Win. Save.");
+    expect(app).toContain('t("rewards.title")');
     expect(app).toContain('dropCard("weekly")');
     expect(app).toContain('dropCard("monthly")');
     expect(extras).toContain("sg-interest-grid");
     expect(extras).not.toContain("Bill cashback");
     expect(upgrade).toContain("Share invite");
-    expect(upgrade).toContain("We’ll notify you when they join");
+    expect(upgrade).toContain('t("invite.text")');
     expect(upgrade).not.toContain("My addresses");
     expect(vendor.toLowerCase()).not.toContain("cashback");
     expect(nexus).toContain("Weekly Drop on");

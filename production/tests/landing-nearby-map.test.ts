@@ -60,7 +60,7 @@ describe("landing search, footer Nearby and sign-in", () => {
   it("footer Deals near you clears filters so the section is visible", () => {
     expect(app).toContain("const goNearby = () => {");
     expect(app).toContain('setSearch(""); setDebouncedSearch(""); setCategory("all")');
-    expect(app).toContain("<button onClick={goNearby}>Deals near you</button>");
+    expect(app).toContain('<button onClick={goNearby}>{t("nearby.title")');
     expect(app).toContain('document.getElementById("sg-nearby")');
   });
 
@@ -68,7 +68,7 @@ describe("landing search, footer Nearby and sign-in", () => {
     expect(app).toContain('useState<"signup" | "login" | "forgot">("login")');
     expect(app.indexOf('onClick={() => setMode("login")}')).toBeLessThan(
       app.indexOf('onClick={() => setMode("signup")}'));
-    expect(app).toContain("Namaste 👋");
+    expect(app).toContain('t("profile.title")');
   });
 
   it("vendor photo guidance rejects test/unrelated photos", () => {

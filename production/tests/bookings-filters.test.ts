@@ -130,7 +130,7 @@ describe("vendor Bookings date + offering filters", () => {
 
   it("UI: renamed Bookings, date chips, offering picker, clear filters", () => {
     const ui = read("src/vendor/App.tsx");
-    expect(ui).toContain('bookings: "Bookings"');
+    expect(ui).toContain('bookings: t("vendor.bookings")');
     expect(ui).not.toContain("Today bookings");
     for (const label of ["All dates", "Tomorrow", "Yesterday", "Upcoming", "Past unused",
       "Offering / package", "Specific date", "Clear filters", "All offerings"])

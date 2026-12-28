@@ -98,7 +98,7 @@ describe("vendor screenshot fixes", () => {
       "No commission chase", "Money protected",
     ]);
     const panel = read("src/vendor/ContractPanel.tsx");
-    expect(panel).toContain("Why SaveGara?");
+    expect(panel).toContain('t("vendor.whyTitle")');
     expect(panel).toContain("pt-why-us");
     expect(panel).toContain("Your part:");
     expect(panel).not.toContain("pt-kpi");

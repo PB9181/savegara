@@ -61,7 +61,7 @@ describe("Nearby real cards + editable helper text (27 Dec 2026)", () => {
     expect(r.json.nearbyHelpText).toBe(DEFAULT);
     const upgrade = read("src/customer/Upgrade.tsx");
     expect(upgrade).not.toContain("Strict radius");
-    expect(upgrade).toContain("{helpText}");
+    expect(upgrade).toContain('t("nearby.help")');
     expect(read("src/shared/api.ts")).toContain(DEFAULT);
   });
 
@@ -93,7 +93,7 @@ describe("Nearby real cards + editable helper text (27 Dec 2026)", () => {
 
     // Nexus editor exists where Silver is told to look
     const dev = read("src/nexus/DevQa.tsx");
-    expect(dev).toContain("Site text — Deals near you");
-    expect(dev).toContain("Restore default");
+    expect(dev).toContain("Settings → Site text");
+    expect(dev).toContain("reset to defaults");
   });
 });

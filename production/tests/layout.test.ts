@@ -50,10 +50,10 @@ describe("recommended layout", () => {
   });
 
   it("landing + detail structure is wired, colours untouched", () => {
-    expect(app).toContain("⭐ Featured deal");
+    expect(app).toContain('t("home.featuredTitle")');
     expect(app).toContain("categoryRails.map");
     expect(app).toContain("sg-buy-box");
-    expect(app).toContain("Similar deals you may like");
+    expect(app).toContain('t("deal.similar")');
     expect(app).toContain("More from {deal.vendorName}");
     expect(app).toContain("sg-mobile-buybar");
     expect(css).toContain(".sg-deal-grid { grid-template-columns: repeat(4, 1fr);");

@@ -184,7 +184,7 @@ describe("wheel, points, Ask gate and voice", () => {
     const voice = src("src/customer/voice.ts");
     const nexus = src("src/nexus/Operations.tsx");
     const migration = src("database/migrations/020-wheel-points-support-voice.sql");
-    expect(app).toContain("Lucky Wheel");
+    expect(app).toContain('t("rewards.wheelTitle")');
     expect(app).toContain("Wheel is here — entries open when Nexus publishes a real prize");
     expect(app).toContain("{wheelCard}");
     expect(app).toContain("Your points");

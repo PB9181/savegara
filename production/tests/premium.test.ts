@@ -51,7 +51,7 @@ describe("premium visual identity", () => {
 
   it("carousels + view-all discovery are wired to existing state", () => {
     expect(app).toContain("View All Categories →");
-    expect(app.match(/View All Deals →/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(app.match(/t\("home\.viewAll"\)/g)?.length).toBeGreaterThanOrEqual(4);
     expect(app).toContain('setTab("categories")');
     expect(app).toContain('className="sg-deal-rail" ariaLabel="Biggest discounts"');
     expect(app).toContain('className="sg-deal-rail" ariaLabel="Flash deals"');
