@@ -1384,3 +1384,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 @media (max-width: 760px) {
   .sg-redeem-map { height: 240px; border-radius: 14px; }
 }
+
+/* Filters in one line on desktop (28 Dec 2026, Silver): rating sits in the
+   top row, Max price / Min discount boxes are only as wide as their text,
+   Payment / Ending are resized so everything fits without wrapping.
+   Tablet keeps the wrapping grid; mobile keeps the 2-up toggle grid. */
+@media (min-width: 961px) {
+  .sg-filter-grid { display: flex; flex-wrap: nowrap; align-items: end; gap: 8px;
+    padding: 14px; }
+  .sg-filter-grid label { font-size: 12.5px; white-space: nowrap; }
+  .sg-filter-grid input, .sg-filter-grid select { padding: 10px 9px; }
+  .sg-filter-area { flex: 1 1 150px; min-width: 110px; }
+  .sg-filter-price { flex: 0 0 78px; }
+  .sg-filter-discount { flex: 0 0 98px; }
+  .sg-filter-payment { flex: 0 1 140px; min-width: 112px; }
+  .sg-filter-ending { flex: 0 1 118px; min-width: 102px; }
+  .sg-filter-rating { flex: 0 1 124px; min-width: 110px; }
+  .sg-filter-bookable { flex: 0 0 auto; white-space: nowrap; }
+  .sg-filter-clear { flex: 0 0 auto; min-height: 46px; padding: 10px 14px;
+    white-space: nowrap; }
+}

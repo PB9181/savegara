@@ -626,21 +626,21 @@ export default function App() {
             <span className="sg-filter-chevron" aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
           </button>
           <div id="sg-filters" className={filtersOpen ? "sg-filter-grid is-open" : "sg-filter-grid"} aria-label="More filters">
-            <label>Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
-            <label>Max price NPR<input type="number" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
-            <label>Min discount %<input type="number" min="0" max="99" value={minDiscount} onChange={(e) => setMinDiscount(e.target.value)} placeholder="Any" /></label>
-            <label>Payment<select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
+            <label className="sg-filter-area">Area<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Thamel, Patan…" /></label>
+            <label className="sg-filter-price">Max price<input type="number" inputMode="numeric" min="0" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" /></label>
+            <label className="sg-filter-discount">Min discount %<input type="number" inputMode="numeric" min="0" max="99" value={minDiscount} onChange={(e) => setMinDiscount(e.target.value)} placeholder="Any" /></label>
+            <label className="sg-filter-payment">Payment<select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
               <option value="">Any payment</option><option value="pay_at_venue">Pay at venue</option>
               <option value="token">Token via SaveGara</option><option value="full_prepay">Full prepay</option></select></label>
-            <label>Ending<select value={endingHours} onChange={(e) => setEndingHours(e.target.value)}>
+            <label className="sg-filter-ending">Ending<select value={endingHours} onChange={(e) => setEndingHours(e.target.value)}>
               <option value="">Any time</option><option value="24">Next 24 hours</option>
               <option value="72">Next 3 days</option><option value="168">Next 7 days</option></select></label>
-            <label className="sg-check"><input type="checkbox" checked={bookableOnly} onChange={(e) => setBookableOnly(e.target.checked)} /> Bookable slots</label>
-            <label>Verified rating<select value={minRating} onChange={(e) => setMinRating(e.target.value)}>
+            <label className="sg-filter-rating">Verified rating<select value={minRating} onChange={(e) => setMinRating(e.target.value)}>
               <option value="">Any rating</option><option value="3">★ 3 &amp; up</option>
               <option value="4">★ 4 &amp; up</option><option value="4.5">★ 4.5 &amp; up</option></select></label>
+            <label className="sg-check sg-filter-bookable"><input type="checkbox" checked={bookableOnly} onChange={(e) => setBookableOnly(e.target.checked)} /> Bookable slots</label>
             {filtersActive &&
-              <button className="sg-btn-ghost" onClick={clearAllFilters}>Clear all filters</button>}
+              <button className="sg-btn-ghost sg-filter-clear" aria-label="Clear all filters" onClick={clearAllFilters}>Clear</button>}
           </div>
 
           {featured && (
