@@ -72,37 +72,13 @@ export function DevQa() {
   </>;
 }
 
-/** Owner-editable customer-facing copy (no code change needed). */
+/** Site text moved to Settings → Site text (full CMS, all app lines). */
 function SiteText() {
-  const [text, setText] = useState("");
-  const [def, setDef] = useState("");
-  const [msg, setMsg] = useState("");
-  useEffect(() => {
-    api<any>("/nexus/settings").then((r) => {
-      setText(r.nearbyHelpText ?? ""); setDef(r.nearbyHelpDefault ?? "");
-    }).catch(() => {});
-  }, []);
-  const save = async (value: string) => {
-    try {
-      const r = await patch<any>("/nexus/settings", { nearbyHelpText: value });
-      setText(r.nearbyHelpText ?? value);
-      setMsg("Saved ✓ Customers see this under “Deals near you” on the homepage.");
-    } catch (e: any) { setMsg(e.message); }
-  };
   return (
-    <section className="pt-card"><h2>Site text — Deals near you</h2>
-      <p className="pt-muted">The short line under “📍 Deals near you” on the customer
-        homepage. Keep it one line. Leave empty and save to restore the default.</p>
-      <label>Nearby helper text
-        <input value={text} maxLength={300} style={{ width: "100%" }}
-          onChange={(e) => setText(e.target.value)} placeholder={def} />
-      </label>
-      <div className="pt-flex">
-        <button className="pt-btn" onClick={() => void save(text)}>Save text</button>
-        <button className="pt-btn-ghost" onClick={() => void save("")}>Restore default</button>
-      </div>
-      {def && <p className="pt-muted">Default: “{def}”</p>}
-      {msg && <p className="pt-ok" role="status">{msg}</p>}
+    <section className="pt-card"><h2>Site text</h2>
+      <p className="pt-muted">All app wording — headings, buttons, hero, footer,
+        chat, vendor portal — is editable in <strong>Settings → Site text</strong>,
+        with search, preview and reset to defaults. No Git needed.</p>
     </section>
   );
 }

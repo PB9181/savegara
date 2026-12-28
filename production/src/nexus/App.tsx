@@ -7,6 +7,7 @@ import { NexusExports, NexusReview, PayoutDetailsButton } from "./Batch2";
 import { DevQa } from "./DevQa";
 import { Categories, RefundQueue, TeamRoles } from "./Upgrade";
 import { NexusInvoices } from "./Invoices";
+import { SiteTextEditor } from "./SiteTextEditor";
 
 type Tab = "today" | "vendors" | "customers" | "money" | "support" | "insights" | "settings" | "dev";
 
@@ -21,7 +22,7 @@ const TABS: { id: Tab; label: string; purpose: string }[] = [
   { id: "money", label: "Money", purpose: "All cash through SaveGara: vendor payouts, customer refunds, vendor invoices, CSV/PDF exports." },
   { id: "support", label: "Support", purpose: "Assigned tickets with SLA/replies, Purchase Guarantee, community, reported reviews and deal reports." },
   { id: "insights", label: "Insights", purpose: "Filtered period/category/vendor/payment/place insights with previous-period comparison. Today has headline numbers." },
-  { id: "settings", label: "Settings", purpose: "Company profile (legal/contact/bank/eSewa once), categories, team & roles, account, audit log." },
+  { id: "settings", label: "Settings", purpose: "Company profile (legal/contact/bank/eSewa once), site text (your words everywhere), categories, team & roles, account, audit log." },
   { id: "dev", label: "Dev / QA", purpose: "Owner only: Coming Soon gate, site text, system checks, launch gates, QA checklist, API keys & logs." },
 ];
 
@@ -29,7 +30,7 @@ export default function App() {
   const [nexus, setNexus] = useState<any>(null);
   const [checked, setChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("today");
-  const [settingsSub, setSettingsSub] = useState<"company" | "categories" | "team" | "account" | "audit">("company");
+  const [settingsSub, setSettingsSub] = useState<"company" | "text" | "categories" | "team" | "account" | "audit">("company");
   const check = useCallback(async () => {
     try { await api("/nexus/overview"); setNexus(true); } catch { setNexus(null); } finally { setChecked(true); }
   }, []);
@@ -98,17 +99,19 @@ function MoneyTab({ onEditCompany }: { onEditCompany: () => void }) {
 }
 
 function SettingsTab({ sub, setSub }: {
-  sub: "company" | "categories" | "team" | "account" | "audit";
-  setSub: (v: "company" | "categories" | "team" | "account" | "audit") => void;
+  sub: "company" | "text" | "categories" | "team" | "account" | "audit";
+  setSub: (v: "company" | "text" | "categories" | "team" | "account" | "audit") => void;
 }) {
   return <>
     <SubTabs label="Settings sections" value={sub} onChange={setSub} items={[
       { id: "company", label: "Company profile" },
+      { id: "text", label: "Site text" },
       { id: "categories", label: "Categories" },
       { id: "team", label: "Team & roles" },
       { id: "account", label: "My account" },
       { id: "audit", label: "Audit log" }]} />
     {sub === "company" && <CompanyProfile />}
+    {sub === "text" && <SiteTextEditor />}
     {sub === "categories" && <Categories />}
     {sub === "team" && <TeamRoles />}
     {sub === "account" && <AccountSecurity />}
