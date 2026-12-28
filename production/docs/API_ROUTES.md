@@ -100,14 +100,14 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 👤 `POST /payments` — submit transaction ID (planned, token/prepay)
 - 👤 `POST /plus/promo` — promo/trial codes (planned)
 - 👤 `GET /alerts` · `POST /alerts` — keyword/category/vendor/price-watch
-- 👤/🏪/🛡 `GET /notifications` — important first-class; informational
-  notices (`password_security`, `vendor_approved`, `offer_duplicated`)
-  carry `category:"info"`, `dismissible:true`, `autoRemoveAt` and are
-  deleted after 7 days. Sales/bookings/cancellations/refunds/payouts are
-  `category:"important"` and are never auto-removed.
-  `POST /notifications/:id/read` · `POST /notifications/:id/dismiss`
-  (info only; important returns 409). Needs migration
-  `010-notification-dismissal.sql` before deploy.
+- 👤/🏪/🛡 `GET /notifications?view=inbox|archived` — archive rule:
+  seen → 24 hours, unseen info → 72 hours, unseen important → 7 days.
+  Response includes `archivedCount`, `archiveRule`, `autoArchiveAt`
+  (`autoRemoveAt` compatibility alias). `POST /notifications/read-all`,
+  `POST /notifications/archive-seen`, `POST /notifications/:id/read`,
+  `POST /notifications/:id/dismiss` (archive now, any kind),
+  `POST /notifications/:id/restore`. Archiving is recoverable, not deletion.
+  Needs migration `023-nexus-roles-support-archive.sql` before deploy.
 
 ## Chatbot / support — LIVE (rule-based live guide, no AI model yet)
 - 🌐/👤 `POST /chat` {message} — English + Roman Nepali + Devanagari
@@ -223,8 +223,8 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🛡 `GET /nexus/payouts` · `POST /nexus/payouts/:id/mark-paid|refund`
 - 🛡 `GET /nexus/trust` — duplicate/no-show/fraud flags, guarantee cases
 - 👤/🏪 `POST/GET /support/tickets` — create/see own tickets, public replies
-- 🛡 `GET /nexus/support?view=&q=&category=&priority=&assignee=&page=` —
-  assigned SLA queue + guarantee/community/review/deal-report queues
+- 🛡 `GET /nexus/support?section=all|customers|vendors|deals|payments|account_password|webpage_app|guarantee|community_reports&view=&q=&category=&priority=&assignee=&page=` —
+  support desks with open counts + assigned SLA/guarantee/community/report queues
 - 🛡 `PATCH /nexus/support/:id` — assign/priority/category, public reply,
   internal note, resolve/close with resolution; list includes contact
   phone/email + spam score/flags for phone/WhatsApp follow-up
@@ -375,8 +375,10 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   `POST /nexus/refunds/:claimId/mark-refunded {method,reference,confirmSent}`
   (finance/super/platform; records manual send — gateway refunds await
   merchant approval).
-- Nexus roles: `POST /nexus/users`, `PATCH /nexus/users/:id {role,status}`
-  (super admin only, last-super guard). Analytics adds revenue + popular deals.
+- Nexus roles: `GET/POST /nexus/roles`, `PATCH/DELETE /nexus/roles/:id`
+  (custom tick-permission roles; Super Admin writes), `POST /nexus/users`
+  and `PATCH /nexus/users/:id {role|roleId,status}` (Super Admin only,
+  last-super guard). API middleware enforces role permissions.
 
 - Nepal free-pin addressing (009, no postcode, no paid Maps API):
   address = GPS pin + municipality/ward/tole/area + landmark + directions
@@ -462,7 +464,9 @@ Requires migration `022-admin-contract-money-audit-security.sql` before deploy.
 - `GET /api/v1/nexus/vendors/:id/contract/signed-copy.pdf`
 - `POST /api/v1/nexus/vendors/:id/contract/acknowledge`
 - `POST /api/v1/nexus/vendors/:id/contract/remind`
-- `GET /api/v1/nexus/money?q&ledgerKind&page&pageSize` — summary/actions/guide/queues/ledger
+- `GET /api/v1/nexus/money?q&ledgerKind&days=7|30|90|365&page&pageSize` —
+  summary/actions, accounting KPIs data, daily cash/ledger charts, accounts
+  summary, receivables aging, Nepal VAT summary, payables/general ledger
 - `GET /api/v1/nexus/audit?q&category&severity&action&actorId&entityKind&vendorId&vendorVisible&from&to&page&pageSize`
 - `GET /api/v1/nexus/export/audit.csv` — same filters, max 10,000 rows
 - `GET /api/v1/nexus/me/security`
@@ -473,3 +477,17 @@ Requires migration `022-admin-contract-money-audit-security.sql` before deploy.
 - `POST /api/v1/nexus/users/:id/2fa/reset` — another Super Admin, identity check required
 - Temporary Nexus passwords return `403 password_change_required` for Nexus APIs
   until replaced (only `/nexus/me`, password change and logout are allowed).
+
+
+## Nexus cleanup roles/support/archive (28 Dec 2026)
+
+Requires migration `023-nexus-roles-support-archive.sql` before deploy.
+
+- `GET /api/v1/nexus/roles` — built-in presets + custom roles + permission catalogue
+- `POST /api/v1/nexus/roles` `{name,description,permissions[]}` — Super Admin
+- `PATCH /api/v1/nexus/roles/:id` — edit/deactivate custom role
+- `DELETE /api/v1/nexus/roles/:id` — only when no members use it
+- `POST /api/v1/nexus/users` / `PATCH /api/v1/nexus/users/:id` accept `roleId`
+- `GET /api/v1/nexus/me` and `/nexus/users` return `roleId`, `roleName`, `permissions`
+- Support categories include `customer`, `deal`, `account_password`,
+  `webpage_app` (legacy `account`/`technical` still map to the right desk)

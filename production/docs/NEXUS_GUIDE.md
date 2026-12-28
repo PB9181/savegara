@@ -1,23 +1,23 @@
-# Nexus Admin — where is everything? (27 Dec 2026)
+# Nexus Admin — where is everything? (28 Dec 2026)
 
 Nexus = `https://app.savegara.com/nexus` (alias `/admin`). Business admin
 only; development tooling stays in the owner-only **Dev / QA** tab.
 
 Rule after the 27 Dec cleanup: **one list, one place.** Nothing is listed
 twice; every tab says its purpose in one line under the navigation, and
-**Today → “Where is everything? — Nexus guide”** repeats this map in-app.
+**Settings → “Where is everything?”** repeats this map in-app.
 
 ## The 8 tabs
 
 | Tab | Use it for | When |
 |---|---|---|
-| **Today** | Headline numbers, pending vendor approvals, Live activity exceptions inbox (critical/important first, auto-archive), notifications history (collapsed) | Every morning; approve new vendors here |
+| **Today** | Headline numbers, pending vendor approvals, Live activity exceptions inbox, notifications inbox/archive (seen 24h, unseen info 72h, unseen important 7d; restore anytime) | Every morning; approve new vendors here |
 | **Vendors** | Registry with permanent numbers `SG-V-0001…` (search/filter/sort/CSV). **Manage** on a row = CRM stage + notes, suspend/reactivate, secure takeover, vendor password reset, vendor-visible audit. Subtabs: Review (vendor documents + price-proof verification), Duplicate offer (copy offer to a vendor as paused draft) | Onboarding, vendor problems, checking contract signed |
-| **Customers** | Server-filtered/paginated customer segments (Plus/loyal/redeemed/claimed/new) + exception counts (Plus pending, repeat no-show, dormant points, blocked), reset/block; Plus verification; scratch/wheel/prize controls (odds, budget, sponsor/terms, fulfilment) | Plus payment; customer locked out; decide prizes |
-| **Money** | All cash through SaveGara. Payouts & refunds: released vendor payouts (mark paid with method + reference), customer refund queue. Invoices: Nepali-standard vendor invoices (create/issue/email PDF, payments received, credit notes). Exports: claims/payouts CSV+PDF | Pay a vendor, refund a customer, bill a vendor, month-end accounting |
-| **Support** | Assigned ticket queue (auto category/priority/SLA/least-loaded owner, public reply vs internal note, resolution required), Purchase Guarantee, community moderation, reported reviews/deal reports | Customer/vendor complains; guarantee claim |
+| **Customers** | Separate desks: **Customers** (compact KPIs, search/filters, points/password/block), **Plus payments**, **Scratch, wheel & prizes** (collapsed odds/budget/drop/fulfilment sections) | Plus payment; customer locked out; decide prizes |
+| **Money** | Professional accounting: period KPIs, cash-through-SaveGara chart, ledger movement, accounts summary, receivables aging, Nepal VAT panel, vendor payables/refunds, general ledger. Invoices & VAT and Exports are separate desks | Pay a vendor, refund a customer, bill a vendor, month-end accounting |
+| **Support** | Desks: Customers, Vendors, Deals & bookings, Payments & refunds, Account & password, Webpage & app, Guarantee, Community & reports. Assigned SLA queue, public reply vs internal note, resolution required | Customer/vendor complains; guarantee claim |
 | **Insights** | Filtered insights: period/category/vendor/payment/status/place, previous-period comparison, category/daily/deal/vendor breakdowns aggregated in SQL | Weekly check; investigate one vendor/category |
-| **Settings** | **Company profile first**: legal name/registration/PAN-VAT/address, support/vendor/finance/grievance email+phone, owner (private unless published), bank/eSewa/Khalti/FonePay — entered once for invoices, Plus, footer, support and vendor communication. **Site text**: every app heading/button/line editable with search, preview and reset to defaults — no Git needed. Then categories, team/roles, account, audit | First setup; company/contact/bank changes |
+| **Settings** | Company profile, **Site text** (search “Nexus account” for My-account lines), categories, **Team & roles** (built-in presets + custom tick-permission roles), My account (collapsed 2FA/sessions/team resets), organised Audit log, Where is everything? | First setup; company/contact/bank/role changes |
 | **Dev / QA** (owner) | Coming Soon gate, system checks, launch gates, QA checklist, playbooks, vendor API keys & call logs | Launch control; not daily business |
 
 ## What was merged/removed (27 Dec 2026)
@@ -64,9 +64,16 @@ feature correctly wait for acknowledgement until checked once.
 
 ## Money — what it is and how to use it
 
-Money is SaveGara's **cash desk**: every rupee SaveGara must hold, pay, refund,
-verify or collect. It does not move money itself — Admin sends bank/wallet
-money first, then records method + reference.
+Money is SaveGara's **accounting desk**: payables, held liability, refunds
+payable, invoices receivable/aging, commission income, VAT payable, daily
+cash chart, ledger movement and general ledger. It does not move money
+itself — Admin sends bank/wallet money first, then records method + reference.
+
+**Nepal VAT:** yes, Nepal's standard VAT rate is **13%** on most services.
+Charge it only when SaveGara is VAT-registered; then invoices say TAX
+INVOICE. If SaveGara is PAN-only/not VAT-registered, charge no VAT and do
+not call the document a tax invoice. Confirm registration threshold/status
+with a Nepal accountant/IRD before live statutory use.
 
 - **Token/prepay:** customer pays SaveGara → money is **Held** → customer
   redeems → vendor share becomes **Released** → Admin pays vendor → **Paid
@@ -91,10 +98,11 @@ search, ledger filters and pagination so it stays usable at scale.
 Settings → Audit log is **evidence**, not a message inbox: who did what for
 money, contracts, takeover, passwords/2FA, vendor status and sensitive Admin
 actions. Rows are **never auto-deleted** (deleting proof would defeat the
-purpose). Scale is handled with search, category/severity/action/person/date
-filters, day grouping, pagination and filtered CSV export. Critical rows are
-red, important amber, routine quiet. Export/archive outside SaveGara only if a
-lawyer/accountant asks for a copy — the in-app record stays.
+purpose). Scale is handled with summary first, category/severity chips, collapsed
+search/detailed filters (default last 30 days), day grouping, pagination and
+filtered CSV export. It stays in the database, not Git: Git is code history,
+cannot prove live money/contract/security actions, and would expose sensitive
+operational data.
 
 ## My account — company-standard admin security
 
@@ -116,3 +124,24 @@ lawyer/accountant asks for a copy — the in-app record stays.
 - 2FA secrets are encrypted with `ACCOUNT_ENCRYPTION_KEY` if set, otherwise the
   existing `PAYOUT_ENCRYPTION_KEY`. If neither 32+ character secret exists,
   setup refuses honestly instead of storing an unprotected secret.
+
+
+## Nexus cleanup (28 Dec 2026, migration 023)
+
+Run `023-nexus-roles-support-archive.sql` in D1 before deploying this code.
+
+- **Site text:** Nexus Admin lines are registered and consumed. Search
+  **“Nexus account”** in Settings → Site text to edit the heading/intro,
+  change-password, sessions and audit wording.
+- **Vendor registry:** acknowledged contracts show only **“🤝 Partner
+  parked ✓”** in the list. Signer/date/full history stay in Manage.
+- **Review:** Vendors → Review explains when documents vs price proof are
+  used. Empty queues mean no action.
+- **Notifications:** seen → archive after 24 hours; unseen information →
+  72 hours; unseen important → 7 days. Archive is recoverable from Archived
+  → Restore. Bookings/sales/refunds themselves remain in their own records.
+- **Custom roles:** Settings → Team & roles. Create a role, tick only needed
+  permissions, assign it to a member. The API enforces permissions; a
+  deactivated custom role grants nothing. Built-in presets cannot be edited.
+- **My account:** password policy, 2FA, sessions/devices and team resets are
+  collapsed until needed.
