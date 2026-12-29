@@ -1061,7 +1061,11 @@ app.get("/api/v1/deals", async (c) => {
     `SELECT COUNT(*) n FROM deals d JOIN vendors v ON v.id=d.vendor_id
      WHERE d.status='live' AND v.status='active' AND d.deleted_at IS NULL
        AND (d.expires_at IS NULL OR d.expires_at > ?)`, nowIso());
-  return c.json({ deals: rows.map(mapDeal), totalLive: total?.n ?? rows.length, totalMatching: matching?.n ?? rows.length, limit, offset });
+  const totalMatching = matching?.n ?? rows.length;
+  return c.json({ deals: rows.map(mapDeal), totalLive: total?.n ?? rows.length,
+    totalMatching, limit, offset, pageSize: limit,
+    page: Math.floor(offset / limit) + 1,
+    totalPages: Math.max(1, Math.ceil(totalMatching / limit)) });
 });
 
 
@@ -1128,7 +1132,7 @@ app.get("/api/v1/deals/nearby", async (c) => {
     return candidates[0] ?? null;
   };
   const located = rows.map((r) => ({ r, nearest: nearestBranch(r) }));
-  const deals = located
+  const allNearby = located
     .filter((x) => x.nearest && x.nearest.distanceKm <= radiusKm)
     .map(({ r, nearest }) => {
       const b = nearest!.b;
@@ -1141,8 +1145,12 @@ app.get("/api/v1/deals/nearby", async (c) => {
         distanceKm: Math.round(distanceKm * 100) / 100,
         distanceMiles: Math.round(distanceKm / 1.609344 * 100) / 100 };
     })
-    .sort((a, b) => a.distanceKm - b.distanceKm)
-    .slice(0, Math.min(100, Math.max(1, parseInt(q.limit ?? "50") || 50)));
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+  // Deal lists display max 12 at a time with numbered pagination.
+  const pageSize = Math.min(12, Math.max(1, parseInt(q.limit ?? "12") || 12));
+  const totalPages = Math.max(1, Math.ceil(allNearby.length / pageSize));
+  const page = Math.min(totalPages, Math.max(1, parseInt(q.page ?? "1") || 1));
+  const deals = allNearby.slice((page - 1) * pageSize, page * pageSize);
   // STRICT radius: only pinned deals inside the radius are "nearby".
   // Unpinned deals are NOT mixed in (a Thamel deal must never appear for
   // Pokhara/Kirtipur 1 mile). They are returned only on explicit
@@ -1154,12 +1162,17 @@ app.get("/api/v1/deals/nearby", async (c) => {
         .some((x: any) => x && String(x).toLowerCase().includes(areaWord)) }))
     .sort((a: any, b: any) => Number(b.areaMatch) - Number(a.areaMatch));
   const includeUnlocated = q.include_unlocated === "1";
-  return c.json({ deals, radiusKm, centre: { lat, lng, label: preset?.label },
+  const unlocatedTotalPages = Math.max(1, Math.ceil(unlocatedDeals.length / pageSize));
+  const unlocatedPage = Math.min(unlocatedTotalPages,
+    Math.max(1, parseInt(q.unlocated_page ?? "1") || 1));
+  return c.json({ deals, totalNearby: allNearby.length, page, pageSize, totalPages,
+    radiusKm, centre: { lat, lng, label: preset?.label },
     pins: deals.map((d) => ({ dealId: d.id, title: d.title, lat: d.latitude, lng: d.longitude,
       distanceKm: d.distanceKm })),
     strictRadius: true,
-    unlocatedDeals: includeUnlocated ? unlocatedDeals : [],
-    unlocatedLiveDeals: unlocatedDeals.length,
+    unlocatedDeals: includeUnlocated
+      ? unlocatedDeals.slice((unlocatedPage - 1) * pageSize, unlocatedPage * pageSize) : [],
+    unlocatedLiveDeals: unlocatedDeals.length, unlocatedPage, unlocatedTotalPages,
     privacy: "Coordinates used for this search only; not stored." });
 });
 // Personalised recommendations: saved/claimed categories first, then
@@ -5953,6 +5966,10 @@ app.post("/api/v1/reviews/:id/report", requireKind("customer"), async (c) => {
 
 // Saved deals + price watch + alerts
 app.get("/api/v1/saved", requireKind("customer"), async (c) => {
+  const q = c.req.query();
+  const paged = q.limit !== undefined || q.page !== undefined;
+  const pageSize = Math.min(12, Math.max(1, parseInt(q.limit ?? "12") || 12));
+  const page = Math.max(1, parseInt(q.page ?? "1") || 1);
   const rows = await all<any>(c.env.DB,
     `SELECT sd.target_price_paisa, sd.created_at AS saved_at, d.* , v.business_name AS vendor_name,
             cat.slug AS category_slug, cat.name AS category_name, b.area AS branch_area, b.city AS branch_city,
@@ -5962,8 +5979,13 @@ app.get("/api/v1/saved", requireKind("customer"), async (c) => {
      LEFT JOIN vendor_branches b ON b.id = (SELECT bb.id FROM vendor_branches bb WHERE bb.vendor_id=d.vendor_id
        ORDER BY (bb.lat IS NOT NULL AND bb.lng IS NOT NULL) DESC, bb.is_primary DESC, bb.created_at ASC LIMIT 1)
      WHERE sd.user_id=? ORDER BY sd.created_at DESC`, c.get("session")!.userId);
-  return c.json({ saved: rows.map((r) => ({ ...mapDeal(r), targetPricePaisa: r.target_price_paisa,
-    priceWatchHit: r.target_price_paisa != null && r.deal_price_paisa <= r.target_price_paisa })) });
+  const saved = rows.map((r) => ({ ...mapDeal(r), targetPricePaisa: r.target_price_paisa,
+    priceWatchHit: r.target_price_paisa != null && r.deal_price_paisa <= r.target_price_paisa }));
+  if (!paged) return c.json({ saved, total: saved.length });
+  const totalPages = Math.max(1, Math.ceil(saved.length / pageSize));
+  const safePage = Math.min(totalPages, page);
+  return c.json({ saved: saved.slice((safePage - 1) * pageSize, safePage * pageSize),
+    total: saved.length, page: safePage, pageSize, totalPages });
 });
 app.post("/api/v1/saved/:dealId", requireKind("customer"), async (c) => {
   const input = await body(c, z.object({ targetPricePaisa: z.number().int().positive().optional() }));
@@ -5988,7 +6010,8 @@ app.get("/api/v1/alerts", requireKind("customer"), async (c) => {
     (!a.category_slug || d.category_slug === a.category_slug) &&
     (!a.max_price_paisa || d.deal_price_paisa <= a.max_price_paisa))).map(mapDeal);
   return c.json({ alerts: alerts.map((a) => ({ id: a.id, keyword: a.keyword, categorySlug: a.category_slug,
-    maxPricePaisa: a.max_price_paisa, quietHours: a.quiet_hours, createdAt: a.created_at })), matches });
+    maxPricePaisa: a.max_price_paisa, quietHours: a.quiet_hours, createdAt: a.created_at })),
+    matches: matches.slice(0, 12), totalMatches: matches.length });
 });
 app.post("/api/v1/alerts", requireKind("customer"), async (c) => {
   const input = await body(c, z.object({ keyword: z.string().trim().max(80).optional(),
