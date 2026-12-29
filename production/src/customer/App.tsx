@@ -10,6 +10,7 @@ import {
   redeemPasswordReset,
   requestPasswordReset,
   customerSignup,
+  resendEmailVerification,
   discountPct,
   fetchClaims,
   fetchDealDetail,
@@ -51,6 +52,7 @@ import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "
 import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
 import { osmEmbedUrl } from "../shared/location-input";
 import { SiteTextProvider, useText } from "../shared/SiteText";
+import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
 import { getSpeechRecognitionCtor, pickTranscript, recognitionLangFor, speakText,
   speechRecognitionSupported, speechSynthesisSupported, stopSpeaking,
   type SpeechRecognitionLike, type VoiceLanguageMode } from "./voice";
@@ -970,6 +972,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                     onClick={async () => { await customerLogout(); setUser(null); setClaims(null); setSaved(new Set()); pendingSaveRef.current = null; }}>
                     {t("profile.signOut")}</button>
                 </div>
+                {user.email && !user.emailVerified &&
+                  <EmailVerifyBanner email={user.email} />}
                 {showVerify && !user.mobileVerified &&
                   <OtpVerify user={user} onVerified={(u) => { setUser(u); setShowVerify(false); }} />}
               </>
@@ -1096,6 +1100,25 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   );
 }
 
+function EmailVerifyBanner({ email }: { email: string }) {
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <p className="sg-ok" role="status">
+      ✉️ Verify {email} — open the link we emailed (24 hours).
+      Rewards, Plus and support unlock after.{" "}
+      <button type="button" className="sg-btn-ghost" disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try { setMsg((await resendEmailVerification()).message); }
+          catch (e) { setMsg(e instanceof Error ? e.message : "Could not resend."); }
+          finally { setBusy(false); }
+        }}>{busy ? "Sending…" : "Resend verification email"}</button>
+      {msg && <span> {msg}</span>}
+    </p>
+  );
+}
+
 function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
   const t = useText();
   // Sign-in is the default: "Sign in" must open sign-in, not signup.
@@ -1116,6 +1139,9 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
     ward: "", tole: "", landmark: "", directionsNote: "", city: "Kathmandu Valley",
     lat: "", lng: "" });
   const [pinMsg, setPinMsg] = useState("");
+  const [website, setWebsite] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const turnstileSiteKey = useTurnstileSiteKey();
 
   const submit = async () => {
     setError("");
@@ -1126,7 +1152,9 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
     setBusy(true);
     try {
       const u = mode === "signup"
-        ? await customerSignup({ name, mobile, email: email || undefined, password,
+        ? await customerSignup({ name, mobile, email, password,
+            website: website || undefined,
+            turnstileToken: turnstileToken || undefined,
             referralCode: new URLSearchParams(window.location.search).get("ref") ?? undefined,
             interestCategorySlugs: interests,
             address: { label: address.label, area: address.area || undefined,
@@ -1181,8 +1209,8 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
         <input value={mobile} onChange={(e) => setMobile(e.target.value)} autoComplete="username" placeholder="98XXXXXXXX or +46…" inputMode="tel" />
       </label>
       {mode === "signup" && (
-        <label>Email (optional)
-          <input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="you@example.com" inputMode="email" />
+        <label>Email — we email a verification link
+          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="you@example.com" inputMode="email" />
         </label>
       )}
       <label>Password{mode === "signup" ? " (8+ characters)" : ""}
@@ -1247,6 +1275,14 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
           <span>{t("auth.agree")}</span>
         </label>
       )}
+      {mode === "signup" && <>
+        <Honeypot value={website} onChange={setWebsite} />
+        <Turnstile siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+        <p className="sg-muted">Both mobile + email are required. We email a
+          verification link (24 hours); until verified, rewards/Plus/support
+          stay locked and you can hold 1 active claim. SMS verification opens
+          when the SMS provider connects.</p>
+      </>}
       {error && <p className="sg-error" role="alert">{error}</p>}
       <button type="submit" className="sg-btn-grab" disabled={busy}>
         {busy ? "Please wait…" : mode === "signup" ? "Create account & continue" : "Sign in & continue"}
