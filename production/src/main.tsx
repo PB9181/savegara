@@ -1,6 +1,7 @@
 import { Component, StrictMode, Suspense, lazy, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import ResetPasswordPage from "./shared/ResetPasswordPage";
+import VerifyEmailPage from "./shared/VerifyEmailPage";
 import { PwaTools } from "./shared/PwaTools";
 import "./shared/tokens.css";
 
@@ -12,7 +13,8 @@ const VendorApp = lazy(() => import("./vendor/App"));
 const NexusApp = lazy(() => import("./nexus/App"));
 
 const path = window.location.pathname;
-const App = path.startsWith("/reset-password") ? ResetPasswordPage
+const App = path.startsWith("/verify-email") ? VerifyEmailPage
+  : path.startsWith("/reset-password") ? ResetPasswordPage
   : path.startsWith("/vendor") ? VendorApp
   : path.startsWith("/nexus") || path.startsWith("/admin") ? NexusApp
   : CustomerApp;
