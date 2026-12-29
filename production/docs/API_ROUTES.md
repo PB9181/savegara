@@ -13,10 +13,13 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 🌐 `GET /site` — coming-soon state, social links, Plus prices, categories
 
 ## Customer auth + verification
-- 🌐 `POST /auth/customer/signup` — name, mobile (98… or +country), email optional, password, consent; optional address (label/area/municipality/ward/tole/landmark/directions/city/GPS pin) saved as default, optional `interestCategorySlugs[]` saved as category deal alerts; referral join notifies inviter
+- 🌐 `POST /auth/customer/signup` — name, mobile (98… or +country) AND email (both required, spam filter), password, consent; optional address saved as default, optional `interestCategorySlugs[]` saved as category deal alerts; referral join notifies inviter. Signup protection: disposable-email block, canonical-email duplicate check (+tag/Gmail dots), honeypot `website`, optional Turnstile `turnstileToken` (enforced when `TURNSTILE_SECRET_KEY` set), 10 signups/hour/IP + 5/hour/identifier. Response carries `emailVerification` — a one-time verification link (24h, SHA-256 hash only) is emailed via Resend; unverified customers: browse/save + 1 active pay-at-venue claim only (Plus/scratch/draws/support/community/points locked). Mobile OTP verification waits for an SMS provider (honest gap)
+- 🌐 `POST /auth/email-verification/verify` {token} — consume emailed link (page `/verify-email?token=…`, button tap consumes, prefetch-safe); customer + vendor
+- 👤/🏪/🌐 `POST /auth/email-verification/resend` — signed-in resend (60s cooldown, max 5/day) or signed-out {kind,email} with generic 202 (no enumeration)
+- ⚠️ Needs `database/migrations/025-email-verification-signup-spam.sql` run once on live D1 before deploy; existing accounts grandfathered email-verified, new signups must verify. Vendor publish gate = Nexus approval + signed contract + verified email
 - 🌐 `POST /auth/customer/login`
 - 👤 `POST /auth/logout`
-- 👤 `POST /auth/otp/send` — mobile/email code (test mode until SMS/email provider)
+- 👤 `POST /auth/otp/send` — email code real via Resend in production; SMS code honest 501 until SMS provider (test code only outside production)
 - 👤 `POST /auth/otp/verify`
 - 👤/🏪/🛡 `POST /auth/password/change` {currentPassword, newPassword} —
   signed-in change for customer/vendor/Nexus (Nexus 12+ chars, others 8+);
