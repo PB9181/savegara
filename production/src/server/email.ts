@@ -157,3 +157,60 @@ export async function sendEmail(
     return { ok: false, status: 0 };
   }
 }
+
+/** Send one email-verification link. Same honesty rules as reset email:
+ *  never throws, never logs the link/token/recipient/key. */
+export async function sendEmailVerificationEmail(
+  env: Env,
+  input: { to: string; name: string; kind: "customer" | "vendor";
+    verifyUrl: string; expiresInHours: number; idempotencyKey: string },
+): Promise<ResetEmailResult> {
+  if (!emailResetConfigured(env)) return { ok: false, status: 0 };
+  const label = input.kind === "vendor" ? "Vendor Portal" : "customer";
+  const subject = "Verify your SaveGara email";
+  const text = [
+    `Hi ${input.name},`, "",
+    `Confirm this email for your SaveGara ${label} account:`, "",
+    input.verifyUrl, "",
+    `The link works once and expires in ${input.expiresInHours} hours.`,
+    "Until your email is verified, some SaveGara features stay limited",
+    "(vendors cannot publish offers; customers have claim/rewards limits).",
+    "", "If you did not create a SaveGara account, ignore this email.",
+    "SaveGara will never ask for your password by email, chat or phone.",
+    "", "— SaveGara (savegara.com)",
+  ].join("\n");
+  const html = [
+    `<p>Hi ${escapeHtml(input.name)},</p>`,
+    `<p>Confirm this email for your SaveGara ${escapeHtml(label)} account:</p>`,
+    `<p><a href="${escapeHtml(input.verifyUrl)}" style="display:inline-block;background:#443B78;color:#ffffff;` +
+      `padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600">Verify my email</a></p>`,
+    `<p>This link works <strong>once</strong> and expires in ${input.expiresInHours} hours. ` +
+      `If the button does not work, copy this address into your browser:</p>`,
+    `<p style="word-break:break-all">${escapeHtml(input.verifyUrl)}</p>`,
+    `<p>Until your email is verified, some SaveGara features stay limited.</p>`,
+    `<p>If you did not create a SaveGara account, ignore this email.</p>`,
+    `<p>— SaveGara (savegara.com)</p>`,
+  ].join("\n");
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.RESEND_API_KEY!.trim()}`,
+        "content-type": "application/json",
+        "idempotency-key": `email-verification/${input.idempotencyKey}`,
+      },
+      body: JSON.stringify({ from: env.EMAIL_FROM!.trim(), to: [input.to],
+        subject, text, html, tags: [{ name: "kind", value: "email_verification" }] }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      console.error(`Resend verification email failed: HTTP ${res.status}`);
+      return { ok: false, status: res.status };
+    }
+    const data = (await res.json().catch(() => ({}))) as { id?: string };
+    return { ok: true, providerId: data.id, status: res.status };
+  } catch {
+    console.error("Resend verification email failed: network/timeout");
+    return { ok: false, status: 0 };
+  }
+}

@@ -18,6 +18,11 @@ export interface Env {
   ACCOUNT_ENCRYPTION_KEY?: string;
   /** Optional later: Google Maps Platform key. Free-pin works without it. */
   GOOGLE_MAPS_API_KEY?: string;
+  /** Cloudflare Turnstile signup captcha (optional; honeypot + rate limits
+   *  + email verification run regardless). Secret never committed. */
+  TURNSTILE_SECRET_KEY?: string;
+  /** Turnstile public site key, exposed via /site-status when set. */
+  TURNSTILE_SITE_KEY?: string;
 }
 
 export type SessionKind = "customer" | "vendor" | "nexus";

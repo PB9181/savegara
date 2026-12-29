@@ -7,7 +7,7 @@ import {
   type Env,
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
-import { emailResetConfigured, sendPasswordResetEmail, sendEmail } from "./email";
+import { emailResetConfigured, sendPasswordResetEmail, sendEmail, sendEmailVerificationEmail } from "./email";
 import { pdfResponse, buildInvoicePdf, invoicePdfResponse, signedContractPdfResponse } from "./pdf";
 import {
   accountEncryptionConfigured, decryptAccountSecret, encryptAccountSecret,
@@ -689,6 +689,14 @@ app.get("/api/v1/site-status", async (c) => c.json({
         (emailResetConfigured(c.env) ? " and claim emails" : "") + " are how SaveGara reaches you for now." },
   },
   points: POINTS_RULES,
+  signupProtection: {
+    emailAndMobileRequired: true,
+    emailVerification: emailResetConfigured(c.env),
+    // Honest: no SMS provider yet, so mobile is collected + unique at
+    // signup but cannot be OTP-verified until a provider is connected.
+    smsVerificationAvailable: false,
+    turnstileSiteKey: c.env.TURNSTILE_SITE_KEY?.trim() || null,
+  },
 }));
 
 // Vendor agreement (growth-first, no binding period). Full text in
@@ -822,15 +830,22 @@ async function signedContractData(db: any, vendorId: string) {
  *  offer may go LIVE only when Nexus has approved the vendor AND the
  *  current vendor agreement is signed. Both, not either. */
 async function publishGate(db: any, vendorId: string) {
-  const vendor = await first<any>(db, "SELECT status FROM vendors WHERE id = ?", vendorId);
+  const vendor = await first<any>(db,
+    "SELECT status, email_verified_at FROM vendors WHERE id = ?", vendorId)
+    .catch(() => first<any>(db, "SELECT status FROM vendors WHERE id = ?", vendorId));
   const acceptance = await contractAcceptance(db, vendorId);
   const approved = vendor?.status === "active";
   const contractSigned = !!acceptance;
+  // Pre-migration-025 rows have no column: undefined = not yet enforced.
+  const emailVerified = vendor?.email_verified_at === undefined
+    ? true : !!vendor.email_verified_at;
   const reasons: string[] = [];
   if (!approved) reasons.push(vendor?.status === "pending_approval"
     ? "waiting for Nexus approval" : `vendor status is ${vendor?.status ?? "unknown"}, not approved`);
   if (!contractSigned) reasons.push(`vendor agreement v${CONTRACT_VERSION} not signed yet (Business tab)`);
-  return { approved, contractSigned, canPublish: approved && contractSigned, reasons,
+  if (!emailVerified) reasons.push("email not verified yet (open the verification link we emailed, or resend it in the Vendor Portal)");
+  return { approved, contractSigned, emailVerified,
+    canPublish: approved && contractSigned && emailVerified, reasons,
     draftReason: reasons.length ? `Draft only — ${reasons.join(" + ")}. Customers cannot see this yet.` : null };
 }
 /** A "Pending Nexus approval" notification is history once the vendor is
@@ -1204,6 +1219,137 @@ app.get("/api/v1/deals/:id", async (c) => {
   });
 });
 
+
+// ------------------------------------------------- signup spam protection
+// From day one: BOTH email + mobile are required to open an account.
+// Email is verified by a one-time link (Resend). Mobile is collected and
+// unique now; OTP verification of the mobile waits for an SMS provider
+// (honest gap — never faked). Layers: disposable-email block, canonical
+// email duplicate check (+tag / Gmail dots), honeypot, optional
+// Cloudflare Turnstile, per-IP + per-identifier signup rate limits, and
+// unverified-account limits (below) so a spam account can do very little.
+export const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  "mailinator.com","tempmail.com","temp-mail.org","temp-mail.io","guerrillamail.com",
+  "guerrillamail.net","sharklasers.com","10minutemail.com","10minutemail.net",
+  "yopmail.com","yopmail.net","throwawaymail.com","fakeinbox.com","getnada.com",
+  "nada.email","maildrop.cc","trashmail.com","trashmail.net","mohmal.com",
+  "emailondeck.com","tempinbox.com","mytemp.email","burnermail.io","dispostable.com",
+  "mailnesia.com","spamgourmet.com","mintemail.com","mailcatch.com","inboxkitten.com",
+  "tempr.email","discard.email","anonaddy.me","33mail.com","spam4.me","binkmail.com",
+  "safetymail.info","filzmail.com","wegwerfmail.de","einrot.com","kurzepost.de",
+]);
+export function canonicalEmail(email: string): string {
+  const [localRaw, domainRaw] = email.trim().toLowerCase().split("@");
+  if (!localRaw || !domainRaw) return email.trim().toLowerCase();
+  let local = localRaw.split("+")[0];
+  let domain = domainRaw;
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") local = local.replaceAll(".", "");
+  return `${local}@${domain}`;
+}
+export function isDisposableEmail(email: string): boolean {
+  const domain = email.trim().toLowerCase().split("@")[1] ?? "";
+  if (DISPOSABLE_EMAIL_DOMAINS.has(domain)) return true;
+  // subdomains of disposable providers (x.mailinator.com etc.)
+  return [...DISPOSABLE_EMAIL_DOMAINS].some((d) => domain.endsWith(`.${d}`));
+}
+const spamFields = {
+  // Honeypot: real forms keep this hidden + empty; bots fill every field.
+  website: z.string().max(200).optional(),
+  turnstileToken: z.string().max(4096).optional(),
+};
+async function signupGuard(c: AppContext, kind: "customer" | "vendor",
+  email: string, mobile: string,
+  input: { website?: string; turnstileToken?: string }): Promise<Response | null> {
+  if (input.website?.trim())
+    return c.json({ error: "spam_blocked", message: "Signup blocked. If you are a real person, leave the hidden field empty and try again." }, 422);
+  if (isDisposableEmail(email))
+    return c.json({ error: "disposable_email",
+      message: "Please use a real email address — temporary/disposable inboxes cannot open a SaveGara account." }, 422);
+  // Optional Turnstile: enforced only when the secret is configured.
+  if (c.env.TURNSTILE_SECRET_KEY?.trim()) {
+    if (!input.turnstileToken)
+      return c.json({ error: "captcha_required", message: "Please complete the human check and try again." }, 422);
+    try {
+      const ip = c.req.header("cf-connecting-ip") ?? undefined;
+      const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ secret: c.env.TURNSTILE_SECRET_KEY.trim(),
+          response: input.turnstileToken, ...(ip ? { remoteip: ip } : {}) }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const data = await res.json().catch(() => ({})) as any;
+      if (!data?.success)
+        return c.json({ error: "captcha_failed", message: "Human check failed. Please try again." }, 422);
+    } catch {
+      return c.json({ error: "captcha_failed", message: "Human check could not be verified. Please try again." }, 422);
+    }
+  }
+  // Rate limits via auth_attempts (migration 024): max 10 signups/hour/IP,
+  // max 5/hour for the same email+mobile. Graceful pre-migration.
+  const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const idHash = await sha256Hex(`savegara-signup:${kind}:${canonicalEmail(email)}:${mobile}`);
+  const ipHash = await sha256Hex(`savegara-signup-ip:${ip}`);
+  const since = new Date(Date.now() - 3600_000).toISOString();
+  const byIp = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM auth_attempts WHERE kind=? AND ip_hash=? AND created_at>?`,
+    `signup_${kind}`, ipHash, since).catch(() => null);
+  const byId = await first<any>(c.env.DB,
+    `SELECT COUNT(*) n FROM auth_attempts WHERE kind=? AND identifier_hash=? AND created_at>?`,
+    `signup_${kind}`, idHash, since).catch(() => null);
+  if ((byIp?.n ?? 0) >= 10 || (byId?.n ?? 0) >= 5)
+    return c.json({ error: "rate_limited",
+      message: "Too many signup attempts. Wait an hour, or sign in if you already have an account." }, 429);
+  await run(c.env.DB,
+    "INSERT INTO auth_attempts (id,kind,identifier_hash,ip_hash,success,created_at) VALUES (?,?,?,?,0,?)",
+    newId("auth"), `signup_${kind}`, idHash, ipHash, nowIso()).catch(() => {});
+  return null;
+}
+
+export const EMAIL_VERIFICATION_HOURS = 24;
+/** Issue a fresh verification link (invalidates older ones) and email it.
+ *  Returns whether the email was actually accepted by Resend. The plain
+ *  token is returned ONLY outside production (tests), like OTP test mode. */
+async function issueEmailVerification(c: AppContext, kind: "customer" | "vendor",
+  accountId: string, name: string, email: string) {
+  const token = randomToken(32), id = newId("evf"), now = nowIso();
+  const expiresAt = new Date(Date.now() + EMAIL_VERIFICATION_HOURS * 3600_000).toISOString();
+  await run(c.env.DB,
+    `UPDATE email_verification_tokens SET invalidated_at=?
+      WHERE account_kind=? AND account_id=? AND used_at IS NULL AND invalidated_at IS NULL`,
+    now, kind, accountId).catch(() => {});
+  await run(c.env.DB,
+    `INSERT INTO email_verification_tokens
+       (id, account_kind, account_id, email, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    id, kind, accountId, email, await sha256Hex(token), expiresAt, now);
+  const base = (c.env.APP_BASE_URL ?? "https://app.savegara.com").replace(/\/+$/, "");
+  const sent = await sendEmailVerificationEmail(c.env, {
+    to: email, name, kind, verifyUrl: `${base}/verify-email?token=${token}`,
+    expiresInHours: EMAIL_VERIFICATION_HOURS, idempotencyKey: id });
+  return { sent: sent.ok, expiresInHours: EMAIL_VERIFICATION_HOURS,
+    ...(c.env.APP_ENV !== "production" ? { testToken: token } : {}) };
+}
+function emailVerificationState(sent: boolean) {
+  return { required: true, verified: false, sent,
+    expiresInHours: EMAIL_VERIFICATION_HOURS,
+    message: sent
+      ? `We emailed a verification link — open it within ${EMAIL_VERIFICATION_HOURS} hours to verify your email. Check spam/promotions if you cannot see it.`
+      : "Your account is created, but the verification email could not be sent right now. Sign in and tap Resend verification email.",
+    phone: { required: true, verified: false, smsVerificationAvailable: false,
+      message: "Mobile number is saved. SMS verification is not connected yet — token/prepay deals open once it is." } };
+}
+/** Unverified customer limits: browse/save freely, but money/rewards/
+ *  support/community need a verified email. Pay-at-venue: 1 active claim. */
+async function customerEmailVerified(db: any, userId: string): Promise<boolean> {
+  const u = await first<any>(db, "SELECT email_verified_at FROM users WHERE id=?", userId)
+    .catch(() => null);
+  return !!u?.email_verified_at;
+}
+const emailVerifyRequired = (c: AppContext, what: string) => c.json({
+  error: "email_verification_required",
+  message: `Verify your email first to ${what}. Open the link we emailed you, or resend it from your profile.` }, 403);
+
 // ---------------------------------------------------------------- customer auth
 const SIGNUP_INTERESTS = ["dental", "health", "food", "spa", "stays", "education",
   "schools", "recreation", "groceries", "salon", "fitness", "transport", "lifestyle",
@@ -1211,7 +1357,9 @@ const SIGNUP_INTERESTS = ["dental", "health", "food", "spa", "stays", "education
 const customerSignup = z.object({
   name: z.string().trim().min(2).max(80),
   mobile: mobileSchema,
-  email: emailSchema.optional(),
+  // Both email + mobile are required from day one (spam filter).
+  email: emailSchema,
+  ...spamFields,
   address: z.object({
     label: z.string().trim().min(1).max(40).default("Home"),
     area: z.string().trim().max(80).optional(),
@@ -1233,16 +1381,28 @@ const customerSignup = z.object({
 app.post("/api/v1/auth/customer/signup", async (c) => {
   const input = await body(c, customerSignup);
   if (isResponse(input)) return input;
+  const guard = await signupGuard(c, "customer", input.email, input.mobile, input);
+  if (guard) return guard;
+  const canonical = canonicalEmail(input.email);
   const existing = await first(c.env.DB,
-    "SELECT id FROM users WHERE mobile = ? OR (? IS NOT NULL AND email = ?)",
-    input.mobile, input.email ?? null, input.email ?? null);
+    `SELECT id FROM users WHERE mobile = ? OR email = ?
+       OR email_canonical = ?`,
+    input.mobile, input.email, canonical).catch(() => first(c.env.DB,
+    "SELECT id FROM users WHERE mobile = ? OR email = ?", input.mobile, input.email));
   if (existing) return c.json({ error: "conflict", message: "Mobile or email already registered" }, 409);
   const id = newId("usr"), now = nowIso();
   await run(c.env.DB,
-    `INSERT INTO users (id, name, mobile, email, password_hash, referral_code, consent_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, input.name, input.mobile, input.email ?? null, await hashPassword(input.password),
-    `SG${randomDigits(6)}`, now, now, now);
+    `INSERT INTO users (id, name, mobile, email, email_canonical, password_hash, referral_code, consent_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, input.name, input.mobile, input.email, canonical, await hashPassword(input.password),
+    `SG${randomDigits(6)}`, now, now, now).catch(async (e: any) => {
+      if (!String(e?.message ?? e).includes("email_canonical")) throw e;
+      await run(c.env.DB,
+        `INSERT INTO users (id, name, mobile, email, password_hash, referral_code, consent_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, input.name, input.mobile, input.email, await hashPassword(input.password),
+        `SG${randomDigits(6)}`, now, now, now);
+    });
   const signupAddress = input.address;
   if (signupAddress && (signupAddress.area || signupAddress.municipality || signupAddress.ward ||
       signupAddress.tole || signupAddress.landmark || signupAddress.directionsNote ||
@@ -1280,7 +1440,12 @@ app.post("/api/v1/auth/customer/signup", async (c) => {
   }
   const token = await createSession(c, { userId: id });
   await activity(c.env.DB, "customer", id, "customer_joined", "user", id, `${input.name} joined`);
-  return c.json({ user: { id, name: input.name, mobile: input.mobile, email: input.email ?? null, mobileVerified: false }, token }, 201);
+  const verification = await issueEmailVerification(c, "customer", id, input.name, input.email)
+    .catch(() => ({ sent: false, expiresInHours: EMAIL_VERIFICATION_HOURS }));
+  return c.json({ user: { id, name: input.name, mobile: input.mobile, email: input.email,
+      mobileVerified: false, emailVerified: false }, token,
+    emailVerification: { ...emailVerificationState(verification.sent),
+      ...(verification as any).testToken ? { testToken: (verification as any).testToken } : {} } }, 201);
 });
 
 // Login throttling (migration 024): 10 failures / 15 min per account+IP.
@@ -1375,10 +1540,12 @@ app.post("/api/v1/auth/otp/send", requireKind("customer"), async (c) => {
   const own = input.channel === "sms" ? account?.mobile : account?.email;
   if (!own || destination !== own)
     return c.json({ error: "validation", message: "Code can only be sent to your account mobile/email" }, 422);
-  // Production has no SMS/email provider yet: refuse before creating a code
-  // nobody can receive (and before burning the 60s resend window).
-  if (c.env.APP_ENV === "production")
-    return c.json({ ok: false, error: "provider_not_connected", message: "SMS/email provider not connected yet — mobile verification is not available yet. Pay-at-venue deals can still be claimed with your account." }, 501);
+  // No SMS provider yet: refuse SMS honestly before creating a code nobody
+  // can receive. Email codes are real (Resend) when configured.
+  if (c.env.APP_ENV === "production" && input.channel === "sms")
+    return c.json({ ok: false, error: "provider_not_connected", message: "SMS provider not connected yet — mobile verification is not available yet. Verify your email instead; pay-at-venue deals can still be claimed with your account." }, 501);
+  if (c.env.APP_ENV === "production" && input.channel === "email" && !emailResetConfigured(c.env))
+    return c.json({ ok: false, error: "provider_not_connected", message: "Email sending is not configured yet." }, 501);
   const recent = await first<any>(c.env.DB,
     "SELECT created_at FROM otp_codes WHERE destination = ? AND consumed_at IS NULL ORDER BY created_at DESC", destination);
   if (recent && Date.now() - Date.parse(recent.created_at) < 60_000)
@@ -1389,6 +1556,16 @@ app.post("/api/v1/auth/otp/send", requireKind("customer"), async (c) => {
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     newId("otp"), c.get("session")!.userId, destination, input.channel,
     await sha256Hex(code), new Date(Date.now() + 5 * 60_000).toISOString(), nowIso());
+  if (c.env.APP_ENV === "production") {
+    const sent = await sendEmail(c.env, { to: destination,
+      subject: "Your SaveGara verification code",
+      text: `Your SaveGara email verification code is ${code}. It expires in 5 minutes.\n\nIf you did not ask for this, ignore this email.\n\n— SaveGara (savegara.com)`,
+      idempotencyKey: `otp-email/${c.get("session")!.userId}/${destination}/${code}`,
+      tag: "otp_email" });
+    if (!sent.ok)
+      return c.json({ ok: false, error: "email_failed", message: "Verification email could not be sent. Try the verification link resend instead." }, 502);
+    return c.json({ ok: true, message: "Verification code emailed — it expires in 5 minutes.", expiresInSeconds: 300 });
+  }
   return c.json({ ok: true, testMode: true, message: "Test mode — no SMS/email sent", testCode: code, expiresInSeconds: 300 });
 });
 
@@ -1412,6 +1589,99 @@ app.post("/api/v1/auth/otp/verify", requireKind("customer"), async (c) => {
   await run(c.env.DB, `UPDATE users SET ${column} = ?, updated_at = ? WHERE id = ?`,
     nowIso(), nowIso(), c.get("session")!.userId);
   return c.json({ ok: true, verified: row.channel });
+});
+
+
+// Email verification link: opening the page does NOT consume the token
+// (mail-scanner prefetch safe); the page POSTs here on button tap.
+app.post("/api/v1/auth/email-verification/verify", async (c) => {
+  const input = await body(c, z.object({ token: z.string().trim().min(20).max(200) }));
+  if (isResponse(input)) return input;
+  const row = await first<any>(c.env.DB,
+    "SELECT * FROM email_verification_tokens WHERE token_hash = ?",
+    await sha256Hex(input.token)).catch(() => null);
+  if (!row || row.used_at || row.invalidated_at)
+    return c.json({ error: "invalid_token",
+      message: "This verification link is invalid or already used. Sign in and resend a fresh link." }, 400);
+  if (row.expires_at < nowIso())
+    return c.json({ error: "expired_token",
+      message: `This verification link expired (links last ${EMAIL_VERIFICATION_HOURS} hours). Sign in and resend a fresh link.` }, 400);
+  const now = nowIso();
+  await run(c.env.DB, "UPDATE email_verification_tokens SET used_at=? WHERE id=?", now, row.id);
+  if (row.account_kind === "customer")
+    await run(c.env.DB, "UPDATE users SET email_verified_at=?, updated_at=? WHERE id=?",
+      now, now, row.account_id);
+  else
+    await run(c.env.DB, "UPDATE vendors SET email_verified_at=?, updated_at=? WHERE id=?",
+      now, now, row.account_id).catch(() => {});
+  await activity(c.env.DB, row.account_kind, row.account_id, "email_verified",
+    row.account_kind, row.account_id, "Email verified").catch(() => {});
+  return c.json({ ok: true, kind: row.account_kind, emailVerified: true,
+    signInPath: row.account_kind === "vendor" ? "/vendor" : "/",
+    message: row.account_kind === "vendor"
+      ? "Email verified ✓ You can publish offers once Nexus approves you and your contract is signed."
+      : "Email verified ✓ Your SaveGara account is fully open." });
+});
+
+// Resend: signed-in (customer/vendor) always; signed-out by email+kind
+// with a generic response (no account enumeration) + strict cooldowns.
+app.post("/api/v1/auth/email-verification/resend", async (c) => {
+  const input = await body(c, z.object({
+    kind: z.enum(["customer", "vendor"]).optional(),
+    email: emailSchema.optional(), ...spamFields }));
+  if (isResponse(input)) return input;
+  if (input.website?.trim())
+    return c.json({ ok: true, message: "If that account needs verification, a fresh link is on its way." }, 202);
+  const session = c.get("session");
+  let kind: "customer" | "vendor" | null = null, accountId = "", name = "", email = "";
+  if (session?.kind === "customer") {
+    const u = await first<any>(c.env.DB, "SELECT id,name,email,email_verified_at FROM users WHERE id=?", session.userId);
+    if (!u?.email) return c.json({ error: "no_email", message: "No email on this account." }, 422);
+    if (u.email_verified_at) return c.json({ ok: true, alreadyVerified: true, message: "Your email is already verified ✓" });
+    kind = "customer"; accountId = u.id; name = u.name; email = u.email;
+  } else if (session?.kind === "vendor") {
+    const v = await first<any>(c.env.DB,
+      "SELECT id,owner_name,business_name,email,email_verified_at FROM vendors WHERE id=?", session.vendorId)
+      .catch(() => null);
+    if (!v?.email) return c.json({ error: "no_email", message: "No email on this vendor account." }, 422);
+    if (v.email_verified_at) return c.json({ ok: true, alreadyVerified: true, message: "Your email is already verified ✓" });
+    kind = "vendor"; accountId = v.id; name = v.owner_name ?? v.business_name; email = v.email;
+  } else if (input.kind && input.email) {
+    const row = input.kind === "customer"
+      ? await first<any>(c.env.DB, "SELECT id,name,email,email_verified_at FROM users WHERE email=? OR email_canonical=?",
+          input.email, canonicalEmail(input.email)).catch(() => null)
+      : await first<any>(c.env.DB, "SELECT id,owner_name AS name,email,email_verified_at FROM vendors WHERE email=? OR email_canonical=?",
+          input.email, canonicalEmail(input.email)).catch(() => null);
+    if (row && !row.email_verified_at) {
+      kind = input.kind; accountId = row.id; name = row.name; email = row.email;
+    }
+  } else {
+    return c.json({ error: "validation", message: "Sign in, or give your account type and email." }, 422);
+  }
+  const generic = { ok: true, message: "If that account needs verification, a fresh link is on its way. Check spam/promotions too." };
+  if (!kind) return c.json(generic, 202);
+  // Cooldown 60s + max 5 links/day/account (signup link counts).
+  const recent = await all<any>(c.env.DB,
+    `SELECT created_at FROM email_verification_tokens
+      WHERE account_kind=? AND account_id=? ORDER BY created_at DESC LIMIT 10`,
+    kind, accountId).catch(() => []);
+  const last = recent[0]?.created_at;
+  if (last && Date.now() - Date.parse(last) < 60_000)
+    return session ? c.json({ error: "rate_limited", message: "Wait 60 seconds before resending." }, 429)
+      : c.json(generic, 202);
+  const today = recent.filter((r) => Date.now() - Date.parse(r.created_at) < 24 * 3600_000).length;
+  if (today >= 5)
+    return session ? c.json({ error: "rate_limited", message: "Maximum 5 verification links per day. Try again tomorrow." }, 429)
+      : c.json(generic, 202);
+  const verification = await issueEmailVerification(c, kind, accountId, name, email)
+    .catch(() => ({ sent: false, expiresInHours: EMAIL_VERIFICATION_HOURS }));
+  if (!session) return c.json(generic, 202);
+  if (!verification.sent)
+    return c.json({ ok: false, error: "email_failed",
+      message: "Verification email could not be sent right now. Try again in a few minutes." }, 502);
+  return c.json({ ok: true, sent: true,
+    message: `Verification link emailed — open it within ${EMAIL_VERIFICATION_HOURS} hours.`,
+    ...((verification as any).testToken ? { testToken: (verification as any).testToken } : {}) });
 });
 
 // ------------------------------------------------- customer saved addresses
@@ -1541,6 +1811,15 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
   const needsVerified = deal.payment_mode !== "pay_at_venue";
   if (needsVerified && !user.mobile_verified_at)
     return c.json({ error: "verification_required", message: "Verify your mobile first for token/prepay deals" }, 403);
+  if (!user.email_verified_at) {
+    // Spam-account limit: one active pay-at-venue claim until email verified.
+    if ((input.redeemPoints ?? 0) > 0) return emailVerifyRequired(c, "redeem points");
+    const activeCount = await first<any>(c.env.DB,
+      `SELECT COUNT(*) n FROM claims WHERE user_id=? AND status IN ('pending_acceptance','issued')`,
+      userId);
+    if ((activeCount?.n ?? 0) >= 1)
+      return emailVerifyRequired(c, "hold more than one active claim");
+  }
   if (deal.quantity_total != null && deal.quantity_claimed + partySize > deal.quantity_total)
     return c.json({ error: "sold_out", message: "Not enough quantity left" }, 409);
   let slot: any = null;
@@ -1710,12 +1989,19 @@ const vendorSignup = z.object({
   city: z.string().trim().max(60).default("Kathmandu Valley"),
   contractAccepted: z.literal(true, { message: "Vendor contract acceptance required" }),
   signerName: z.string().trim().min(2).max(80),
+  ...spamFields,
 });
 
 app.post("/api/v1/vendor/auth/signup", async (c) => {
   const input = await body(c, vendorSignup);
   if (isResponse(input)) return input;
-  const existing = await first(c.env.DB, "SELECT id FROM vendors WHERE email = ?", input.email);
+  const guard = await signupGuard(c, "vendor", input.email, input.mobile, input);
+  if (guard) return guard;
+  const canonical = canonicalEmail(input.email);
+  const existing = await first(c.env.DB,
+    "SELECT id FROM vendors WHERE email = ? OR email_canonical = ?",
+    input.email, canonical).catch(() =>
+    first(c.env.DB, "SELECT id FROM vendors WHERE email = ?", input.email));
   if (existing) return c.json({ error: "conflict", message: "Vendor email already registered" }, 409);
   const vendorId = newId("ven"), staffId = newId("stf"), now = nowIso();
   // Next registry number; unique index guards a simultaneous signup, retry once.
@@ -1725,10 +2011,10 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
       "SELECT COALESCE(MAX(vendor_number), 0) + 1 AS n FROM vendors");
     try {
       await run(c.env.DB,
-        `INSERT INTO vendors (id, vendor_number, business_name, slug, owner_name, email, mobile, category, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?)`,
+        `INSERT INTO vendors (id, vendor_number, business_name, slug, owner_name, email, email_canonical, mobile, category, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?)`,
         vendorId, next.n, input.businessName, `${slugify(input.businessName)}-${vendorId.slice(-6)}`,
-        input.ownerName, input.email, input.mobile, input.category ?? null, now, now);
+        input.ownerName, input.email, canonical, input.mobile, input.category ?? null, now, now);
       vendorNumber = next.n;
     } catch (e: any) {
       if (!String(e?.message ?? e).includes("vendor_number") || attempt === 2) throw e;
@@ -1751,8 +2037,13 @@ app.post("/api/v1/vendor/auth/signup", async (c) => {
     await activity(c.env.DB, "vendor", vendorId, "contract_accepted", "vendor", vendorId,
       `Accepted vendor agreement ${CONTRACT_VERSION} by ${input.signerName} at signup`);
   const token = await createSession(c, { vendorStaffId: staffId });
+  const verification = await issueEmailVerification(c, "vendor", vendorId, input.ownerName, input.email)
+    .catch(() => ({ sent: false, expiresInHours: EMAIL_VERIFICATION_HOURS }));
   return c.json({ vendor: { id: vendorId, vendorNumber: vendorNumberLabel(vendorNumber),
-    businessName: input.businessName, status: "pending_approval" }, token }, 201);
+      businessName: input.businessName, status: "pending_approval",
+      emailVerified: false, mobileVerified: false }, token,
+    emailVerification: { ...emailVerificationState(verification.sent),
+      ...(verification as any).testToken ? { testToken: (verification as any).testToken } : {} } }, 201);
 });
 
 app.post("/api/v1/vendor/auth/login", async (c) => {
@@ -1787,6 +2078,8 @@ app.get("/api/v1/vendor/me", requireKind("vendor"), async (c) => {
       id: vendor.id, vendorNumber: vendorNumberLabel(vendor.vendor_number),
       businessName: vendor.business_name, status: vendor.status,
       email: vendor.email, mobile: vendor.mobile, category: vendor.category,
+      emailVerified: vendor.email_verified_at === undefined ? true : !!vendor.email_verified_at,
+      mobileVerified: !!vendor.mobile_verified_at,
       contractSigned: !!acceptance, contractVersion: CONTRACT_VERSION, publishGate: gate,
       contractAcceptance: acceptance, description: vendor.description ?? undefined,
       panOrRegistration: vendor.pan_or_registration ?? undefined,
@@ -3467,6 +3760,8 @@ app.get("/api/v1/nexus/overview", requireKind("nexus"), async (c) => {
     exceptions: {
       pendingVendorApprovals: pending.map((v) => ({
         id: v.id, businessName: v.business_name, email: v.email, mobile: v.mobile,
+        emailVerified: v.email_verified_at === undefined ? true : !!v.email_verified_at,
+        mobileVerified: !!v.mobile_verified_at,
         category: v.category, createdAt: v.created_at,
       })),
       openSupportTickets: openTickets,
@@ -4550,6 +4845,8 @@ app.post("/api/v1/plus/subscribe", requireKind("customer"), async (c) => {
   const input = await body(c, plusSubscribe);
   if (isResponse(input)) return input;
   const userId = c.get("session")!.userId!;
+  if (!(await customerEmailVerified(c.env.DB, userId)))
+    return emailVerifyRequired(c, "join SaveGara Plus");
   if (await activePlus(c.env.DB, userId))
     return c.json({ error: "conflict", message: "You already have active SaveGara Plus" }, 409);
   const pending = await first<any>(c.env.DB,
@@ -4790,6 +5087,8 @@ app.get("/api/v1/rewards/me", requireKind("customer"), async (c) => {
 
 app.post("/api/v1/rewards/scratch", requireKind("customer"), async (c) => {
   const userId = c.get("session")!.userId!;
+  if (!(await customerEmailVerified(c.env.DB, userId)))
+    return emailVerifyRequired(c, "play Scratch & Win");
   const today = kathmanduDate();
   const existing = await first<any>(c.env.DB,
     "SELECT * FROM scratch_plays WHERE user_id = ? AND play_date = ?", userId, today).catch(() => null);
@@ -4859,6 +5158,8 @@ app.post("/api/v1/rewards/scratch", requireKind("customer"), async (c) => {
 
 app.post("/api/v1/rewards/draw/enter", requireKind("customer"), async (c) => {
   const userId = c.get("session")!.userId!;
+  if (!(await customerEmailVerified(c.env.DB, userId)))
+    return emailVerifyRequired(c, "enter prize draws");
   const input = await body(c, z.object({ drawId: z.string().trim().max(120).optional() }));
   if (isResponse(input)) return input;
   const cfg = await rewardsConfig(c.env.DB);
@@ -5353,6 +5654,9 @@ app.post("/api/v1/chat/escalate", async (c) => {
       supportPhone: company.supportPhone || company.whatsapp || null,
       message: "Tickets are for registered customers. Sign in to open one, or email/call us and we will help." }, 401);
   }
+  if (!(await customerEmailVerified(c.env.DB, session.userId)))
+    return c.json({ ok: false, error: "email_verification_required", ticketCreated: false,
+      message: "Verify your email first to open a support ticket. Open the link we emailed you, or resend it from your profile." }, 403);
   const account = await first<any>(c.env.DB,
     "SELECT name,mobile,email FROM users WHERE id=?", session.userId).catch(() => null);
   const contactName = account?.name ?? null;
@@ -5411,6 +5715,15 @@ app.post("/api/v1/support/tickets", async (c) => {
   const session = c.get("session");
   if (!session || !["customer", "vendor"].includes(session.kind))
     return c.json({ error: "unauthorized", message: "Sign in to contact support" }, 401);
+  if (session.kind === "customer" &&
+      !(await customerEmailVerified(c.env.DB, session.userId!)))
+    return emailVerifyRequired(c, "open a support ticket");
+  if (session.kind === "vendor") {
+    const v = await first<any>(c.env.DB,
+      "SELECT email_verified_at FROM vendors WHERE id=?", session.vendorId).catch(() => null);
+    if (v && v.email_verified_at === null)
+      return emailVerifyRequired(c, "open a support ticket");
+  }
   const input = await body(c, z.object({
     subject: z.string().trim().min(3).max(160),
     body: z.string().trim().min(3).max(4000),
@@ -5710,6 +6023,8 @@ function mapCommunity(r: any) {
     reviewReason: r.review_reason ?? null, reviewedAt: r.reviewed_at ?? null };
 }
 app.post("/api/v1/community", requireKind("customer"), async (c) => {
+  if (!(await customerEmailVerified(c.env.DB, c.get("session")!.userId!)))
+    return emailVerifyRequired(c, "submit spotted deals");
   const input = await body(c, z.object({ title: z.string().trim().min(3).max(160),
     vendorName: z.string().trim().min(2).max(120), area: z.string().trim().max(80).optional(),
     categorySlug: z.string().trim().max(60).optional(), normalPricePaisa: z.number().int().positive().optional(),
