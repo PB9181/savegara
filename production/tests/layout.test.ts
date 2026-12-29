@@ -7,12 +7,12 @@ const css = readFileSync("src/customer/app.css", "utf8");
 const deal = (id: string, cats: string[]) => ({ id, categories: cats, category: cats[0] });
 
 describe("recommended layout", () => {
-  it("home grid caps at two compact rows and excludes featured", () => {
-    const deals = Array.from({ length: 12 }, (_, i) => deal(`d${i}`, ["spa"]));
+  it("home grid caps one list at 12 and excludes featured", () => {
+    const deals = Array.from({ length: 20 }, (_, i) => deal(`d${i}`, ["spa"]));
     const { visible, hiddenCount } = homeGridDeals(deals, "d0");
-    expect(visible).toHaveLength(8);
+    expect(visible).toHaveLength(12);
     expect(visible.some((d) => d.id === "d0")).toBe(false);
-    expect(hiddenCount).toBe(3);
+    expect(hiddenCount).toBe(7);
     expect(homeGridDeals(deals.slice(0, 3), null).hiddenCount).toBe(0);
   });
 
