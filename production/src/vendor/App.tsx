@@ -10,6 +10,7 @@ import { ClaimMessages } from "../shared/ClaimMessages";
 import { QrCode, downloadPoster } from "../shared/QrCode";
 import { Copywriter, PriceProof, BusinessDetails } from "./Batch2";
 import { SiteTextProvider, useText } from "../shared/SiteText";
+import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
 
 type Tab = "bookings" | "offers" | "sales" | "business";
 
@@ -50,10 +51,12 @@ function VendorApp() {
           <button className="pt-btn-ghost" onClick={async () => { await post("/auth/logout", {}).catch(() => {}); setMe(null); }}>Sign out</button>
         </div>
       </header>
+      {me.vendor.emailVerified === false && <VendorEmailVerifyBanner email={me.vendor.email} />}
       {!(me.vendor as any).publishGate?.canPublish && <p className="pt-alert" role="status">
         <strong>Drafts only for now — customers cannot see your offers yet.</strong>{" "}
-        To publish you need both: Nexus approval {(me.vendor as any).publishGate?.approved ? "✓" : "— waiting"} ·
-        signed vendor agreement {(me.vendor as any).publishGate?.contractSigned ? "✓" : "— sign in the Business tab"}.
+        To publish you need: Nexus approval {(me.vendor as any).publishGate?.approved ? "✓" : "— waiting"} ·
+        signed vendor agreement {(me.vendor as any).publishGate?.contractSigned ? "✓" : "— sign in the Business tab"} ·
+        verified email {(me.vendor as any).publishGate?.emailVerified ? "✓" : "— open the link we emailed"}.
         You can prepare offers, photos and prices as drafts meanwhile.</p>}
       <nav className="pt-tabs" aria-label="Vendor Portal">
         {(["bookings", "offers", "sales", "business"] as Tab[]).map((id) => (
@@ -83,6 +86,27 @@ function VendorApp() {
   );
 }
 
+function VendorEmailVerifyBanner({ email }: { email: string }) {
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <p className="pt-alert" role="status">
+      ✉️ Verify {email} — open the link we emailed (24 hours). Offers cannot
+      publish until your email is verified.{" "}
+      <button type="button" className="pt-btn-ghost" disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            const r = await post<any>("/auth/email-verification/resend", {});
+            setMsg(r.message);
+          } catch (e: any) { setMsg(e.message); }
+          finally { setBusy(false); }
+        }}>{busy ? "Sending…" : "Resend verification email"}</button>
+      {msg && <span> {msg}</span>}
+    </p>
+  );
+}
+
 function Auth({ onDone }: { onDone: () => void }) {
   const t = useText();
   const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
@@ -90,6 +114,9 @@ function Auth({ onDone }: { onDone: () => void }) {
   const [f, setF] = useState({ businessName: "", ownerName: "", email: "", mobile: "", password: "", category: "spa", area: "", signerName: "" });
   const [ticked, setTicked] = useState<boolean[]>(CONTRACT_SECTIONS.map(() => false));
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const [website, setWebsite] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const turnstileSiteKey = useTurnstileSiteKey();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
@@ -97,7 +124,10 @@ function Auth({ onDone }: { onDone: () => void }) {
       if (mode === "login") await post("/vendor/auth/login", { email: f.email, password: f.password });
       else {
         if (!ticked.every(Boolean)) throw new Error("Tick all contract sections to register.");
-        await post("/vendor/auth/signup", { ...f, city: "Kathmandu Valley", contractAccepted: true });
+        const r = await post<any>("/vendor/auth/signup", { ...f, city: "Kathmandu Valley",
+          contractAccepted: true, website: website || undefined,
+          turnstileToken: turnstileToken || undefined });
+        if (r?.emailVerification?.message) setNotice(r.emailVerification.message);
       }
       onDone();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -135,6 +165,14 @@ function Auth({ onDone }: { onDone: () => void }) {
           <label>Password<input required type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={f.password} onChange={set("password")} /></label>
           {mode === "register" && <ContractPanel showSignForm ticked={ticked} setTicked={setTicked}
             signer={f.signerName} setSigner={(v) => setF({ ...f, signerName: v })} />}
+          {mode === "register" && <>
+            <Honeypot value={website} onChange={setWebsite} />
+            <Turnstile siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+            <p className="pt-muted">Both mobile + email are required. We email a
+              verification link (24 hours) — offers can publish only after email
+              verification, Nexus approval and signed contract. SMS verification
+              opens when the SMS provider connects.</p>
+          </>}
           <button className="pt-btn" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create vendor account"}</button>
         </form>}
         <p><button className="pt-btn-ghost" onClick={() => setMode(mode === "login" ? "register" : "login")}>
