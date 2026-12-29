@@ -106,6 +106,8 @@ describe("mobile voice Nepali+English, unsolved contact, chat scroll", () => {
       body: { name: "Chat Tester", mobile: "9847777777",
         email: "chat@example.com", password: "password123", consent: true } });
     expect(signup.status).toBe(201);
+    await req(db, "/api/v1/auth/email-verification/verify", { method: "POST",
+      body: { token: signup.json.emailVerification.testToken } });
     const ticket = await req(db, "/api/v1/chat/escalate", { method: "POST",
       token: signup.json.token,
       body: { message, attemptedResolution: true, stillNeedsHuman: true,

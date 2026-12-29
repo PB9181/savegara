@@ -103,6 +103,13 @@ describe("publish gate: approval + contract, drafts clarified", () => {
 
     await req(db, "/api/v1/vendor/contract/accept", { method: "POST", token: reg.json.token,
       body: { signerName: "Owner", contractAccepted: true } });
+    // Email verification is also a publish gate (025).
+    const stillPaused = await req(db, `/api/v1/vendor/offers/${created.json.offer.id}`,
+      { method: "PATCH", token: reg.json.token, body: { publish: true } });
+    expect(stillPaused.json.offer.status).toBe("paused");
+    expect(stillPaused.json.publishBlocked.join(" ")).toContain("email not verified");
+    await req(db, "/api/v1/auth/email-verification/verify", { method: "POST",
+      body: { token: reg.json.emailVerification.testToken } });
     const live = await req(db, `/api/v1/vendor/offers/${created.json.offer.id}`,
       { method: "PATCH", token: reg.json.token, body: { publish: true } });
     expect(live.json.offer.status).toBe("live");

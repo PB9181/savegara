@@ -40,7 +40,7 @@ describe("profile/rewards cleanup", () => {
   it("signup saves address + interests and notifies the inviter on join", async () => {
     const db = makeD1();
     const inviter = await req(db, "/api/v1/auth/customer/signup", { method: "POST", body: {
-      name: "Inviter", mobile: "9841111111", password: "password123", consent: true } });
+      name: "Inviter", mobile: "9841111111", email: "u9841111111@example.com", password: "password123", consent: true } });
     expect(inviter.status).toBe(201);
     const code = inviter.json.user.referralCode ??
       (await req(db, "/api/v1/referral/me", { token: inviter.json.token })).json.referralCode;
@@ -83,7 +83,9 @@ describe("profile/rewards cleanup", () => {
     expect(monthly.json.draw.cadence).toBe("monthly");
 
     const cust = await req(db, "/api/v1/auth/customer/signup", { method: "POST", body: {
-      name: "Player", mobile: "9843333333", password: "password123", consent: true } });
+      name: "Player", mobile: "9843333333", email: "u9843333333@example.com", password: "password123", consent: true } });
+    await req(db, "/api/v1/auth/email-verification/verify", { method: "POST",
+      body: { token: cust.json.emailVerification.testToken } });
     const me = await req(db, "/api/v1/rewards/me", { token: cust.json.token });
     expect(me.json.drops.weekly.draw.id).toBe(weekly.json.draw.id);
     expect(me.json.drops.monthly.draw.id).toBe(monthly.json.draw.id);

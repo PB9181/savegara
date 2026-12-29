@@ -41,6 +41,8 @@ async function signup(db: D1Database, mobile = "9844444444") {
     name: "Points Tester", mobile, email: `p${mobile}@example.com`,
     password: "password123", consent: true } });
   expect(r.status).toBe(201);
+  await req(db, "/api/v1/auth/email-verification/verify", { method: "POST",
+    body: { token: r.json.emailVerification.testToken } });
   return r.json;
 }
 async function nexusToken(db: D1Database) {

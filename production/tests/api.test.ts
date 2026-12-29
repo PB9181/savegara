@@ -82,7 +82,7 @@ describe("SaveGara API v1", () => {
 
   it("validation rejects bad signup", async () => {
     const res = await req("/api/v1/auth/customer/signup", {
-      method: "POST", body: { name: "X", mobile: "123", password: "short", consent: false },
+      method: "POST", body: { name: "X", mobile: "123", email: "u123@example.com", password: "short", consent: false },
     });
     expect(res.status).toBe(422);
   });
@@ -90,12 +90,16 @@ describe("SaveGara API v1", () => {
   it("customer signup → OTP test mode → verify → claim → vendor redeem → notifications", async () => {
     const signup = await req("/api/v1/auth/customer/signup", {
       method: "POST",
-      body: { name: "Test Customer", mobile: "+46701234567", password: "password123", consent: true },
+      body: { name: "Test Customer", mobile: "+46701234567", email: "u46701234567@example.com", password: "password123", consent: true },
     });
     expect(signup.status).toBe(201);
     const token = signup.json.token;
+    expect(signup.json.emailVerification.sent).toBe(false); // no Resend in test env
+    expect((await req("/api/v1/auth/email-verification/verify", {
+      method: "POST", body: { token: signup.json.emailVerification.testToken },
+    })).status).toBe(200);
 
-    // Unverified cannot claim token deal
+    // Mobile-unverified cannot claim token deal
     const blocked = await req("/api/v1/claims", {
       method: "POST", token, body: { dealId: "demo_deal", slotId: "demo_slot_1", partySize: 2 },
     });
@@ -167,7 +171,7 @@ describe("SaveGara API v1", () => {
 
     const signup = await req("/api/v1/auth/customer/signup", {
       db, method: "POST",
-      body: { name: "Silver Customer", mobile: "+46709998877", password: "password123", consent: true },
+      body: { name: "Silver Customer", mobile: "+46709998877", email: "u46709998877@example.com", password: "password123", consent: true },
     });
     expect(signup.status).toBe(201);
     expect(signup.json.user.mobileVerified).toBe(false);
@@ -443,9 +447,11 @@ describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
   it("subscribe -> Nexus verify -> member; scratch once/day; draw enter + winner; chat grounded", async () => {
     const db = makeD1();
     const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Plus Tester", mobile: "9844444444", password: "password123", consent: true } });
+      body: { name: "Plus Tester", mobile: "9844444444", email: "u9844444444@example.com", password: "password123", consent: true } });
     expect(signup.status).toBe(201);
     const token = signup.json.token;
+    await req("/api/v1/auth/email-verification/verify", { db, method: "POST",
+      body: { token: signup.json.emailVerification.testToken } });
 
     // Plans honest: manual payment, IDs not published in seed
     const plans = await req("/api/v1/plus/plans", { db });
@@ -538,8 +544,10 @@ describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
   it("Plus reject path frees customer to resubmit", async () => {
     const db = makeD1();
     const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Reject Tester", mobile: "9855555555", password: "password123", consent: true } });
+      body: { name: "Reject Tester", mobile: "9855555555", email: "u9855555555@example.com", password: "password123", consent: true } });
     const token = signup.json.token;
+    await req("/api/v1/auth/email-verification/verify", { db, method: "POST",
+      body: { token: signup.json.emailVerification.testToken } });
     const sub = await req("/api/v1/plus/subscribe", { db, method: "POST", token,
       body: { plan: "yearly", provider: "bank", transactionRef: "TXN-BAD-1" } });
     const nexus = await req("/api/v1/nexus/auth/login", { db, method: "POST",
@@ -575,7 +583,7 @@ describe("Batch A delivery", () => {
     expect(quote.json.quote.feePaisa).toBe(12400);
     expect(quote.json.quote.options).toHaveLength(2);
     const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Delivery Cust", mobile: "9841111111", password: "password123", consent: true } });
+      body: { name: "Delivery Cust", mobile: "9841111111", email: "u9841111111@example.com", password: "password123", consent: true } });
     const claim = await req("/api/v1/claims", { db, method: "POST", token: cust.json.token, body: {
       dealId, fulfillment: "delivery", deliveryPartner: "business_rider", deliveryDistanceKm: 5,
       deliveryAddress: "Thamel, near Mandala Street" } });
@@ -597,8 +605,10 @@ describe("Batch B reviews/alerts/community", () => {
     const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
     const vt = vendor.json.token;
     const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Batch B", mobile: "9842222222", password: "password123", consent: true } });
+      body: { name: "Batch B", mobile: "9842222222", email: "u9842222222@example.com", password: "password123", consent: true } });
     const ct = cust.json.token;
+    await req("/api/v1/auth/email-verification/verify", { db, method: "POST",
+      body: { token: cust.json.emailVerification.testToken } });
     // claim + redeem demo deal needs OTP verify (token deal)
     const otp = await req("/api/v1/auth/otp/send", { db, method: "POST", token: ct, body: { destination: "9842222222", channel: "sms" } });
     await req("/api/v1/auth/otp/verify", { db, method: "POST", token: ct, body: { destination: "9842222222", code: otp.json.testCode } });
@@ -675,7 +685,9 @@ describe("Batch C Nexus CRM/takeover/support", () => {
     expect(customers.json.customers.length).toBeGreaterThanOrEqual(1);
     // guarantee: customer claims demo deal then opens case
     const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Guarantee Cust", mobile: "9843333333", password: "password123", consent: true } });
+      body: { name: "Guarantee Cust", mobile: "9843333333", email: "u9843333333@example.com", password: "password123", consent: true } });
+    await req("/api/v1/auth/email-verification/verify", { db, method: "POST",
+      body: { token: cust.json.emailVerification.testToken } });
     const otp = await req("/api/v1/auth/otp/send", { db, method: "POST", token: cust.json.token, body: { destination: "9843333333", channel: "sms" } });
     await req("/api/v1/auth/otp/verify", { db, method: "POST", token: cust.json.token, body: { destination: "9843333333", code: otp.json.testCode } });
     const claim = await req("/api/v1/claims", { db, method: "POST", token: cust.json.token, body: { dealId: "demo_deal", slotId: "demo_slot_2" } });
@@ -742,7 +754,7 @@ describe("Batch D vendor analytics/staff/API + Plus promo/early", () => {
       termsInclusions: "60 min", redemptionMethod: "Show code" } });
     expect(earlyOffer.status).toBe(201);
     const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Early Cust", mobile: "9844444444", password: "password123", consent: true } });
+      body: { name: "Early Cust", mobile: "9844444444", email: "u9844444444@example.com", password: "password123", consent: true } });
     const blocked = await req("/api/v1/claims", { db, method: "POST", token: cust.json.token,
       body: { dealId: earlyOffer.json.offer.id } });
     expect(blocked.status).toBe(403);
@@ -1080,10 +1092,13 @@ describe("Self-service password reset by email (Resend)", () => {
       expect((await req("/api/v1/auth/customer/login", { db, method: "POST",
         body: { identifier: "9845555555", password: "customer-emailed-1" } })).status).toBe(200);
 
-      // --- customer with NO email: generic 202, no email, Nexus ticket fallback
-      const noEmail = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-        body: { name: "No Email Cust", mobile: "9846666666", password: "customer-old-1", consent: true } });
-      expect(noEmail.status).toBe(201);
+      // --- legacy customer with NO email (pre-025): generic 202, no email,
+      // Nexus ticket fallback. New signups cannot do this: email is required.
+      expect((await req("/api/v1/auth/customer/signup", { db, method: "POST",
+        body: { name: "No Email Cust", mobile: "9846666666", password: "customer-old-1", consent: true } })).status).toBe(422);
+      db.raw.prepare(`INSERT INTO users (id,name,mobile,password_hash,consent_at,created_at,updated_at)
+        VALUES ('legacy_no_email','No Email Cust','9846666666','x',?,?,?)`)
+        .run(new Date().toISOString(), new Date().toISOString(), new Date().toISOString());
       const noEmailReq = await req("/api/v1/auth/password-reset/request", { db, method: "POST", env: RESEND_ENV,
         body: { kind: "customer", identifier: "9846666666", contactNote: "Call my mobile" } });
       expect(noEmailReq.status).toBe(202);
@@ -1243,7 +1258,7 @@ describe("Self-service password reset by email (Resend)", () => {
     expect(excluded.json.deals.some((d: any) => d.id === dealId)).toBe(false);
 
     const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Parity Customer", mobile: "+46701112233", password: "password123", consent: true } });
+      body: { name: "Parity Customer", mobile: "+46701112233", email: "u46701112233@example.com", password: "password123", consent: true } });
     const cToken = cust.json.token;
     const claim = await req("/api/v1/claims", { db, method: "POST", token: cToken,
       body: { dealId, slotId: slot.json.slot.id, partySize: 2 } });
@@ -1257,7 +1272,7 @@ describe("Self-service password reset by email (Resend)", () => {
     expect(vMsgs.json.messages[0].body).toContain("10 minutes");
     expect(JSON.stringify(vMsgs.json)).not.toContain("+46701112233");
     const stranger = await req("/api/v1/auth/customer/signup", { db, method: "POST",
-      body: { name: "Stranger", mobile: "+46704445566", password: "password123", consent: true } });
+      body: { name: "Stranger", mobile: "+46704445566", email: "u46704445566@example.com", password: "password123", consent: true } });
     expect((await req(`/api/v1/claims/${claim.json.claim.id}/messages`, { db, token: stranger.json.token })).status).toBe(404);
     // decline restores quantity + slot, reason becomes message
     const decline = await req(`/api/v1/vendor/orders/${claim.json.claim.id}/decline`, { db, method: "POST", token: vToken,
@@ -1456,6 +1471,8 @@ describe("Final polish: PDF, Dev/QA, Coming Soon, points redeem, webhooks, claim
       name: "Points Customer", mobile: "+9779812345678", email: "points@example.com",
       password: "password123", consent: true } });
     const cToken = signup.json.token, userId = signup.json.user.id;
+    await req("/api/v1/auth/email-verification/verify", { db, method: "POST",
+      body: { token: signup.json.emailVerification.testToken } });
     (db as any).raw.prepare("UPDATE users SET points_balance=1000 WHERE id=?").run(userId);
 
     // Site status + push honesty
@@ -1662,11 +1679,11 @@ describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles
 
     // Referral: both +100 on referred customer's first redemption
     const referrer = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
-      name: "Referrer One", mobile: "+9779800000001", password: "password123", consent: true } });
+      name: "Referrer One", mobile: "+9779800000001", email: "u9779800000001@example.com", password: "password123", consent: true } });
     const meRef = await req("/api/v1/me", { db, token: referrer.json.token });
     const code = meRef.json.user.referralCode;
     const friend = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
-      name: "Friend Two", mobile: "+9779800000002", password: "password123", consent: true,
+      name: "Friend Two", mobile: "+9779800000002", email: "u9779800000002@example.com", password: "password123", consent: true,
       referralCode: code } });
     expect(friend.status).toBe(201);
     let refStats = await req("/api/v1/referral/me", { db, token: referrer.json.token });
@@ -1689,7 +1706,7 @@ describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles
 
     // Cancel -> refund queue -> finance marks refunded; support role blocked
     const buyer = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
-      name: "Buyer Three", mobile: "+9779800000003", password: "password123", consent: true } });
+      name: "Buyer Three", mobile: "+9779800000003", email: "u9779800000003@example.com", password: "password123", consent: true } });
     const claim2 = await req("/api/v1/claims", { db, method: "POST", token: buyer.json.token,
       body: { dealId } });
     (db as any).raw.prepare("UPDATE claims SET amount_paid_paisa=50000, payout_status='held' WHERE id=?")
@@ -1733,7 +1750,7 @@ describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles
     const vToken = await login("/api/v1/vendor/auth/login",
       { email: "demo-vendor@savegara.local", password: "demo-vendor-password" });
     const cust = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
-      name: "Pin Customer", mobile: "+9779800000010", password: "password123", consent: true } });
+      name: "Pin Customer", mobile: "+9779800000010", email: "u9779800000010@example.com", password: "password123", consent: true } });
     const cToken = cust.json.token;
 
     // Saved address: pin + ward/tole/landmark -> Plus Code + formatted + directions
@@ -1798,7 +1815,7 @@ describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles
 
     // Delete saved address; other customer cannot
     const other = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
-      name: "Other Cust", mobile: "+9779800000011", password: "password123", consent: true } });
+      name: "Other Cust", mobile: "+9779800000011", email: "u9779800000011@example.com", password: "password123", consent: true } });
     expect((await req(`/api/v1/addresses/${addr.json.address.id}`,
       { db, method: "DELETE", token: other.json.token })).status).toBe(404);
     expect((await req(`/api/v1/addresses/${addr.json.address.id}`,
