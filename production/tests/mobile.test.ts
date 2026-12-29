@@ -87,7 +87,7 @@ describe("mobile UI system", () => {
     expect(app).toContain("Show-&amp;-save card");
   });
   it("nearby: radius/area/GPS changes auto-detect with a clear status line", () => {
-    expect(upgrade).toContain("}, [radiusState, preset, coords, showUnlocated, nearbyPage, unlocatedPage]);");
+    expect(upgrade).toContain("}, [radiusState, preset, coords, showUnlocated, nearbyPage, unlocatedPage, dealPageSize]);");
     expect(upgrade).toContain("Checking deals inside your radius…");
     expect(upgrade).toContain("sg-nearby-status");
     expect(upgrade).toContain("within ${r}");
