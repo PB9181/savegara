@@ -452,15 +452,16 @@ export interface NearbyResult {
 }
 export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
   radiusKm?: number; radiusMiles?: number; includeUnlocated?: boolean;
-  page?: number; unlocatedPage?: number }): Promise<NearbyResult> {
+  page?: number; unlocatedPage?: number; limit?: number }): Promise<NearbyResult> {
   const q = new URLSearchParams();
   if (params.preset) q.set("preset", params.preset);
   else { q.set("lat", String(params.lat)); q.set("lng", String(params.lng)); }
   if (params.includeUnlocated) q.set("include_unlocated", "1");
   if (params.radiusMiles) q.set("radius_miles", String(params.radiusMiles));
   else if (params.radiusKm) q.set("radius_km", String(params.radiusKm));
-  // Nearby lists are paged at 12 on the server; page numbers are 1-based.
-  q.set("limit", "12");
+  // Nearby lists page at 6 on smaller screens, 12 on desktop (server
+  // clamps to max 12); page numbers are 1-based.
+  q.set("limit", String(params.limit ?? 12));
   if (params.page && params.page > 1) q.set("page", String(params.page));
   if (params.unlocatedPage && params.unlocatedPage > 1)
     q.set("unlocated_page", String(params.unlocatedPage));

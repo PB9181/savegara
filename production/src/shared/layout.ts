@@ -7,10 +7,30 @@ export interface LayoutDeal {
   categories?: string[];
 }
 
-/** Every customer-facing deal list shows at most 12 deals at a time.
- *  Longer lists use numbered pagination — never Load more / infinite
- *  append (Silver, 29 Dec 2026). */
+/** Customer deal lists use numbered pagination — never Load more /
+ *  infinite append. Desktop shows max 12/page; smaller screens
+ *  (<= 760px, the two-column mobile grid) show max 6/page
+ *  (Silver, 29 Dec 2026). */
 export const DEAL_PAGE_SIZE = 12;
+export const DEAL_PAGE_SIZE_DESKTOP = 12;
+export const DEAL_PAGE_SIZE_SMALL_SCREEN = 6;
+export const DEAL_SMALL_SCREEN_MAX_WIDTH = 760;
+
+export function dealPageSizeForWidth(width: number): number {
+  return Number.isFinite(width) && width <= DEAL_SMALL_SCREEN_MAX_WIDTH
+    ? DEAL_PAGE_SIZE_SMALL_SCREEN : DEAL_PAGE_SIZE_DESKTOP;
+}
+
+/** Keep the first visible deal in view when the screen crosses the
+ *  breakpoint (e.g. desktop page 3 of 12 -> small-screen page 5 of 6). */
+export function remapDealPage(page: number, fromPageSize: number,
+  toPageSize: number, total?: number): number {
+  const from = Math.max(1, Math.trunc(fromPageSize) || DEAL_PAGE_SIZE_DESKTOP);
+  const to = Math.max(1, Math.trunc(toPageSize) || DEAL_PAGE_SIZE_DESKTOP);
+  const firstIndex = (Math.max(1, Math.trunc(page) || 1) - 1) * from;
+  const remapped = Math.floor(firstIndex / to) + 1;
+  return total === undefined ? remapped : clampDealPage(remapped, total, to);
+}
 
 export function dealPageCount(total: number, pageSize = DEAL_PAGE_SIZE): number {
   return Math.max(1, Math.ceil(Math.max(0, total) / Math.max(1, pageSize)));
@@ -51,7 +71,7 @@ export function paginationItems(page: number, totalPages: number): (number | "el
   return out;
 }
 
-/** Home grid helper retained for curated subsets: cap one list at 12 and
+/** Home grid helper retained for curated subsets: cap one list and
  *  optionally exclude the wide featured deal shown above it. */
 export function homeGridDeals<T extends LayoutDeal>(
   deals: T[], featuredId: string | null, cap = DEAL_PAGE_SIZE,
