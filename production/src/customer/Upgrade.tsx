@@ -6,6 +6,8 @@ import {
 import { CATEGORIES } from "../shared/api";
 import { useText } from "../shared/SiteText";
 import { DealCard } from "./DealCard";
+import { DealPagination } from "./Pagination";
+import { DEAL_PAGE_SIZE } from "../shared/layout";
 import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
@@ -44,6 +46,9 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [centre, setCentre] = useState<{ lat: number; lng: number; label?: string } | null>(null);
   const [radiusKm, setRadiusKm] = useState(8.05);
   const [openCluster, setOpenCluster] = useState<string | null>(null);
+  const [nearbyPage, setNearbyPage] = useState(1);
+  const [totalNearby, setTotalNearby] = useState(0);
+  const [unlocatedPage, setUnlocatedPage] = useState(1);
   const mapRef = useRef<HTMLDivElement>(null);
   const searchSeq = useRef(0);
   const [mapSize, setMapSize] = useState({ width: 1000, height: 320 });
@@ -66,27 +71,37 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     const t = window.setTimeout(() => { void search(coords, preset); }, 350);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radiusState, preset, coords, showUnlocated]);
+  }, [radiusState, preset, coords, showUnlocated, nearbyPage, unlocatedPage]);
 
-  const search = async (useCoords: { lat: number; lng: number } | null, presetId: string) => {
+  const search = async (useCoords: { lat: number; lng: number } | null, presetId: string,
+    page = nearbyPage, unlocated = unlocatedPage) => {
     const seq = ++searchSeq.current;
     setBusy(true); setMsg("");
     const { value: r, unit: rUnit } = effectiveRadius(radiusState);
     try {
       const result = await fetchNearby(useCoords
-        ? { ...useCoords, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
-        : { preset: presetId, includeUnlocated: showUnlocated, ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
+        ? { ...useCoords, includeUnlocated: showUnlocated, page, unlocatedPage: unlocated,
+            ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
+        : { preset: presetId, includeUnlocated: showUnlocated, page, unlocatedPage: unlocated,
+            ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
       if (searchSeq.current !== seq) return;
-      setDeals(result.deals); setCentre(result.centre ?? (useCoords ? { ...useCoords } : null));
+      setDeals(result.deals.slice(0, DEAL_PAGE_SIZE));
+      setTotalNearby(result.totalNearby ?? result.deals.length);
+      if (result.page && result.page !== page) setNearbyPage(result.page);
+      if (result.unlocatedPage && result.unlocatedPage !== unlocated)
+        setUnlocatedPage(result.unlocatedPage);
+      setCentre(result.centre ?? (useCoords ? { ...useCoords } : null));
       setRadiusKm(result.radiusKm); setOpenCluster(null);
       setUnlocated(result.unlocatedLiveDeals);
       setUnlocatedCount(result.unlocatedLiveDeals);
-      setUnlocatedDeals(showUnlocated ? (result.unlocatedDeals ?? []) : []);
+      setUnlocatedDeals(showUnlocated
+        ? (result.unlocatedDeals ?? []).slice(0, DEAL_PAGE_SIZE) : []);
       const where = useCoords ? "your GPS location" : (result.centre?.label ?? presetId);
-      setStatus(result.deals.length
-        ? `✓ ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"} within ${r} ${rUnit === "mi" ? "miles" : "km"} of ${where}`
+      const total = result.totalNearby ?? result.deals.length;
+      setStatus(total
+        ? `✓ ${total} deal${total === 1 ? "" : "s"} within ${r} ${rUnit === "mi" ? "miles" : "km"} of ${where}`
         : `No deals with a map pin within ${r} ${rUnit === "mi" ? "miles" : "km"} of ${where} — widen the radius or pick another area.`);
-      if (!result.deals.length) setMsg("");
+      if (!total) setMsg("");
     } catch (e) {
       if (searchSeq.current === seq) {
         setDeals([]); setMsg(e instanceof Error ? e.message : "Nearby search failed.");
@@ -100,6 +115,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const c = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setNearbyPage(1); setUnlocatedPage(1);
         setCoords(c); // radius effect auto-searches from GPS
       },
       () => { setBusy(false); setMsg("Location permission denied — no problem, pick an area below instead."); },
@@ -126,29 +142,34 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
         </button>
         <label className="sg-nearby-area">Or area{" "}
           <select className="sg-nearby-select" value={preset} disabled={busy}
-            onChange={(e) => { setPreset(e.target.value); setCoords(null); }}>
+            onChange={(e) => { setPreset(e.target.value); setCoords(null);
+              setNearbyPage(1); setUnlocatedPage(1); }}>
             {presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
         </label>
         <button className="sg-btn-ghost" disabled={busy} aria-busy={busy}
-          onClick={() => void search(coords, preset)}>{coords ? "Search from my GPS" : t("nearby.searchArea")}</button>
+          onClick={() => { setNearbyPage(1); setUnlocatedPage(1);
+            void search(coords, preset, 1, 1); }}>{coords ? "Search from my GPS" : t("nearby.searchArea")}</button>
       </div>
       <div className="sg-chip-rail" aria-label="Radius">
         {RADIUS_PRESETS_MI.map((_, idx) => (
           <button key={idx} aria-pressed={presetIdx === idx && !custom} disabled={busy}
             className={presetIdx === idx && !custom ? "sg-chip active" : "sg-chip"}
-            onClick={() => setRadiusState((s) => ({ ...s, presetIdx: idx, custom: "" }))}>
+            onClick={() => { setNearbyPage(1); setUnlocatedPage(1);
+              setRadiusState((s) => ({ ...s, presetIdx: idx, custom: "" })); }}>
             {presetLabel(idx, unit)}</button>
         ))}
         <button className="sg-chip" disabled={busy}
           aria-label="Switch radius unit (same distance, converted label)"
-          onClick={() => setRadiusState((s) => switchRadiusUnit(s))}>
+          onClick={() => { setNearbyPage(1); setUnlocatedPage(1);
+            setRadiusState((s) => switchRadiusUnit(s)); }}>
           Unit: {unit === "mi" ? "miles" : "km"} ⇄
         </button>
         <input type="number" min="0.1" step="0.5" placeholder={`Custom ${unit}`}
           className="sg-nearby-custom" disabled={busy}
           value={custom}
-          onChange={(e) => setRadiusState((s) => ({ ...s, custom: e.target.value }))}
+          onChange={(e) => { setNearbyPage(1); setUnlocatedPage(1);
+            setRadiusState((s) => ({ ...s, custom: e.target.value })); }}
           aria-label={`Custom radius in ${unit}`} />
       </div>
       {busy && <p className="sg-muted" role="status">Checking deals inside your radius…</p>}
@@ -198,18 +219,23 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
               </button>)}
             </div>;
           })()}
-          <div className="sg-deal-grid">
-            {deals.map((d) => (
+          <div className="sg-deal-grid" id="sg-nearby-list">
+            {deals.slice(0, DEAL_PAGE_SIZE).map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
                 distanceLabel={`📍 ${unit === "mi" ? `${d.distanceMiles} miles` : `${d.distanceKm} km`} away`} />
             ))}
           </div>
+          <DealPagination page={nearbyPage} total={totalNearby} busy={busy}
+            label="Nearby deal pages"
+            onPage={(page) => { setNearbyPage(page);
+              window.setTimeout(() => document.getElementById("sg-nearby-list")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />
         </>
       )}
       {unlocatedCount > 0 && (
         <p className="sg-row">
           <button type="button" className="sg-btn-ghost" aria-expanded={showUnlocated}
-            onClick={() => setShowUnlocated((v) => !v)}>
+            onClick={() => { setUnlocatedPage(1); setShowUnlocated((v) => !v); }}>
             {showUnlocated ? "Hide" : "Show"} {unlocatedCount} live deal{unlocatedCount === 1 ? "" : "s"} without a map pin
             (not radius-checked — may be far away)
           </button>
@@ -220,12 +246,17 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
           <h2>Outside radius check — no map pin yet</h2>
           <p className="sg-muted">These vendors have not dropped a GPS pin yet, so no distance
             is shown (never guessed). Area and landmark still show; directions are on the deal page.</p>
-          <div className="sg-deal-grid">
-            {unlocatedDeals.map((d) => (
+          <div className="sg-deal-grid" id="sg-unlocated-list">
+            {unlocatedDeals.slice(0, DEAL_PAGE_SIZE).map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
                 distanceLabel={d.areaMatch ? `📍 In this area · ${t("nearby.noPin").toLowerCase()}` : `📍 ${t("nearby.noPin")}`} />
             ))}
           </div>
+          <DealPagination page={unlocatedPage} total={unlocatedCount} busy={busy}
+            label="Deals without a map pin pages"
+            onPage={(page) => { setUnlocatedPage(page);
+              window.setTimeout(() => document.getElementById("sg-unlocated-list")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />
         </>
       )}
     </section>

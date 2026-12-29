@@ -1650,3 +1650,30 @@ img,video,iframe{max-width:100%}
   .sg-main-nav button{padding-inline:8px;font-size:14px}
   .sg-header-links .sg-vendor-cta{display:none}
 }
+
+/* Deal pagination (29 Dec 2026): max 12 deals per list/page, numbered
+   pages instead of Load more / infinite append. */
+.sg-pagination { display: flex; flex-direction: column; align-items: center;
+  gap: 10px; margin: 22px 0 6px; text-align: center; }
+.sg-pagination-count { margin: 0; color: var(--sg-text-muted, #5F5B73);
+  font-size: 13.5px; font-weight: 600; }
+.sg-pagination-controls { display: flex; flex-wrap: wrap; justify-content: center;
+  align-items: center; gap: 6px; max-width: 100%; }
+.sg-pagination-btn { min-width: 44px; min-height: 44px; padding: 9px 12px;
+  border: 1px solid var(--sg-border, #E3DEF2); border-radius: 999px;
+  background: #fff; color: var(--sg-brand, #443B78); font: inherit;
+  font-size: 14px; font-weight: 650; cursor: pointer; }
+.sg-pagination-btn:hover:not(:disabled) { border-color: var(--sg-lavender, #B8AED8);
+  background: var(--sg-primary-soft, #F5F3FA); }
+.sg-pagination-btn.active { background: var(--sg-brand, #443B78); color: #fff;
+  border-color: var(--sg-brand, #443B78); box-shadow: inset 0 -3px 0 var(--sg-lavender, #B8AED8); }
+.sg-pagination-btn:disabled { opacity: .45; cursor: not-allowed; }
+.sg-pagination-prev, .sg-pagination-next { padding-inline: 16px; }
+.sg-pagination-ellipsis { min-width: 24px; color: var(--sg-text-muted, #5F5B73);
+  font-weight: 700; }
+@media (max-width: 520px) {
+  .sg-pagination { margin-top: 18px; }
+  .sg-pagination-controls { gap: 5px; }
+  .sg-pagination-btn { min-width: 42px; padding-inline: 10px; font-size: 13.5px; }
+  .sg-pagination-prev, .sg-pagination-next { padding-inline: 12px; }
+}

@@ -49,7 +49,8 @@ import { encodePlusCode } from "../shared/address";
 import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
-import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../shared/layout";
+import { DEAL_PAGE_SIZE, buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions } from "../shared/layout";
+import { DealPagination } from "./Pagination";
 import { osmEmbedUrl } from "../shared/location-input";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
@@ -216,7 +217,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   const [bookableOnly, setBookableOnly] = useState(false);
   const [endingHours, setEndingHours] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [dealLimit, setDealLimit] = useState(50);
+  const [dealPage, setDealPage] = useState(() => {
+    const page = parseInt(new URLSearchParams(window.location.search).get("page") ?? "1", 10);
+    return Number.isFinite(page) && page > 0 ? page : 1;
+  });
   const [debouncedArea, setDebouncedArea] = useState("");
   const [debouncedMaxPrice, setDebouncedMaxPrice] = useState("");
   const [debouncedMinDiscount, setDebouncedMinDiscount] = useState("");
@@ -226,9 +230,18 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     }, 350);
     return () => window.clearTimeout(t);
   }, [area, maxPrice, minDiscount]);
-  useEffect(() => { setDealLimit(50); },
-    [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea,
-     debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating]);
+  // Any search/category/filter/sort change starts again at page 1.
+  // (Signature ref avoids resetting a ?page= deep link on first load.)
+  const filterSignature = JSON.stringify([debouncedSearch, category, sort, deliveryOnly,
+    plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode,
+    bookableOnly, endingHours, minRating]);
+  const prevFilterSignature = useRef(filterSignature);
+  useEffect(() => {
+    if (prevFilterSignature.current !== filterSignature) {
+      prevFilterSignature.current = filterSignature;
+      setDealPage(1);
+    }
+  }, [filterSignature]);
   const [result, setResult] = useState<DealsResult | null>(null);
   const [selected, setSelected] = useState<Deal | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
@@ -237,6 +250,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   const [authChecked, setAuthChecked] = useState(false);
   const [showVerify, setShowVerify] = useState(false);
   const [claims, setClaims] = useState<Claim[] | null>(null);
+  const [walletPage, setWalletPage] = useState(1);
   const [claimsError, setClaimsError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [ownerPreview, setOwnerPreview] = useState(false);
@@ -247,7 +261,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     setSearch(""); setDebouncedSearch(""); setCategory("all"); setSort("trending");
     setDeliveryOnly(false); setPlusOnly(false); setArea(""); setMaxPrice("");
     setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
-    setEndingHours(""); setMinRating(""); setSelected(null); setTab("home");
+    setEndingHours(""); setMinRating(""); setDealPage(1); setSelected(null); setTab("home");
     [120, 400, 800].forEach((ms) => window.setTimeout(() =>
       document.getElementById("sg-nearby")?.scrollIntoView({ behavior: "smooth", block: "start" }), ms));
   };
@@ -269,6 +283,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     if (category !== "all") q.set("category", category);
     if (debouncedSearch) q.set("search", debouncedSearch);
     if (sort !== "trending") q.set("sort", sort);
+    if (dealPage > 1) q.set("page", String(dealPage));
     if (selectedId) q.set("deal", selectedId);
     const ref = new URLSearchParams(window.location.search).get("ref");
     if (ref) q.set("ref", ref);
@@ -279,7 +294,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     if (debouncedSearch && document.activeElement?.getAttribute("aria-label") === "Search deals")
       window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
-  }, [tab, category, debouncedSearch, sort, selectedId]);
+  }, [tab, category, debouncedSearch, sort, dealPage, selectedId]);
   useEffect(() => {
     const onPop = () => {
       const q = new URLSearchParams(window.location.search);
@@ -293,6 +308,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
       const sq = q.get("sort");
       setSort(QUICK_FILTERS.some((f) => f.id === sq)
         ? sq as (typeof QUICK_FILTERS)[number]["id"] : "trending");
+      const page = parseInt(q.get("page") ?? "1", 10);
+      setDealPage(Number.isFinite(page) && page > 0 ? page : 1);
       const dealId = q.get("deal");
       if (dealId) fetchDealDetail(dealId).then(setSelected).catch(() => setSelected(null));
       else setSelected(null);
@@ -308,14 +325,21 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: debouncedArea || undefined,
       maxPricePaisa: debouncedMaxPrice ? Math.round(parseFloat(debouncedMaxPrice) * 100) : undefined,
       minDiscountPct: debouncedMinDiscount ? parseFloat(debouncedMinDiscount) : undefined,
-      limit: dealLimit,
+      limit: DEAL_PAGE_SIZE, offset: (dealPage - 1) * DEAL_PAGE_SIZE,
       paymentMode: paymentMode || undefined, bookableOnly,
       minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) { setResult(r); setSearching(false); }
     });
     return () => { live = false; };
-  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealLimit]);
+  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage]);
+  // If deals expired/were removed while on a later page, step back to the
+  // last real page instead of showing an empty grid.
+  useEffect(() => {
+    if (!result || result.totalMatching === undefined) return;
+    const last = clampDealPage(dealPage, result.totalMatching);
+    if (result.page === dealPage && last !== dealPage) setDealPage(last);
+  }, [result, dealPage]);
 
   useEffect(() => {
     fetchMe()
@@ -357,11 +381,14 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   const [biggest, setBiggest] = useState<Deal[]>([]);
   const [flash, setFlash] = useState<Deal[]>([]);
   const [recommended, setRecommended] = useState<{ deals: Deal[]; personalised: boolean }>({ deals: [], personalised: false });
+  const [railSource, setRailSource] = useState<Deal[]>([]);
   useEffect(() => { fetchCategories().then((r) => setApiCats(r.categories)).catch(() => {}); }, [refreshKey]);
   useEffect(() => {
     if (tab !== "home") return;
-    fetchDealsApi({ sort: "discount" }).then((r) => setBiggest(r.deals.slice(0, 6))).catch(() => {});
-    fetchDealsApi({ flashOnly: true, sort: "ending" }).then((r) => setFlash(r.deals.slice(0, 6))).catch(() => {});
+    fetchDealsApi({ sort: "discount", limit: 6 }).then((r) => setBiggest(r.deals.slice(0, 6))).catch(() => {});
+    fetchDealsApi({ flashOnly: true, sort: "ending", limit: 6 }).then((r) => setFlash(r.deals.slice(0, 6))).catch(() => {});
+    // Category rails group a wider sample; each rail still displays max 8.
+    fetchDealsApi({ limit: 50 }).then((r) => setRailSource(r.deals)).catch(() => {});
     fetchRecommendations().then(setRecommended).catch(() => {});
   }, [tab, refreshKey, user]);
 
@@ -410,6 +437,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     setBookableOnly(false);
     setEndingHours("");
     setMinRating("");
+    setDealPage(1);
     setSelected(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -417,16 +445,16 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     setSearch(""); setDebouncedSearch(""); setCategory("all"); setSort("trending");
     setDeliveryOnly(false); setPlusOnly(false); setArea(""); setMaxPrice("");
     setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
-    setEndingHours(""); setMinRating("");
+    setEndingHours(""); setMinRating(""); setDealPage(1);
   };
   const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
     sort !== "trending" || Boolean(minRating) ||
     Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
     bookableOnly || Boolean(endingHours);
-  const featured = tab === "home" && !filtersActive && deals.length >= 4
+  const featured = tab === "home" && !filtersActive && dealPage === 1 && deals.length >= 4
     ? (biggest[0] ?? deals[0]) : null;
-  const homeGrid = homeGridDeals(deals, featured?.id ?? null);
-  const categoryRails = tab === "home" && !filtersActive ? groupCategoryRails(deals) : [];
+  const categoryRails = tab === "home" && !filtersActive
+    ? groupCategoryRails(railSource) : [];
   const rails = planRails({
     filtersActive,
     sortIsDefault: sort === "trending",
@@ -742,7 +770,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               </div>
               {tab === "home" && (
               <button type="button" className="sg-view-all"
-                onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setTab("deals"); }}>
+                onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setDealPage(1); setTab("deals"); }}>
                 {t("home.viewAll")}
               </button>)}
             </div>
@@ -750,7 +778,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               <div className="sg-deal-grid" aria-label="Loading deals">
                 {[0,1,2].map((i) => <div key={i} className="sg-skeleton" />)}
               </div>
-            ) : deals.length === 0 ? (
+            ) : deals.length === 0 && (result.totalMatching ?? 0) === 0 ? (
               <div className="sg-empty">
                 {(result.totalLive ?? 0) > 0 ? (<>
                   <p><strong>No {category !== "all"
@@ -769,7 +797,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
             ) : (
               <>
               <div className="sg-deal-grid">
-                {(tab === "home" && !filtersActive ? homeGrid.visible : deals).map((deal) => (
+                {deals.filter((deal) => deal.id !== featured?.id)
+                  .slice(0, DEAL_PAGE_SIZE).map((deal) => (
                   <DealCard
                     key={deal.id}
                     deal={deal}
@@ -779,18 +808,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   />
                 ))}
               </div>
-              {(result.totalMatching ?? 0) > deals.length && tab !== "home" && (
-                <p className="sg-see-all"><button type="button" className="sg-view-all"
-                  onClick={() => setDealLimit((n) => n + 50)}>
-                  Load more deals ({deals.length} of {result.totalMatching})
-                </button></p>
-              )}
-              {tab === "home" && !filtersActive && homeGrid.hiddenCount > 0 && (
-                <p className="sg-see-all"><button type="button" className="sg-view-all"
-                  onClick={() => { setCategory("all"); setSearch(""); setDebouncedSearch(""); setTab("deals"); }}>
-                  {t("home.seeAll", { count: result.totalLive ?? deals.length })}
-                </button></p>
-              )}
+              <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
+                busy={searching} label="Deal list pages"
+                onPage={(page) => { setDealPage(page);
+                  window.setTimeout(() => document.getElementById("sg-deals")
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />
               </>
             )}
           </section>
@@ -802,10 +824,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 <p className="sg-section-sub">{t("home.biggestSub")}</p>
               </div>
               <button type="button" className="sg-view-all"
-                onClick={() => { setSort("discount"); setCategory("all"); setTab("deals"); }}>
+                onClick={() => { setSort("discount"); setCategory("all"); setDealPage(1); setTab("deals"); }}>
                 {t("home.viewAll")}
               </button></div>
-              <ScrollRail className="sg-deal-rail" ariaLabel="Biggest discounts">{rails.biggest.map((deal) => (
+              <ScrollRail className="sg-deal-rail" ariaLabel="Biggest discounts">{rails.biggest.slice(0, 6).map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
               </ScrollRail>
@@ -818,10 +840,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 <p className="sg-section-sub">{t("home.flashSub")}</p>
               </div>
               <button type="button" className="sg-view-all"
-                onClick={() => { setSort("ending"); setCategory("all"); setTab("deals"); }}>
+                onClick={() => { setSort("ending"); setCategory("all"); setDealPage(1); setTab("deals"); }}>
                 {t("home.viewAll")}
               </button></div>
-              <ScrollRail className="sg-deal-rail" ariaLabel="Flash deals">{rails.flash.map((deal) => (
+              <ScrollRail className="sg-deal-rail" ariaLabel="Flash deals">{rails.flash.slice(0, 6).map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
               </ScrollRail>
@@ -835,7 +857,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   ? "From categories you saved or claimed." : "Biggest discounts and popular deals."}</p>
               </div>
               <button type="button" className="sg-view-all"
-                onClick={() => { setCategory("all"); setTab("deals"); }}>
+                onClick={() => { setCategory("all"); setDealPage(1); setTab("deals"); }}>
                 {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel="Recommended deals">{rails.recommended.slice(0, 6).map((deal) => (
@@ -853,10 +875,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 <p className="sg-section-sub">{t("home.categoryRailSub")}</p>
               </div>
               <button type="button" className="sg-view-all"
-                onClick={() => { setCategory(rail.slug); setTab("deals"); }}>
+                onClick={() => { setCategory(rail.slug); setDealPage(1); setTab("deals"); }}>
                 {t("home.viewAll")}
               </button></div>
-              <ScrollRail className="sg-deal-rail" ariaLabel={`${rail.slug} deals`}>{rail.deals.map((deal) => (
+              <ScrollRail className="sg-deal-rail" ariaLabel={`${rail.slug} deals`}>{rail.deals.slice(0, 8).map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
               </ScrollRail>
@@ -881,13 +903,13 @@ function AppInner({ site }: { site: SiteStatus | null }) {
             </button>
           </section></Reveal>
           <LandingInfo onVendor={goVendor} onPlus={() => setTab("rewards")}
-            onCategory={(slug) => { setCategory(slug); setTab("deals"); }} />
+            onCategory={(slug) => { setCategory(slug); setDealPage(1); setTab("deals"); }} />
           </>)}
         </>
       )}
 
       {tab === "categories" && (
-        <CategoriesPage onPick={(slug) => { setCategory(slug); setTab("deals"); }} />
+        <CategoriesPage onPick={(slug) => { setCategory(slug); setDealPage(1); setTab("deals"); }} />
       )}
       {tab === "rewards" && (
         <Rewards user={user} onNeedAuth={() => setTab("profile")} />
@@ -912,8 +934,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               {claimsError && <p className="sg-error" role="alert">{claimsError}</p>}
               {claims.length === 0 ? (
                 <p className="sg-muted">{t("wallet.empty")}</p>
-              ) : (
-                claims.map((cl) => (
+              ) : (<>
+                {paginateDeals(claims, walletPage).visible.map((cl) => (
                   <article key={cl.id} className="sg-claim-card">
                     <h3>{cl.dealTitle}</h3>
                     <p className="sg-muted">
@@ -944,8 +966,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                     <ClaimMessages claimId={cl.id} />
                     <ReviewClaim claim={cl} />
                   </article>
-                ))
-              )}
+                ))}
+                <DealPagination page={paginateDeals(claims, walletPage).page}
+                  total={claims.length} onPage={setWalletPage} label="My Deals pages" />
+              </>)}
             </>
           )}
         </section>
@@ -1604,7 +1628,7 @@ function DealDetail({
     setStep("detail"); setSlotId(null); setClaim(null); setError("");
     const slug = deal.categories?.[0] ?? deal.category;
     if (!slug || slug === "all") { setRelated([]); return; }
-    fetchDealsApi({ category: slug, sort: "discount" })
+    fetchDealsApi({ category: slug, sort: "discount", limit: DEAL_PAGE_SIZE })
       .then((r) => setRelated(r.deals.filter((d) => d.id !== deal.id).slice(0, 8)))
       .catch(() => setRelated([]));
   }, [deal.id]);
@@ -2364,7 +2388,7 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
         {msgs.map((m, i) => (
           <div key={i} className={m.from === "user" ? "sg-chat-msg user" : "sg-chat-msg"}>
             <p style={{ whiteSpace: "pre-wrap" }}>{m.text}</p>
-            {m.deals?.map((d) => (
+            {m.deals?.slice(0, DEAL_PAGE_SIZE).map((d) => (
               <button key={d.id} className="sg-chat-deal" onClick={() => onOpenDeal(d)}>
                 <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(d.dealPricePaisa)}{" "}
                 <s>{formatNpr(d.normalPricePaisa)}</s> · {d.quantityLeft} left — View &amp; claim
