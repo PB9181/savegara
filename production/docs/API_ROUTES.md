@@ -54,7 +54,7 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - 👤 `PATCH /me`
 
 ## Deals (customer)
-- 🌐 `GET /deals` — search, category, city/area, price, discount, rating, ending-soon, delivery, slot, Plus, saved filters
+- 🌐 `GET /deals?limit=12&offset=` — search, category, city/area, price, discount, rating, ending-soon, delivery, slot, Plus, saved filters; response carries `totalMatching`, `page`, `pageSize`, `totalPages`. Customer deal lists display max 12/page with numbered pagination (no Load more/infinite append)
 - 🌐 `GET /deals/:id` — price, % off, quantity left, slots/capacity, branches, terms, guarantee
 - 👤 `POST /deals/:id/save` · `DELETE /deals/:id/save`
 - 👤 `POST /deals/:id/report` — dead/expired/wrong-price
@@ -348,8 +348,9 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - Push honest placeholder: `GET /notifications/channels`;
   `POST /notifications/push/subscribe` → 501 `push_not_connected`
   (no provider/VAPID yet; nothing stored, nothing faked).
-- Nearby (GPS, migration 008): `GET /deals/nearby?lat&lng|preset&radius_miles|radius_km`
+- Nearby (GPS, migration 008): `GET /deals/nearby?lat&lng|preset&radius_miles|radius_km&page=&unlocated_page=`
   (1/3/5/10/25 mi or custom; haversine distance, pins, unlocated count;
+  located + unlocated lists each paged at max 12 with totals/page metadata;
   coordinates used for the query only, never stored). **Strict radius:**
   only pinned deals inside the radius return in `deals`; unpinned deals are
   never mixed in — `unlocatedDeals` is populated only with explicit
