@@ -256,8 +256,9 @@ export interface SignupAddress {
   landmark?: string; directionsNote?: string; city?: string; lat?: number; lng?: number;
 }
 export async function customerSignup(input: {
-  name: string; mobile: string; email?: string; password: string; referralCode?: string;
+  name: string; mobile: string; email: string; password: string; referralCode?: string;
   address?: SignupAddress; interestCategorySlugs?: string[];
+  website?: string; turnstileToken?: string;
 }): Promise<Customer> {
   const data = await post<{ user: Customer }>("/auth/customer/signup", { ...input, consent: true });
   return data.user;
@@ -299,6 +300,9 @@ export function sendOtp(destination: string): Promise<OtpSendResult> {
   return post<OtpSendResult>("/auth/otp/send", { destination, channel: "sms" });
 }
 
+export function resendEmailVerification() {
+  return post<{ ok: boolean; message: string }>("/auth/email-verification/resend", {});
+}
 export function verifyOtp(destination: string, code: string): Promise<{ ok: boolean }> {
   return post("/auth/otp/verify", { destination, code });
 }
