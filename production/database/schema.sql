@@ -11,6 +11,7 @@ CREATE TABLE users (
   mobile          TEXT UNIQUE,            -- Nepal 98... or +<country>...
   mobile_verified_at TEXT,
   email           TEXT UNIQUE,
+  email_canonical TEXT,                   -- +tag/Gmail-dot normalised (025)
   email_verified_at TEXT,
   password_hash   TEXT,
   status          TEXT NOT NULL DEFAULT 'active'
@@ -60,6 +61,9 @@ CREATE TABLE vendors (
   slug            TEXT UNIQUE,
   owner_name      TEXT,
   email           TEXT UNIQUE,
+  email_canonical TEXT,                   -- +tag/Gmail-dot normalised (025)
+  email_verified_at TEXT,                 -- publish gate (025)
+  mobile_verified_at TEXT,                -- ready for SMS provider (025)
   mobile          TEXT,
   category        TEXT,
   description     TEXT,
@@ -983,3 +987,22 @@ CREATE INDEX IF NOT EXISTS idx_vendor_invoices_status_issue
   ON vendor_invoices(status, issue_date);
 CREATE INDEX IF NOT EXISTS idx_support_status_created
   ON support_tickets(status, created_at);
+
+-- Email verification links (025): one-time, 24h, SHA-256 hash only.
+CREATE TABLE IF NOT EXISTS email_verification_tokens (
+  id TEXT PRIMARY KEY,
+  account_kind TEXT NOT NULL CHECK (account_kind IN ('customer','vendor')),
+  account_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  invalidated_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_verification_account
+  ON email_verification_tokens(account_kind, account_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_canonical
+  ON users(email_canonical) WHERE email_canonical IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vendors_email_canonical
+  ON vendors(email_canonical) WHERE email_canonical IS NOT NULL;

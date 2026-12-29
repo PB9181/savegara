@@ -21,9 +21,9 @@ INSERT OR IGNORE INTO nexus_users (id, name, email, password_hash, role, created
    'pbkdf2$100000$230d6e2f6111a539eefcd416b80d52c1$4c3219c75011649df5ab357a47954f2cc2731bef1fb7f0124d54ee980a6daef9',
    'nexus_super_admin', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
-INSERT OR IGNORE INTO vendors (id, vendor_number, business_name, slug, owner_name, email, mobile, category, status, created_at, updated_at) VALUES
+INSERT OR IGNORE INTO vendors (id, vendor_number, business_name, slug, owner_name, email, email_canonical, email_verified_at, mobile, category, status, created_at, updated_at) VALUES
   ('demo_vendor', 1, '[DEMO] Thamel Spa', 'demo-thamel-spa', 'Demo Owner',
-   'demo-vendor@savegara.local', '9811111111', 'spa', 'active',
+   'demo-vendor@savegara.local', 'demo-vendor@savegara.local', '2026-12-26T00:00:00Z', '9811111111', 'spa', 'active',
    '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
 INSERT OR IGNORE INTO vendor_staff (id, vendor_id, name, email, password_hash, role, created_at, updated_at) VALUES
@@ -35,9 +35,9 @@ INSERT OR IGNORE INTO vendor_branches (id, vendor_id, name, area, city, lat, lng
   ('demo_branch', 'demo_vendor', '[DEMO] Thamel Spa', 'Thamel', 'Kathmandu Valley', 27.7154, 85.3123, 1,
    '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
-INSERT OR IGNORE INTO users (id, name, mobile, mobile_verified_at, email, password_hash, consent_at, created_at, updated_at) VALUES
+INSERT OR IGNORE INTO users (id, name, mobile, mobile_verified_at, email, email_canonical, email_verified_at, password_hash, consent_at, created_at, updated_at) VALUES
   ('demo_customer', '[DEMO] Customer', '9812345678', '2026-12-26T00:00:00Z',
-   'demo-customer@savegara.local',
+   'demo-customer@savegara.local', 'demo-customer@savegara.local', '2026-12-26T00:00:00Z',
    'pbkdf2$100000$0b2d142e7f41a53830ae1a02f13efd0c$7870815b002f173e5ddd6f783a14aec52f2436835db04f3466b8fedb8cb89a75',
    '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
 
