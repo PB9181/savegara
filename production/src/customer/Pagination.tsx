@@ -1,19 +1,48 @@
-import { DEAL_PAGE_SIZE, clampDealPage, dealPageCount, paginationItems } from "../shared/layout";
+import { useEffect, useState } from "react";
+import {
+  DEAL_PAGE_SIZE, DEAL_SMALL_SCREEN_MAX_WIDTH, clampDealPage, dealPageCount,
+  dealPageSizeForWidth, paginationItems,
+} from "../shared/layout";
 
-/** Numbered pagination for every deal list: max 12 deals per page,
- *  Previous / page numbers / Next. No Load more, no infinite append. */
-export function DealPagination({ page, total, onPage, label = "Deal pages", busy = false }: {
+/** Responsive deal page size: 6 on smaller screens (<= 760px), 12 on
+ *  desktop. Updates live when the window crosses the breakpoint, so
+ *  rotation/resizing re-pages instead of showing a desktop-sized list
+ *  on a phone (or vice versa). */
+export function useDealPageSize(): number {
+  const [pageSize, setPageSize] = useState(() => typeof window === "undefined"
+    ? DEAL_PAGE_SIZE : dealPageSizeForWidth(window.innerWidth));
+  useEffect(() => {
+    const query = window.matchMedia(`(max-width: ${DEAL_SMALL_SCREEN_MAX_WIDTH}px)`);
+    const update = () => setPageSize(dealPageSizeForWidth(window.innerWidth));
+    update();
+    query.addEventListener?.("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      query.removeEventListener?.("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  return pageSize;
+}
+
+/** Numbered pagination for every deal list: max 6 deals/page on smaller
+ *  screens, max 12 on desktop. Previous / page numbers / Next.
+ *  No Load more, no infinite append. */
+export function DealPagination({ page, total, onPage, pageSize = DEAL_PAGE_SIZE,
+  label = "Deal pages", busy = false }: {
   page: number;
   total: number;
   onPage: (page: number) => void;
+  pageSize?: number;
   label?: string;
   busy?: boolean;
 }) {
-  const totalPages = dealPageCount(total);
-  if (total <= DEAL_PAGE_SIZE) return null;
-  const current = clampDealPage(page, total);
-  const start = (current - 1) * DEAL_PAGE_SIZE + 1;
-  const end = Math.min(total, current * DEAL_PAGE_SIZE);
+  const size = Math.max(1, Math.trunc(pageSize) || DEAL_PAGE_SIZE);
+  const totalPages = dealPageCount(total, size);
+  if (total <= size) return null;
+  const current = clampDealPage(page, total, size);
+  const start = (current - 1) * size + 1;
+  const end = Math.min(total, current * size);
   return (
     <nav className="sg-pagination" aria-label={label}>
       <p className="sg-pagination-count" role="status">

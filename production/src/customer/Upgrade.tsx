@@ -6,8 +6,8 @@ import {
 import { CATEGORIES } from "../shared/api";
 import { useText } from "../shared/SiteText";
 import { DealCard } from "./DealCard";
-import { DealPagination } from "./Pagination";
-import { DEAL_PAGE_SIZE } from "../shared/layout";
+import { DealPagination, useDealPageSize } from "./Pagination";
+import { remapDealPage } from "../shared/layout";
 import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
@@ -46,6 +46,15 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [centre, setCentre] = useState<{ lat: number; lng: number; label?: string } | null>(null);
   const [radiusKm, setRadiusKm] = useState(8.05);
   const [openCluster, setOpenCluster] = useState<string | null>(null);
+  const dealPageSize = useDealPageSize();
+  const prevDealPageSize = useRef(dealPageSize);
+  useEffect(() => {
+    const from = prevDealPageSize.current;
+    if (from === dealPageSize) return;
+    prevDealPageSize.current = dealPageSize;
+    setNearbyPage((page) => remapDealPage(page, from, dealPageSize));
+    setUnlocatedPage((page) => remapDealPage(page, from, dealPageSize));
+  }, [dealPageSize]);
   const [nearbyPage, setNearbyPage] = useState(1);
   const [totalNearby, setTotalNearby] = useState(0);
   const [unlocatedPage, setUnlocatedPage] = useState(1);
@@ -71,7 +80,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     const t = window.setTimeout(() => { void search(coords, preset); }, 350);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radiusState, preset, coords, showUnlocated, nearbyPage, unlocatedPage]);
+  }, [radiusState, preset, coords, showUnlocated, nearbyPage, unlocatedPage, dealPageSize]);
 
   const search = async (useCoords: { lat: number; lng: number } | null, presetId: string,
     page = nearbyPage, unlocated = unlocatedPage) => {
@@ -80,12 +89,12 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     const { value: r, unit: rUnit } = effectiveRadius(radiusState);
     try {
       const result = await fetchNearby(useCoords
-        ? { ...useCoords, includeUnlocated: showUnlocated, page, unlocatedPage: unlocated,
+        ? { ...useCoords, includeUnlocated: showUnlocated, page, unlocatedPage: unlocated, limit: dealPageSize,
             ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) }
-        : { preset: presetId, includeUnlocated: showUnlocated, page, unlocatedPage: unlocated,
+        : { preset: presetId, includeUnlocated: showUnlocated, page, unlocatedPage: unlocated, limit: dealPageSize,
             ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
       if (searchSeq.current !== seq) return;
-      setDeals(result.deals.slice(0, DEAL_PAGE_SIZE));
+      setDeals(result.deals.slice(0, dealPageSize));
       setTotalNearby(result.totalNearby ?? result.deals.length);
       if (result.page && result.page !== page) setNearbyPage(result.page);
       if (result.unlocatedPage && result.unlocatedPage !== unlocated)
@@ -95,7 +104,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       setUnlocated(result.unlocatedLiveDeals);
       setUnlocatedCount(result.unlocatedLiveDeals);
       setUnlocatedDeals(showUnlocated
-        ? (result.unlocatedDeals ?? []).slice(0, DEAL_PAGE_SIZE) : []);
+        ? (result.unlocatedDeals ?? []).slice(0, dealPageSize) : []);
       const where = useCoords ? "your GPS location" : (result.centre?.label ?? presetId);
       const total = result.totalNearby ?? result.deals.length;
       setStatus(total
@@ -220,12 +229,12 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
             </div>;
           })()}
           <div className="sg-deal-grid" id="sg-nearby-list">
-            {deals.slice(0, DEAL_PAGE_SIZE).map((d) => (
+            {deals.slice(0, dealPageSize).map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
                 distanceLabel={`📍 ${unit === "mi" ? `${d.distanceMiles} miles` : `${d.distanceKm} km`} away`} />
             ))}
           </div>
-          <DealPagination page={nearbyPage} total={totalNearby} busy={busy}
+          <DealPagination page={nearbyPage} total={totalNearby} pageSize={dealPageSize} busy={busy}
             label="Nearby deal pages"
             onPage={(page) => { setNearbyPage(page);
               window.setTimeout(() => document.getElementById("sg-nearby-list")
@@ -247,12 +256,12 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
           <p className="sg-muted">These vendors have not dropped a GPS pin yet, so no distance
             is shown (never guessed). Area and landmark still show; directions are on the deal page.</p>
           <div className="sg-deal-grid" id="sg-unlocated-list">
-            {unlocatedDeals.slice(0, DEAL_PAGE_SIZE).map((d) => (
+            {unlocatedDeals.slice(0, dealPageSize).map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
                 distanceLabel={d.areaMatch ? `📍 In this area · ${t("nearby.noPin").toLowerCase()}` : `📍 ${t("nearby.noPin")}`} />
             ))}
           </div>
-          <DealPagination page={unlocatedPage} total={unlocatedCount} busy={busy}
+          <DealPagination page={unlocatedPage} total={unlocatedCount} pageSize={dealPageSize} busy={busy}
             label="Deals without a map pin pages"
             onPage={(page) => { setUnlocatedPage(page);
               window.setTimeout(() => document.getElementById("sg-unlocated-list")

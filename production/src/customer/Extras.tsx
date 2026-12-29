@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CATEGORIES, apiDelete, apiGet, apiPost, formatNpr, type Claim, type Customer } from "../shared/api";
 import { useText } from "../shared/SiteText";
-import { DealPagination } from "./Pagination";
-import { DEAL_PAGE_SIZE, paginateDeals } from "../shared/layout";
+import { DealPagination, useDealPageSize } from "./Pagination";
+import { paginateDeals, remapDealPage } from "../shared/layout";
 
 /** Customer extras: reviews, saved deals, interests/alerts, community. */
 
@@ -55,7 +55,15 @@ export function Community({ user, onNeedAuth }: { user: Customer | null; onNeedA
   const [msg, setMsg] = useState("");
   const load = useCallback(() => { apiGet<any>("/community").then((d) => setItems(d.community)).catch(() => setItems([])); }, []);
   useEffect(load, [load]);
-  const paged = paginateDeals(items, page);
+  const dealPageSize = useDealPageSize();
+  const prevDealPageSize = useRef(dealPageSize);
+  useEffect(() => {
+    const from = prevDealPageSize.current;
+    if (from === dealPageSize) return;
+    prevDealPageSize.current = dealPageSize;
+    setPage((p) => remapDealPage(p, from, dealPageSize));
+  }, [dealPageSize]);
+  const paged = paginateDeals(items, page, dealPageSize);
   return (
     <section className="sg-panel sg-community">
       <h2>👀 Community spotted deals</h2>
@@ -72,7 +80,7 @@ export function Community({ user, onNeedAuth }: { user: Customer | null; onNeedA
             }}>👍 {i.votes} votes</button>
           </article>
         ))}
-        <DealPagination page={paged.page} total={paged.total} onPage={setPage}
+        <DealPagination page={paged.page} total={paged.total} pageSize={dealPageSize} onPage={setPage}
           label="Community spotted deal pages" />
       </>}
       {msg && <p className="sg-banner">{msg}</p>}
@@ -99,6 +107,8 @@ export function Community({ user, onNeedAuth }: { user: Customer | null; onNeedA
 
 export function MyExtras() {
   const t = useText();
+  const dealPageSize = useDealPageSize();
+  const prevDealPageSize = useRef(dealPageSize);
   const [saved, setSaved] = useState<any[]>([]);
   const [savedPage, setSavedPage] = useState(1);
   const [savedTotal, setSavedTotal] = useState(0);
@@ -106,14 +116,20 @@ export function MyExtras() {
   const [keyword, setKeyword] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
+  useEffect(() => {
+    const from = prevDealPageSize.current;
+    if (from === dealPageSize) return;
+    prevDealPageSize.current = dealPageSize;
+    setSavedPage((p) => remapDealPage(p, from, dealPageSize));
+  }, [dealPageSize]);
   const load = useCallback(() => {
-    apiGet<any>(`/saved?limit=${DEAL_PAGE_SIZE}&page=${savedPage}`)
-      .then((d) => { setSaved((d.saved ?? []).slice(0, DEAL_PAGE_SIZE));
+    apiGet<any>(`/saved?limit=${dealPageSize}&page=${savedPage}`)
+      .then((d) => { setSaved((d.saved ?? []).slice(0, dealPageSize));
         setSavedTotal(d.total ?? d.saved?.length ?? 0);
         if (d.page && d.page !== savedPage) setSavedPage(d.page); })
       .catch(() => {});
     apiGet<any>("/alerts").then(setAlerts).catch(() => {});
-  }, [savedPage]);
+  }, [savedPage, dealPageSize]);
   useEffect(load, [load]);
   const categoryAlerts = new Map<string, any>((alerts?.alerts ?? [])
     .filter((a: any) => a.categorySlug).map((a: any) => [a.categorySlug, a]));
@@ -132,7 +148,7 @@ export function MyExtras() {
       <section className="sg-panel sg-profile-card">
         <div className="sg-profile-head"><h2>❤️ Saved</h2><span>{savedTotal}</span></div>
         {saved.length === 0 ? <p className="sg-muted">Tap ♡ on any deal.</p> :
-          <div className="sg-saved-list">{saved.slice(0, DEAL_PAGE_SIZE).map((s) => (
+          <div className="sg-saved-list">{saved.slice(0, dealPageSize).map((s) => (
             <article key={s.id}>
               <div><strong>{s.title}</strong><small>{formatNpr(s.dealPricePaisa)}
                 {s.priceWatchHit ? " · 🎯 target hit" : ""}</small></div>
@@ -141,7 +157,7 @@ export function MyExtras() {
                   if (saved.length === 1 && savedPage > 1) setSavedPage(savedPage - 1);
                   else load(); }}>Remove</button>
             </article>))}</div>}
-        <DealPagination page={savedPage} total={savedTotal} onPage={setSavedPage}
+        <DealPagination page={savedPage} total={savedTotal} pageSize={dealPageSize} onPage={setSavedPage}
           label="Saved deal pages" />
       </section>
 
@@ -166,9 +182,9 @@ export function MyExtras() {
               onClick={async () => { await apiDelete(`/alerts/${a.id}`); load(); }}>×</button></span>)}
         </div>}
         {alerts?.matches?.length > 0 &&
-          <p className="sg-banner">🎯 Matching now: {alerts.matches.slice(0, DEAL_PAGE_SIZE).map((m: any) => m.title).join(" · ")}
-            {(alerts.totalMatches ?? alerts.matches.length) > DEAL_PAGE_SIZE
-              ? ` · +${(alerts.totalMatches ?? alerts.matches.length) - DEAL_PAGE_SIZE} more — use search/filters to see them 12 at a time` : ""}</p>}
+          <p className="sg-banner">🎯 Matching now: {alerts.matches.slice(0, dealPageSize).map((m: any) => m.title).join(" · ")}
+            {(alerts.totalMatches ?? alerts.matches.length) > dealPageSize
+              ? ` · +${(alerts.totalMatches ?? alerts.matches.length) - dealPageSize} more — use search/filters to see them ${dealPageSize} at a time` : ""}</p>}
         <div className="sg-row sg-alert-add">
           <input value={keyword} onChange={(e) => setKeyword(e.target.value)}
             placeholder="Keyword — dental, momo, spa…" aria-label="Alert keyword"

@@ -49,8 +49,8 @@ import { encodePlusCode } from "../shared/address";
 import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
-import { DEAL_PAGE_SIZE, buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions } from "../shared/layout";
-import { DealPagination } from "./Pagination";
+import { buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions, remapDealPage } from "../shared/layout";
+import { DealPagination, useDealPageSize } from "./Pagination";
 import { osmEmbedUrl } from "../shared/location-input";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
@@ -221,6 +221,17 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     const page = parseInt(new URLSearchParams(window.location.search).get("page") ?? "1", 10);
     return Number.isFinite(page) && page > 0 ? page : 1;
   });
+  // 6 deals/page on smaller screens, 12 on desktop; crossing the
+  // breakpoint keeps the first visible deal in view.
+  const dealPageSize = useDealPageSize();
+  const prevDealPageSize = useRef(dealPageSize);
+  useEffect(() => {
+    const from = prevDealPageSize.current;
+    if (from === dealPageSize) return;
+    prevDealPageSize.current = dealPageSize;
+    setDealPage((page) => remapDealPage(page, from, dealPageSize));
+    setWalletPage((page) => remapDealPage(page, from, dealPageSize));
+  }, [dealPageSize]);
   const [debouncedArea, setDebouncedArea] = useState("");
   const [debouncedMaxPrice, setDebouncedMaxPrice] = useState("");
   const [debouncedMinDiscount, setDebouncedMinDiscount] = useState("");
@@ -325,21 +336,21 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: debouncedArea || undefined,
       maxPricePaisa: debouncedMaxPrice ? Math.round(parseFloat(debouncedMaxPrice) * 100) : undefined,
       minDiscountPct: debouncedMinDiscount ? parseFloat(debouncedMinDiscount) : undefined,
-      limit: DEAL_PAGE_SIZE, offset: (dealPage - 1) * DEAL_PAGE_SIZE,
+      limit: dealPageSize, offset: (dealPage - 1) * dealPageSize,
       paymentMode: paymentMode || undefined, bookableOnly,
       minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) { setResult(r); setSearching(false); }
     });
     return () => { live = false; };
-  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage]);
+  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage, dealPageSize]);
   // If deals expired/were removed while on a later page, step back to the
   // last real page instead of showing an empty grid.
   useEffect(() => {
     if (!result || result.totalMatching === undefined) return;
-    const last = clampDealPage(dealPage, result.totalMatching);
+    const last = clampDealPage(dealPage, result.totalMatching, dealPageSize);
     if (result.page === dealPage && last !== dealPage) setDealPage(last);
-  }, [result, dealPage]);
+  }, [result, dealPage, dealPageSize]);
 
   useEffect(() => {
     fetchMe()
@@ -798,7 +809,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               <>
               <div className="sg-deal-grid">
                 {deals.filter((deal) => deal.id !== featured?.id)
-                  .slice(0, DEAL_PAGE_SIZE).map((deal) => (
+                  .slice(0, dealPageSize).map((deal) => (
                   <DealCard
                     key={deal.id}
                     deal={deal}
@@ -809,7 +820,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 ))}
               </div>
               <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
-                busy={searching} label="Deal list pages"
+                pageSize={dealPageSize} busy={searching} label="Deal list pages"
                 onPage={(page) => { setDealPage(page);
                   window.setTimeout(() => document.getElementById("sg-deals")
                     ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />
@@ -878,7 +889,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 onClick={() => { setCategory(rail.slug); setDealPage(1); setTab("deals"); }}>
                 {t("home.viewAll")}
               </button></div>
-              <ScrollRail className="sg-deal-rail" ariaLabel={`${rail.slug} deals`}>{rail.deals.slice(0, 8).map((deal) => (
+              <ScrollRail className="sg-deal-rail" ariaLabel={`${rail.slug} deals`}>{rail.deals.slice(0, Math.min(8, dealPageSize)).map((deal) => (
                 <DealCard key={deal.id} deal={deal} saved={saved.has(deal.id)}
                   onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />))}
               </ScrollRail>
@@ -935,7 +946,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               {claims.length === 0 ? (
                 <p className="sg-muted">{t("wallet.empty")}</p>
               ) : (<>
-                {paginateDeals(claims, walletPage).visible.map((cl) => (
+                {paginateDeals(claims, walletPage, dealPageSize).visible.map((cl) => (
                   <article key={cl.id} className="sg-claim-card">
                     <h3>{cl.dealTitle}</h3>
                     <p className="sg-muted">
@@ -967,8 +978,9 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                     <ReviewClaim claim={cl} />
                   </article>
                 ))}
-                <DealPagination page={paginateDeals(claims, walletPage).page}
-                  total={claims.length} onPage={setWalletPage} label="My Deals pages" />
+                <DealPagination page={paginateDeals(claims, walletPage, dealPageSize).page}
+                  total={claims.length} pageSize={dealPageSize}
+                  onPage={setWalletPage} label="My Deals pages" />
               </>)}
             </>
           )}
@@ -1624,14 +1636,16 @@ function DealDetail({
   const [quote, setQuote] = useState<any>(null);
   const [usePoints, setUsePoints] = useState(false);
   const [related, setRelated] = useState<Deal[]>([]);
+  const dealPageSize = useDealPageSize();
   useEffect(() => {
     setStep("detail"); setSlotId(null); setClaim(null); setError("");
     const slug = deal.categories?.[0] ?? deal.category;
     if (!slug || slug === "all") { setRelated([]); return; }
-    fetchDealsApi({ category: slug, sort: "discount", limit: DEAL_PAGE_SIZE })
-      .then((r) => setRelated(r.deals.filter((d) => d.id !== deal.id).slice(0, 8)))
+    const cap = Math.min(8, dealPageSize);
+    fetchDealsApi({ category: slug, sort: "discount", limit: cap + 1 })
+      .then((r) => setRelated(r.deals.filter((d) => d.id !== deal.id).slice(0, cap)))
       .catch(() => setRelated([]));
-  }, [deal.id]);
+  }, [deal.id, dealPageSize]);
   const pointsBalance = user?.pointsBalance ?? 0;
   const maxPointsDiscount = Math.floor(deal.dealPricePaisa * 0.2 / 1000) * 1000;
   const pointsDiscount = usePoints
@@ -2157,6 +2171,7 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
   onOpenDeal: (d: ChatDeal) => void;
 }) {
   const t = useText();
+  const dealPageSize = useDealPageSize();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2388,7 +2403,7 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
         {msgs.map((m, i) => (
           <div key={i} className={m.from === "user" ? "sg-chat-msg user" : "sg-chat-msg"}>
             <p style={{ whiteSpace: "pre-wrap" }}>{m.text}</p>
-            {m.deals?.slice(0, DEAL_PAGE_SIZE).map((d) => (
+            {m.deals?.slice(0, dealPageSize).map((d) => (
               <button key={d.id} className="sg-chat-deal" onClick={() => onOpenDeal(d)}>
                 <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(d.dealPricePaisa)}{" "}
                 <s>{formatNpr(d.normalPricePaisa)}</s> · {d.quantityLeft} left — View &amp; claim
