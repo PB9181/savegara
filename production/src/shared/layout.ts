@@ -7,10 +7,54 @@ export interface LayoutDeal {
   categories?: string[];
 }
 
-/** Home grid: featured deal is shown wide above, so exclude it here and
- *  cap the first screenful at two compact rows (8). View All shows rest. */
+/** Every customer-facing deal list shows at most 12 deals at a time.
+ *  Longer lists use numbered pagination — never Load more / infinite
+ *  append (Silver, 29 Dec 2026). */
+export const DEAL_PAGE_SIZE = 12;
+
+export function dealPageCount(total: number, pageSize = DEAL_PAGE_SIZE): number {
+  return Math.max(1, Math.ceil(Math.max(0, total) / Math.max(1, pageSize)));
+}
+
+export function clampDealPage(page: number, total: number, pageSize = DEAL_PAGE_SIZE): number {
+  const wanted = Number.isFinite(page) ? Math.trunc(page) : 1;
+  return Math.min(dealPageCount(total, pageSize), Math.max(1, wanted));
+}
+
+/** Slice one page out of an already-loaded list (Nearby/Saved/Community
+ *  helpers and tests). Server-paged lists use the same page size/offset. */
+export function paginateDeals<T>(items: T[], page: number, pageSize = DEAL_PAGE_SIZE): {
+  visible: T[]; page: number; totalPages: number; total: number; start: number; end: number;
+} {
+  const total = items.length;
+  const safePage = clampDealPage(page, total, pageSize);
+  const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const visible = items.slice((safePage - 1) * pageSize, safePage * pageSize);
+  return { visible, page: safePage, totalPages: dealPageCount(total, pageSize),
+    total, start, end: total === 0 ? 0 : start + visible.length - 1 };
+}
+
+/** Compact numbered pagination: 1 … 4 5 6 … 20. Always keeps first,
+ *  last and the current neighbourhood reachable without a long row. */
+export function paginationItems(page: number, totalPages: number): (number | "ellipsis")[] {
+  const total = Math.max(1, Math.trunc(totalPages) || 1);
+  const current = Math.min(total, Math.max(1, Math.trunc(page) || 1));
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = [...new Set([1, 2, current - 1, current, current + 1, total - 1, total])]
+    .filter((n) => n >= 1 && n <= total).sort((a, b) => a - b);
+  const out: (number | "ellipsis")[] = [];
+  for (const n of pages) {
+    if (out.length && typeof out[out.length - 1] === "number" &&
+        n - (out[out.length - 1] as number) > 1) out.push("ellipsis");
+    out.push(n);
+  }
+  return out;
+}
+
+/** Home grid helper retained for curated subsets: cap one list at 12 and
+ *  optionally exclude the wide featured deal shown above it. */
 export function homeGridDeals<T extends LayoutDeal>(
-  deals: T[], featuredId: string | null, cap = 8,
+  deals: T[], featuredId: string | null, cap = DEAL_PAGE_SIZE,
 ): { visible: T[]; hiddenCount: number } {
   const rest = featuredId ? deals.filter((d) => d.id !== featuredId) : deals;
   return { visible: rest.slice(0, cap), hiddenCount: Math.max(0, rest.length - cap) };

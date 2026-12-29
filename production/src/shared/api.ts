@@ -86,6 +86,7 @@ export const CATEGORIES: Category[] = [
 
 export interface DealsResult {
   deals: Deal[]; totalLive?: number; totalMatching?: number;
+  page?: number; pageSize?: number; totalPages?: number; limit?: number; offset?: number;
   source: "api" | "empty-fallback" | "error";
   error?: string;
 }
@@ -151,8 +152,8 @@ export async function fetchDeals(filters: DealFilters = {}): Promise<DealsResult
   if (filters.limit) q.set("limit", String(filters.limit));
   if (filters.offset) q.set("offset", String(filters.offset));
   try {
-    const data = await getJson<{ deals: Deal[]; totalLive?: number; totalMatching?: number }>(`/deals?${q.toString()}`);
-    return { deals: data.deals ?? [], totalLive: data.totalLive, totalMatching: data.totalMatching, source: "api" };
+    const data = await getJson<DealsResult>(`/deals?${q.toString()}`);
+    return { ...data, deals: data.deals ?? [], source: "api" };
   } catch (e) {
     return { deals: [], source: "error", error: e instanceof Error ? e.message : "Could not load deals" };
   }
@@ -444,17 +445,25 @@ export async function fetchCategories(): Promise<{ categories: ApiCategory[]; tr
 }
 export interface NearbyResult {
   deals: Deal[]; unlocatedDeals?: Deal[]; radiusKm: number; unlocatedLiveDeals: number; privacy: string;
+  totalNearby?: number; page?: number; pageSize?: number; totalPages?: number;
+  unlocatedPage?: number; unlocatedTotalPages?: number;
   centre?: { lat: number; lng: number; label?: string };
   pins: { dealId: string; title: string; lat?: number; lng?: number; distanceKm: number }[];
 }
 export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
-  radiusKm?: number; radiusMiles?: number; includeUnlocated?: boolean }): Promise<NearbyResult> {
+  radiusKm?: number; radiusMiles?: number; includeUnlocated?: boolean;
+  page?: number; unlocatedPage?: number }): Promise<NearbyResult> {
   const q = new URLSearchParams();
   if (params.preset) q.set("preset", params.preset);
   else { q.set("lat", String(params.lat)); q.set("lng", String(params.lng)); }
   if (params.includeUnlocated) q.set("include_unlocated", "1");
   if (params.radiusMiles) q.set("radius_miles", String(params.radiusMiles));
   else if (params.radiusKm) q.set("radius_km", String(params.radiusKm));
+  // Nearby lists are paged at 12 on the server; page numbers are 1-based.
+  q.set("limit", "12");
+  if (params.page && params.page > 1) q.set("page", String(params.page));
+  if (params.unlocatedPage && params.unlocatedPage > 1)
+    q.set("unlocated_page", String(params.unlocatedPage));
   return getJson(`/deals/nearby?${q.toString()}`);
 }
 export function fetchLocationPresets() {
