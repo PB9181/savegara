@@ -5,7 +5,10 @@
  * deals show offline (labelled by the app's offline banner). Auth, claims,
  * vendor/Nexus and every non-GET request always go to the network — money
  * and account actions are never served from cache. */
-const VERSION = "savegara-v20261227-silent-update";
+// Bump on every deploy that must purge old caches. The 30 Dec 2026 bump
+// deletes caches poisoned by SPA-fallback HTML saved under hashed chunk
+// URLs (see asset guard below), which crashed the app after deploys.
+const VERSION = "savegara-v20261230-chunk-recovery";
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/offline.html"];
@@ -65,8 +68,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(SHELL).then((cache) => cache.put("/index.html", copy));
+          if (res.ok && (res.headers.get("content-type") || "").includes("text/html")) {
+            const copy = res.clone();
+            caches.open(SHELL).then((cache) => cache.put("/index.html", copy));
+          }
           return res;
         })
         .catch(() => caches.match("/index.html").then((hit) => hit ?? caches.match("/offline.html"))),
@@ -74,7 +79,43 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets (hashed JS/CSS, icons, contract PDFs): SWR.
+  // Hashed JS/CSS chunks: NEVER serve or cache HTML under a chunk URL.
+  // After a deploy the old chunk is gone and the SPA fallback answers
+  // index.html (200 text/html); caching that poisoned the chunk URL and
+  // every later load died in the error boundary (30 Dec 2026). A wrong
+  // content type is a clean 404 so the page can recover onto the new
+  // build, and any already-poisoned cache entry is dropped.
+  if (url.pathname.startsWith("/assets/") && /\.(?:js|css)$/.test(url.pathname)) {
+    const want = url.pathname.endsWith(".css") ? "text/css" : "javascript";
+    const usable = (res) => res && res.ok &&
+      (res.headers.get("content-type") || "").includes(want);
+    event.respondWith(
+      caches.match(request).then(async (hit) => {
+        if (hit && !usable(hit)) {
+          const cache = await caches.open(RUNTIME);
+          await cache.delete(request);
+          hit = undefined;
+        }
+        const network = fetch(request)
+          .then((res) => {
+            if (usable(res)) {
+              const copy = res.clone();
+              caches.open(RUNTIME).then((cache) => cache.put(request, copy));
+              return res;
+            }
+            return hit ?? new Response("chunk gone", {
+              status: 404,
+              headers: { "content-type": "text/plain", "cache-control": "no-store" },
+            });
+          })
+          .catch(() => hit ?? new Response("offline", { status: 504 }));
+        return hit ?? network;
+      }),
+    );
+    return;
+  }
+
+  // Other static assets (icons, contract PDFs): SWR.
   event.respondWith(
     caches.match(request).then((hit) => {
       const network = fetch(request)
