@@ -3,7 +3,16 @@ import { createRoot } from "react-dom/client";
 import ResetPasswordPage from "./shared/ResetPasswordPage";
 import VerifyEmailPage from "./shared/VerifyEmailPage";
 import { PwaTools } from "./shared/PwaTools";
+import { clearCachesAndReload, recoverFromChunkError } from "./shared/chunkRecovery";
 import "./shared/tokens.css";
+
+// A deploy deletes the previous build's hashed chunks. If this tab (or a
+// stale service-worker cache) still asks for one, Vite's preload/dynamic
+// import fails — reload once onto the current build instead of dying.
+window.addEventListener("vite:preloadError", (event) => {
+  if (recoverFromChunkError((event as { payload?: unknown }).payload ?? event))
+    event.preventDefault();
+});
 
 // Route-level code splitting: customers never download Nexus/Vendor code,
 // vendors never download Nexus, and Nexus never downloads the marketplace.
@@ -22,13 +31,18 @@ const App = path.startsWith("/verify-email") ? VerifyEmailPage
 class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) {
+    // Stale hashed chunk after a deploy: clear caches + reload once onto
+    // the current build rather than stranding the user on this card.
+    recoverFromChunkError(error);
+  }
   render() {
     if (!this.state.failed) return this.props.children;
     return <main className="sg-app-fallback" role="alert">
       <div className="sg-app-fallback-card">
         <strong>SaveGara hit a problem loading this page.</strong>
         <p>Your account and deals are safe. Reload to try again.</p>
-        <button type="button" onClick={() => window.location.reload()}>Reload SaveGara</button>
+        <button type="button" onClick={() => void clearCachesAndReload()}>Reload SaveGara</button>
       </div>
     </main>;
   }
