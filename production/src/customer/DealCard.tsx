@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { shortAreaLabel } from "../shared/address";
 import { discountPct, formatNpr, type Deal } from "../shared/api";
 import { useText } from "../shared/SiteText";
 
@@ -44,6 +45,13 @@ export function DealCard({
 }) {
   const t = useText();
   const pct = discountPct(deal);
+  // Cards show the short area only (Silver, 30 Dec 2026) — no full
+  // address, no Plus Code. Full address is on the deal page.
+  const areaLabel = shortAreaLabel({
+    area: deal.area || deal.address?.area,
+    tole: deal.address?.tole,
+    city: deal.city || deal.address?.city,
+  });
   const ended = deal.quantityLeft <= 0 || (!!deal.expiresAt && Date.parse(deal.expiresAt) <= Date.now());
   return (
     <article className="sg-deal-card">
@@ -70,7 +78,7 @@ export function DealCard({
       <div className="sg-deal-body">
         <h3><button type="button" className="sg-deal-title" onClick={onOpen}>{deal.title}</button></h3>
         <p className="sg-deal-vendor">
-          {deal.vendorName}{deal.address?.formatted ? ` · 📍 ${deal.address.formatted}` : deal.area ? ` · 📍 ${deal.area}` : ""}
+          {deal.vendorName}{areaLabel ? ` · 📍 ${areaLabel}` : ""}
           {deal.rating ? <> · <span className="sg-rating">★ {deal.rating}</span> ({deal.reviewCount ?? 0} verified)</> : ""}
         </p>
         {/* Distance row is always reserved so every card lines up,

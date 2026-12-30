@@ -45,7 +45,7 @@ import { apiDelete, apiGet, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
-import { encodePlusCode } from "../shared/address";
+import { encodePlusCode, shortAreaLabel } from "../shared/address";
 import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
@@ -754,7 +754,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   {discountPct(featured) > 0 && <span className="sg-off-badge">{discountPct(featured)}% OFF</span>}
                 </div>
                 <div className="sg-featured-body">
-                  <p className="sg-deal-vendor">{featured.vendorName}{featured.area ? ` · 📍 ${featured.area}` : ""}
+                  <p className="sg-deal-vendor">{featured.vendorName}{shortAreaLabel({ area: featured.area || featured.address?.area, tole: featured.address?.tole, city: featured.city || featured.address?.city }) ? ` · 📍 ${shortAreaLabel({ area: featured.area || featured.address?.area, tole: featured.address?.tole, city: featured.city || featured.address?.city })}` : ""}
                     {featured.rating ? <> · <span className="sg-rating">★ {featured.rating}</span> ({featured.reviewCount ?? 0} verified)</> : ""}</p>
                   <h3><button type="button" className="sg-deal-title" onClick={() => void openDeal(featured)}>{featured.title}</button></h3>
                   {featured.description && <p className="sg-featured-desc">{featured.description}</p>}
