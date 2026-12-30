@@ -3,6 +3,9 @@ import { z } from "zod";
 export interface Env {
   DB: D1Database;
   MEDIA?: R2Bucket;
+  /** Static-assets binding ([assets] binding = "ASSETS" in wrangler.toml);
+   *  used so missing hashed chunks 404 instead of SPA-fallback HTML. */
+  ASSETS?: Fetcher;
   APP_ENV?: string;
   APP_BASE_URL?: string;
   /** One-time Nexus owner bootstrap secret. Cloudflare secret only, never committed. */
