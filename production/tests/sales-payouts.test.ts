@@ -9,7 +9,7 @@ describe("Sales + Payouts combined (no Money tab)", () => {
     expect(app).toContain('type Tab = "bookings" | "offers" | "sales" | "business"');
     expect(app).not.toContain('money: "Money"');
     expect(app).not.toContain('tab === "money"');
-    expect(app).toContain('{tab === "sales" && <><Analytics /><Payouts /></>}');
+    expect(app).toContain('{tab === "sales" && <><Analytics /><BookingFeeSales /><Payouts /></>}');
   });
   it("Payouts is concise: 4 figures + ledger, no mumbo-jumbo", () => {
     const app = read("src/vendor/App.tsx");

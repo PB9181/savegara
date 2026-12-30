@@ -375,10 +375,13 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - Referral: signup `referralCode` (or `?ref=` link); both +100 points on the
   referred customer's first redemption. `GET /referral/me`.
 - Orders/refunds: `POST /claims/:id/cancel` (restores quantity/slot/points;
-  prepaid → `refund_due`), `GET /nexus/refunds`,
+  prepaid → `refund_due`; paid booking fee → `fee_status=refund_due` for the
+  locked fee only), `GET /nexus/refunds`,
   `POST /nexus/refunds/:claimId/mark-refunded {method,reference,confirmSent}`
-  (finance/super/platform; records manual send — gateway refunds await
-  merchant approval).
+  (finance/super/platform; records manual send and sets booking-fee
+  `fee_status=refunded` — gateway refunds await merchant approval).
+- Customer receipts: `GET /receipts` and `GET /receipts/:receiptNumber`
+  (signed-in customer only; every issued booking-fee receipt, newest first).
 - Nexus roles: `GET/POST /nexus/roles`, `PATCH/DELETE /nexus/roles/:id`
   (custom tick-permission roles; Super Admin writes), `POST /nexus/users`
   and `PATCH /nexus/users/:id {role|roleId,status}` (Super Admin only,

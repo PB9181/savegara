@@ -26,6 +26,9 @@ export interface Env {
   TURNSTILE_SECRET_KEY?: string;
   /** Turnstile public site key, exposed via /site-status when set. */
   TURNSTILE_SITE_KEY?: string;
+  /** Optional SMS gateway. POST JSON {to, message}. Secret never committed. */
+  SMS_API_URL?: string;
+  SMS_API_KEY?: string;
 }
 
 export type SessionKind = "customer" | "vendor" | "nexus";

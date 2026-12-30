@@ -63,3 +63,22 @@ INSERT OR IGNORE INTO contract_acceptances
   (id, vendor_id, contract_id, signer_name, content_hash, accepted_at) VALUES
   ('demo_acceptance', 'demo_vendor', 'contract_vendor_agreement_2.1-draft',
    'Demo Owner', 'demo', '2026-12-26T00:00:00Z');
+
+-- Demo booking-fee deal. The original demo_deal stays a token deal so the
+-- existing claim and redeem path is unchanged.
+UPDATE vendors SET commission_rate_bps = 500 WHERE id = 'demo_vendor' AND commission_rate_bps IS NULL;
+INSERT OR IGNORE INTO vendor_fee_agreements
+  (id, vendor_id, commission_rate_bps, signer_name, accepted_at) VALUES
+  ('demo_fee_agreement', 'demo_vendor', 500, 'Demo Owner', '2026-12-26T00:00:00Z');
+INSERT OR IGNORE INTO deals (id, vendor_id, category_id, title, description, status,
+  normal_price_paisa, deal_price_paisa, quantity_total, quantity_claimed, payment_mode,
+  commission_rate_bps, fee_model, terms_inclusions, redemption_method, bookable, expires_at, created_at, updated_at) VALUES
+  ('demo_fee_deal', 'demo_vendor', 'cat_spa', '[DEMO] Booking-fee massage in Thamel',
+   'Demo booking-fee deal. Customer pays the SaveGara fee, then NPR 1,700 at the venue.',
+   'live', 300000, 170000, 10, 0, 'pay_at_venue', 500, 'booking_fee',
+   '60-minute massage. Venue bill is separate from the SaveGara booking fee.',
+   'Show the claim QR only after the booking fee is confirmed.',
+   0, '2099-01-01T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');
+INSERT OR IGNORE INTO site_settings (key, value_json, updated_by, updated_at) VALUES
+  ('company_profile', '{"tradingName":"SaveGara","esewa":"9800000000","khalti":"9800000000","fonepay":"SAVEGARA-DEMO","bankName":"Demo Bank","accountName":"SaveGara Demo","accountNumber":"000111222","paymentInstructions":"Local demo payment details only. Pay the booking fee, then submit the transaction ID."}', 'seed', '2026-12-26T00:00:00Z');
+

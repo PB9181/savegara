@@ -1,0 +1,413 @@
+/**
+ * Customer-paid booking fee for Nepal.
+ * SaveGara collects only the locked fee. The customer pays the deal price
+ * to the vendor at the venue. Existing claims keep fee_status "none".
+ */
+import type { Hono } from "hono";
+import { z } from "zod";
+import { all, first, run, notify, activity, newId, nowIso, type Env } from "./lib";
+import { requireKind } from "./auth";
+
+const FEE_HOLD_MS = 30 * 60_000;
+const PROVIDERS = ["esewa", "khalti", "fonepay", "bank"] as const;
+
+export function bookingFeePaisa(dealPricePaisa: number, partySize: number, rateBps: number): number {
+  return Math.round((dealPricePaisa * partySize * rateBps) / 10_000);
+}
+
+export function feeCodeVisible(claim: { fee_status?: string | null }): boolean {
+  const status = claim.fee_status ?? "none";
+  return status === "none" || status === "paid";
+}
+
+export async function latestFeeAgreement(db: D1Database, vendorId: string) {
+  return first<any>(db,
+    `SELECT * FROM vendor_fee_agreements WHERE vendor_id=? ORDER BY accepted_at DESC LIMIT 1`,
+    vendorId).catch(() => null);
+}
+
+export async function vendorFeeReady(db: D1Database, vendorId: string) {
+  const vendor = await first<any>(db, "SELECT commission_rate_bps FROM vendors WHERE id=?", vendorId);
+  const rate = vendor?.commission_rate_bps;
+  const agreement = await latestFeeAgreement(db, vendorId);
+  return {
+    commissionRateBps: typeof rate === "number" ? rate : null,
+    accepted: !!agreement && agreement.commission_rate_bps === rate,
+    agreement,
+  };
+}
+
+export async function expireUnpaidFeeHolds(db: D1Database) {
+  const now = nowIso();
+  const stale = await all<any>(db,
+    `SELECT id, deal_id, party_size, slot_id FROM claims
+     WHERE fee_status IN ('awaiting_payment','rejected')
+       AND fee_hold_expires_at IS NOT NULL AND fee_hold_expires_at < ?
+       AND status IN ('pending_acceptance','issued')`, now).catch(() => []);
+  for (const claim of stale) {
+    const upd = await run(db,
+      `UPDATE claims SET status='expired', fee_status='none', updated_at=?
+       WHERE id=? AND fee_status IN ('awaiting_payment','rejected') AND status IN ('pending_acceptance','issued')`,
+      now, claim.id);
+    if (!upd?.meta?.changes) continue;
+    await run(db, "UPDATE deals SET quantity_claimed=MAX(0, quantity_claimed-?), updated_at=? WHERE id=?",
+      claim.party_size, now, claim.deal_id);
+    if (claim.slot_id)
+      await run(db, "UPDATE deal_slots SET booked=MAX(0, booked-?), updated_at=? WHERE id=?",
+        claim.party_size, now, claim.slot_id);
+  }
+  return stale.length;
+}
+
+async function companyPay(db: D1Database) {
+  const row = await first<any>(db, "SELECT value_json FROM site_settings WHERE key='company_profile'").catch(() => null);
+  let profile: any = {};
+  try { profile = row?.value_json ? JSON.parse(row.value_json) : {}; } catch { profile = {}; }
+  return {
+    vatRegistered: profile.vatRegistered === true,
+    details: {
+      esewa: profile.esewa || null,
+      khalti: profile.khalti || null,
+      fonepay: profile.fonepay || null,
+      bankName: profile.bankName || null,
+      accountName: profile.accountName || null,
+      accountNumber: profile.accountNumber || null,
+      instructions: profile.paymentInstructions || null,
+    },
+  };
+}
+
+export async function lockBookingFee(db: D1Database, claimId: string, deal: any, partySize: number) {
+  const vendor = await first<any>(db, "SELECT commission_rate_bps FROM vendors WHERE id=?", deal.vendor_id);
+  const rate = deal.commission_rate_bps ?? vendor?.commission_rate_bps;
+  if (!Number.isInteger(rate) || rate < 0 || rate > 5000)
+    throw new Error("This vendor has no booking-fee rate yet.");
+  const fee = bookingFeePaisa(deal.deal_price_paisa, partySize, rate);
+  const holdUntil = new Date(Date.now() + FEE_HOLD_MS).toISOString();
+  await run(db,
+    `UPDATE claims SET fee_status='awaiting_payment', booking_fee_paisa=?, fee_rate_bps=?,
+       commission_paisa=?, vendor_payable_paisa=0, amount_paid_paisa=0,
+       balance_due_paisa=?, fee_hold_expires_at=?, updated_at=?
+     WHERE id=?`,
+    fee, rate, fee, deal.deal_price_paisa * partySize, holdUntil, nowIso(), claimId);
+  return { fee, rate, holdUntil };
+}
+
+export async function reserveDealQuantity(db: D1Database, dealId: string, partySize: number) {
+  const upd = await run(db,
+    `UPDATE deals SET quantity_claimed = quantity_claimed + ?, updated_at = ?
+     WHERE id = ? AND (quantity_total IS NULL OR quantity_claimed + ? <= quantity_total)`,
+    partySize, nowIso(), dealId, partySize);
+  return !!upd?.meta?.changes;
+}
+
+async function nextReceiptNumber(db: D1Database) {
+  const day = nowIso().slice(0, 10).replaceAll("-", "");
+  const row = await first<any>(db,
+    "SELECT COUNT(*) n FROM booking_receipts WHERE receipt_number LIKE ?", `SG-R-${day}-%`);
+  return `SG-R-${day}-${String((row?.n ?? 0) + 1).padStart(4, "0")}`;
+}
+
+export async function confirmBookingFee(db: D1Database, paymentId: string, actorId: string) {
+  const payment = await first<any>(db, "SELECT * FROM payments WHERE id=?", paymentId);
+  if (!payment?.claim_id) return { error: "not_found" as const };
+  const claim = await first<any>(db, "SELECT * FROM claims WHERE id=?", payment.claim_id);
+  if (!claim) return { error: "not_found" as const };
+  if (claim.fee_status === "paid") return { ok: true as const, claim, already: true };
+  if (!["awaiting_payment", "pending_verification", "rejected"].includes(claim.fee_status))
+    return { error: "conflict" as const, message: `Fee is ${claim.fee_status}` };
+  if (payment.amount_paisa !== claim.booking_fee_paisa)
+    return { error: "conflict" as const, message: "Payment amount does not match the locked booking fee" };
+  const company = await companyPay(db);
+  const vat = company.vatRegistered ? Math.round(claim.booking_fee_paisa * 13 / 113) : 0;
+  const receiptNumber = claim.receipt_number || await nextReceiptNumber(db);
+  const now = nowIso();
+  const paid = await run(db,
+    `UPDATE claims SET fee_status='paid', amount_paid_paisa=?, fee_paid_at=?, receipt_number=?,
+       fee_hold_expires_at=NULL, updated_at=?
+     WHERE id=? AND fee_status IN ('awaiting_payment','pending_verification','rejected')`,
+    claim.booking_fee_paisa, now, receiptNumber, now, claim.id);
+  if (!paid?.meta?.changes) return { error: "conflict" as const, message: "Fee was already confirmed" };
+  await run(db,
+    `UPDATE payments SET status='verified', verified_by=?, verified_at=?, updated_at=? WHERE id=?`,
+    actorId, now, now, payment.id);
+  await run(db,
+    `INSERT INTO booking_receipts
+      (id, receipt_number, claim_id, user_id, vendor_id, amount_paisa, vat_paisa, provider, transaction_ref, title, issued_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId("rcpt"), receiptNumber, claim.id, claim.user_id, claim.vendor_id,
+    claim.booking_fee_paisa, vat, payment.provider, payment.transaction_ref,
+    company.vatRegistered ? "Tax Invoice" : "Booking fee receipt", now);
+  await notify(db, "customer", claim.user_id, "booking_fee_paid", "Booking fee confirmed",
+    `Your code ${claim.claim_code} is ready. Receipt ${receiptNumber}. Pay the venue separately.`,
+    "claim", claim.id);
+  await notify(db, "vendor", claim.vendor_id, "claim_new", "Paid booking ready",
+    `A customer paid the SaveGara booking fee. Code ${claim.claim_code}. Collect the deal price at the venue.`,
+    "claim", claim.id);
+  return { ok: true as const, claim: { ...claim, fee_status: "paid", receipt_number: receiptNumber }, receiptNumber };
+}
+
+function mapFeeClaim(claim: any) {
+  const visible = feeCodeVisible(claim);
+  return {
+    id: claim.id,
+    feeStatus: claim.fee_status ?? "none",
+    bookingFeePaisa: claim.booking_fee_paisa ?? 0,
+    feeRateBps: claim.fee_rate_bps ?? null,
+    receiptNumber: claim.receipt_number ?? null,
+    feeHoldExpiresAt: claim.fee_hold_expires_at ?? null,
+    claimCode: visible ? claim.claim_code : null,
+    balanceDuePaisa: claim.balance_due_paisa,
+  };
+}
+
+export function receiptRefundStatus(row: { fee_status?: string | null; payout_status?: string | null }) {
+  if (row.fee_status === "refunded" || row.payout_status === "refunded") return "refunded";
+  if (row.fee_status === "refund_due" || row.payout_status === "refund_due") return "refund_due";
+  return null;
+}
+
+export function isBookingFeeRefund(claim: { fee_status?: string | null; receipt_number?: string | null; booking_fee_paisa?: number | null }) {
+  return claim.fee_status === "refund_due" || claim.fee_status === "refunded"
+    || (!!claim.receipt_number && (claim.booking_fee_paisa ?? 0) > 0);
+}
+
+export function bookingFeeRefundPaisa(claim: { booking_fee_paisa?: number | null; amount_paid_paisa?: number | null }) {
+  return claim.booking_fee_paisa || claim.amount_paid_paisa || 0;
+}
+
+function mapReceipt(row: any) {
+  const refundStatus = receiptRefundStatus(row);
+  return {
+    receiptNumber: row.receipt_number,
+    title: row.title,
+    issuedAt: row.issued_at,
+    dealTitle: row.deal_title,
+    vendorName: row.vendor_name,
+    amountPaisa: row.amount_paisa,
+    vatPaisa: row.vat_paisa ?? 0,
+    provider: row.provider ?? null,
+    transactionRef: row.transaction_ref ?? null,
+    claimId: row.claim_id,
+    claimStatus: row.claim_status,
+    feeStatus: row.fee_status ?? "none",
+    refundStatus,
+    refundMethod: row.refund_method ?? null,
+    refundReference: row.refund_reference ?? null,
+    venueDuePaisa: row.balance_due_paisa ?? null,
+    note: "This receipt is for the SaveGara booking fee only. The deal price is paid to the vendor at the venue.",
+  };
+}
+
+const RECEIPT_SELECT = `SELECT r.*, cl.status AS claim_status, cl.fee_status, cl.payout_status,
+       cl.booking_fee_paisa, cl.balance_due_paisa, d.title AS deal_title,
+       v.business_name AS vendor_name,
+       (SELECT method FROM payout_ledger WHERE claim_id=r.claim_id AND entry_kind='refunded'
+         ORDER BY created_at DESC LIMIT 1) AS refund_method,
+       (SELECT reference FROM payout_ledger WHERE claim_id=r.claim_id AND entry_kind='refunded'
+         ORDER BY created_at DESC LIMIT 1) AS refund_reference
+     FROM booking_receipts r
+     JOIN claims cl ON cl.id = r.claim_id
+     JOIN deals d ON d.id = cl.deal_id
+     JOIN vendors v ON v.id = r.vendor_id`;
+
+export function registerBookingFeeRoutes(app: Hono<{ Bindings: Env; Variables: { session?: any } }>) {
+  app.get("/api/v1/claims/:id/booking-fee", requireKind("customer"), async (c) => {
+    await expireUnpaidFeeHolds(c.env.DB);
+    const claim = await first<any>(c.env.DB,
+      "SELECT * FROM claims WHERE id=? AND user_id=?", c.req.param("id"), c.get("session")!.userId);
+    if (!claim) return c.json({ error: "not_found", message: "Booking not found" }, 404);
+    const company = await companyPay(c.env.DB);
+    const receipt = claim.receipt_number
+      ? await first<any>(c.env.DB, "SELECT * FROM booking_receipts WHERE claim_id=?", claim.id)
+      : null;
+    return c.json({
+      claim: mapFeeClaim(claim),
+      payment: {
+        methods: PROVIDERS,
+        details: company.details,
+        note: "Pay only the SaveGara booking fee. Pay the deal price to the venue. The claim code appears after the fee is confirmed.",
+        automaticCheckout: false,
+      },
+      receipt: receipt ? {
+        receiptNumber: receipt.receipt_number, title: receipt.title,
+        amountPaisa: receipt.amount_paisa, vatPaisa: receipt.vat_paisa,
+        provider: receipt.provider, transactionRef: receipt.transaction_ref, issuedAt: receipt.issued_at,
+      } : null,
+    });
+  });
+
+  app.post("/api/v1/claims/:id/booking-fee/pay", requireKind("customer"), async (c) => {
+    await expireUnpaidFeeHolds(c.env.DB);
+    const parsed = z.object({
+      provider: z.enum(PROVIDERS),
+      transactionRef: z.string().trim().min(4).max(80),
+    }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: "validation", message: "Choose a payment method and enter the transaction ID" }, 422);
+    const userId = c.get("session")!.userId!;
+    const user = await first<any>(c.env.DB, "SELECT mobile_verified_at FROM users WHERE id=?", userId);
+    if (!user?.mobile_verified_at)
+      return c.json({ error: "verification_required", message: "Verify your mobile with OTP before paying the booking fee" }, 403);
+    const claim = await first<any>(c.env.DB, "SELECT * FROM claims WHERE id=? AND user_id=?", c.req.param("id"), userId);
+    if (!claim) return c.json({ error: "not_found", message: "Booking not found" }, 404);
+    if (claim.fee_status === "paid") return c.json({ error: "conflict", message: "Booking fee already paid" }, 409);
+    if (!["awaiting_payment", "rejected"].includes(claim.fee_status) || !["pending_acceptance", "issued"].includes(claim.status))
+      return c.json({ error: "conflict", message: "This booking is not waiting for a fee payment" }, 409);
+    const dup = await first<any>(c.env.DB,
+      "SELECT id FROM payments WHERE transaction_ref=? AND status IN ('pending_verification','verified')",
+      parsed.data.transactionRef);
+    if (dup) return c.json({ error: "conflict", message: "This transaction ID was already submitted" }, 409);
+    const now = nowIso();
+    const paymentId = newId("paym");
+    await run(c.env.DB,
+      `INSERT INTO payments (id, user_id, claim_id, provider, amount_paisa, transaction_ref, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending_verification', ?, ?)`,
+      paymentId, userId, claim.id, parsed.data.provider, claim.booking_fee_paisa, parsed.data.transactionRef, now, now);
+    await run(c.env.DB,
+      "UPDATE claims SET fee_status='pending_verification', updated_at=? WHERE id=?", now, claim.id);
+    await notify(c.env.DB, "nexus", "nexus", "booking_fee_pending", "Booking fee to verify",
+      `${parsed.data.provider} · ${parsed.data.transactionRef} · NPR ${Math.round(claim.booking_fee_paisa / 100)}`,
+      "claim", claim.id);
+    await activity(c.env.DB, "customer", userId, "booking_fee_submitted", "claim", claim.id,
+      `Submitted ${parsed.data.provider} ${parsed.data.transactionRef}`);
+    return c.json({
+      ok: true,
+      feeStatus: "pending_verification",
+      message: "Payment submitted. Your claim code and receipt appear after SaveGara confirms it. Merchant checkout is not connected yet, so confirmation is by transaction ID.",
+    });
+  });
+
+  app.get("/api/v1/nexus/booking-fees", requireKind("nexus"), async (c) => {
+    await expireUnpaidFeeHolds(c.env.DB);
+    const pending = await all<any>(c.env.DB,
+      `SELECT p.id, p.provider, p.amount_paisa, p.transaction_ref, p.created_at,
+              cl.id AS claim_id, cl.claim_code, cl.booking_fee_paisa, cl.fee_rate_bps, cl.fee_status,
+              u.name AS customer_name, u.mobile, d.title AS deal_title, v.business_name AS vendor_name
+       FROM payments p
+       JOIN claims cl ON cl.id = p.claim_id
+       JOIN users u ON u.id = cl.user_id
+       JOIN deals d ON d.id = cl.deal_id
+       JOIN vendors v ON v.id = cl.vendor_id
+       WHERE p.status='pending_verification' AND cl.fee_status='pending_verification'
+       ORDER BY p.created_at ASC LIMIT 100`);
+    const paid = await first<any>(c.env.DB,
+      `SELECT COUNT(*) n, COALESCE(SUM(booking_fee_paisa),0) fee
+       FROM claims WHERE fee_status='paid'`);
+    const redeemed = await first<any>(c.env.DB,
+      `SELECT COUNT(*) n FROM claims WHERE fee_status='paid' AND status='redeemed'`);
+    return c.json({
+      pending: pending.map((r) => ({
+        id: r.id, claimId: r.claim_id, claimCode: r.claim_code, customerName: r.customer_name,
+        mobile: r.mobile, dealTitle: r.deal_title, vendorName: r.vendor_name,
+        provider: r.provider, transactionRef: r.transaction_ref,
+        amountPaisa: r.amount_paisa, feeRateBps: r.fee_rate_bps, createdAt: r.created_at,
+      })),
+      summary: { paidCount: paid?.n ?? 0, feeIncomePaisa: paid?.fee ?? 0, redeemedCount: redeemed?.n ?? 0 },
+      note: "SaveGara books only the booking fee. The venue price is paid to the vendor and is not a SaveGara payout.",
+    });
+  });
+
+  app.post("/api/v1/nexus/booking-fees/:id/verify", requireKind("nexus"), async (c) => {
+    const parsed = z.object({ approve: z.boolean() }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: "validation", message: "approve true or false" }, 422);
+    const payment = await first<any>(c.env.DB, "SELECT * FROM payments WHERE id=?", c.req.param("id"));
+    if (!payment?.claim_id) return c.json({ error: "not_found", message: "Payment not found" }, 404);
+    const actor = c.get("session")!.nexusUserId ?? "nexus";
+    if (!parsed.data.approve) {
+      const now = nowIso();
+      await run(c.env.DB, "UPDATE payments SET status='rejected', verified_by=?, verified_at=?, updated_at=? WHERE id=? AND status='pending_verification'",
+        actor, now, now, payment.id);
+      await run(c.env.DB, "UPDATE claims SET fee_status='rejected', updated_at=? WHERE id=? AND fee_status='pending_verification'",
+        now, payment.claim_id);
+      const claim = await first<any>(c.env.DB, "SELECT user_id FROM claims WHERE id=?", payment.claim_id);
+      if (claim) await notify(c.env.DB, "customer", claim.user_id, "booking_fee_rejected", "Booking fee not confirmed",
+        "Check the transaction ID and submit the payment again. No fee was kept and no claim code was issued.",
+        "claim", payment.claim_id);
+      return c.json({ ok: true, feeStatus: "rejected" });
+    }
+    const result = await confirmBookingFee(c.env.DB, payment.id, actor);
+    if ("error" in result && result.error)
+      return c.json({ error: result.error, message: "message" in result ? result.message : "Could not confirm fee" }, result.error === "not_found" ? 404 : 409);
+    await activity(c.env.DB, "nexus", actor, "booking_fee_verified", "claim", payment.claim_id,
+      `Confirmed booking fee payment ${payment.transaction_ref}`);
+    return c.json({ ok: true, feeStatus: "paid", receiptNumber: result.receiptNumber, claimCode: result.claim.claim_code });
+  });
+
+  app.patch("/api/v1/nexus/vendors/:id/commission", requireKind("nexus"), async (c) => {
+    const parsed = z.object({
+      commissionPercent: z.number().min(0).max(50),
+      reason: z.string().trim().min(3).max(300),
+    }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: "validation", message: "Enter a commission from 0 to 50 percent and a reason" }, 422);
+    const vendorId = c.req.param("id")!;
+    const vendor = await first<any>(c.env.DB, "SELECT id, business_name FROM vendors WHERE id=? AND deleted_at IS NULL", vendorId);
+    if (!vendor) return c.json({ error: "not_found" }, 404);
+    const bps = Math.round(parsed.data.commissionPercent * 100);
+    await run(c.env.DB, "UPDATE vendors SET commission_rate_bps=?, updated_at=? WHERE id=?", bps, nowIso(), vendorId);
+    await notify(c.env.DB, "vendor", vendorId, "commission_changed", "Booking fee rate updated",
+      `SaveGara set your booking fee to ${parsed.data.commissionPercent}%. Accept it in Business before new booking-fee deals go live. Existing claims keep their locked rate.`,
+      "vendor", vendorId);
+    await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId ?? "nexus", "commission_changed", "vendor", vendorId,
+      `${parsed.data.commissionPercent}% — ${parsed.data.reason}`);
+    return c.json({ ok: true, commissionRateBps: bps, needsVendorAcceptance: true });
+  });
+
+  app.post("/api/v1/vendor/fee-agreement/accept", requireKind("vendor"), async (c) => {
+    const parsed = z.object({ signerName: z.string().trim().min(2).max(80) }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: "validation", message: "Enter the signer name" }, 422);
+    const vendorId = c.get("session")!.vendorId!;
+    const vendor = await first<any>(c.env.DB, "SELECT commission_rate_bps FROM vendors WHERE id=?", vendorId);
+    if (vendor?.commission_rate_bps == null)
+      return c.json({ error: "conflict", message: "SaveGara has not set a booking-fee rate for this business yet" }, 409);
+    const current = await latestFeeAgreement(c.env.DB, vendorId);
+    if (current && current.commission_rate_bps === vendor.commission_rate_bps)
+      return c.json({ ok: true, alreadyAccepted: true, commissionRateBps: vendor.commission_rate_bps });
+    await run(c.env.DB,
+      `INSERT INTO vendor_fee_agreements (id, vendor_id, commission_rate_bps, signer_name, accepted_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      newId("feeagr"), vendorId, vendor.commission_rate_bps, parsed.data.signerName, nowIso());
+    await activity(c.env.DB, "vendor", vendorId, "fee_agreement_accepted", "vendor", vendorId,
+      `Accepted booking fee ${vendor.commission_rate_bps / 100}% by ${parsed.data.signerName}`);
+    return c.json({ ok: true, commissionRateBps: vendor.commission_rate_bps });
+  });
+
+  app.get("/api/v1/vendor/booking-fees", requireKind("vendor"), async (c) => {
+    const vendorId = c.get("session")!.vendorId!;
+    const ready = await vendorFeeReady(c.env.DB, vendorId);
+    const rows = await all<any>(c.env.DB,
+      `SELECT cl.id, cl.claim_code, cl.status, cl.fee_status, cl.booking_fee_paisa, cl.fee_rate_bps,
+              cl.balance_due_paisa, cl.receipt_number, cl.redeemed_at, cl.created_at, d.title AS deal_title
+       FROM claims cl JOIN deals d ON d.id = cl.deal_id
+       WHERE cl.vendor_id=? AND cl.fee_status IN ('paid','refund_due','refunded')
+       ORDER BY cl.created_at DESC LIMIT 100`, vendorId);
+    return c.json({
+      commissionRateBps: ready.commissionRateBps,
+      agreementAccepted: ready.accepted,
+      sales: rows.map((r) => ({
+        id: r.id, claimCode: r.claim_code, status: r.status, dealTitle: r.deal_title,
+        bookingFeePaisa: r.booking_fee_paisa, feeRateBps: r.fee_rate_bps,
+        venueDuePaisa: r.balance_due_paisa, receiptNumber: r.receipt_number,
+        redeemedAt: r.redeemed_at, createdAt: r.created_at,
+      })),
+      note: "The booking fee was paid to SaveGara. Collect the venue amount from the customer and give your own bill.",
+    });
+  });
+
+  app.get("/api/v1/receipts", requireKind("customer"), async (c) => {
+    const rows = await all<any>(c.env.DB,
+      `${RECEIPT_SELECT} WHERE r.user_id=? ORDER BY r.issued_at DESC, r.receipt_number DESC`,
+      c.get("session")!.userId);
+    return c.json({
+      receipts: rows.map(mapReceipt),
+      note: "These receipts stay in Profile after the visit, cancel, or refund. SaveGara books only the booking fee.",
+    });
+  });
+
+  app.get("/api/v1/receipts/:receiptNumber", requireKind("customer"), async (c) => {
+    const row = await first<any>(c.env.DB,
+      `${RECEIPT_SELECT} WHERE r.receipt_number=? AND r.user_id=?`,
+      c.req.param("receiptNumber"), c.get("session")!.userId);
+    if (!row) return c.json({ error: "not_found", message: "Receipt not found" }, 404);
+    return c.json({ receipt: mapReceipt(row) });
+  });
+}

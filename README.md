@@ -34,11 +34,11 @@ Launching soon in Kathmandu Valley — https://savegara.com
   native store app later
 - Always-light, trustworthy Groupon-style design (white/soft grey,
   navy text, green primary, orange/gold for discounts/urgency)
-- Money flow: growth-first — pay at venue (no commission), token or
-  full prepay via SaveGara (commission kept, vendor settled after
-  redemption); manual payment verification skeleton (eSewa/Khalti/
-  FonePay QR/bank transaction ID), automatic checkout awaits merchant
-  approval
+- Money flow: booking-fee deals charge the customer only SaveGara's
+  locked fee; the customer pays the deal price to the vendor at the
+  venue. Existing pay-at-venue, token and prepay claims keep the old
+  rule. Fee payment supports eSewa, Khalti, Fonepay/QR and bank, with
+  transaction-ID confirmation until merchant APIs are connected.
 - Clean real-business start 25 Dec: all pre-created test vendors/deals
   deleted; Silver created first vendor (Thamel Spa and Sauna, Thamel),
   published first offer, customer claim + vendor redemption worked

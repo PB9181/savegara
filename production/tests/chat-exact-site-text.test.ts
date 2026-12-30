@@ -126,14 +126,14 @@ describe("Ask SaveGara exact search (API)", () => {
   });
   it("category + area + discount combine exactly", async () => {
     const r = await chat("spa deals in Thamel at least 30% off");
-    expect(r.json.deals.map((d: any) => d.id)).toEqual(["demo_deal"]);
+    expect(r.json.deals.map((d: any) => d.id).sort()).toEqual(["demo_deal", "demo_fee_deal"]);
     const none = await chat("dental deals in Patan under 500");
     expect(none.json.deals).toEqual([]);
     expect(none.json.reply).toContain("No live deal matches");
   });
   it("between, bookable, payment and keyword no-match stay exact", async () => {
     const between = await chat("deals between 1000 and 2000");
-    expect(between.json.deals.map((d: any) => d.id)).toEqual(["demo_deal"]);
+    expect(between.json.deals.map((d: any) => d.id).sort()).toEqual(["demo_deal", "demo_fee_deal"]);
     const bookable = await chat("bookable deals under 1000");
     expect(bookable.json.deals.map((d: any) => d.id)).toEqual(["deal_dental_cheap"]);
     const pay = await chat("pay at venue deals more than 4000");

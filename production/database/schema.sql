@@ -202,6 +202,7 @@ CREATE TABLE deals (
                   CHECK (payment_mode IN ('pay_at_venue','token','full_prepay')),
   token_amount_paisa INTEGER,
   commission_rate_bps INTEGER,
+  fee_model       TEXT NOT NULL DEFAULT 'legacy', -- legacy | booking_fee
   terms_inclusions TEXT,                  -- go-live checklist required
   redemption_method TEXT,                 -- go-live checklist required
   cancellation_policy TEXT,
@@ -276,6 +277,12 @@ CREATE TABLE claims (
   redeemed_by_staff_id TEXT REFERENCES vendor_staff(id),
   cancelled_at  TEXT,
   expires_at    TEXT,
+  fee_status    TEXT NOT NULL DEFAULT 'none', -- none | awaiting_payment | pending_verification | paid | rejected | refund_due | refunded
+  booking_fee_paisa INTEGER NOT NULL DEFAULT 0,
+  fee_rate_bps  INTEGER,
+  fee_paid_at   TEXT,
+  receipt_number TEXT,
+  fee_hold_expires_at TEXT,
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 );
@@ -1006,3 +1013,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_canonical
   ON users(email_canonical) WHERE email_canonical IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vendors_email_canonical
   ON vendors(email_canonical) WHERE email_canonical IS NOT NULL;
+
+-- Booking fee (026): customer pays SaveGara only the locked fee.
+-- Existing claims stay fee_status 'none' and keep the old redeem path.
+CREATE TABLE IF NOT EXISTS vendor_fee_agreements (
+  id TEXT PRIMARY KEY,
+  vendor_id TEXT NOT NULL REFERENCES vendors(id),
+  commission_rate_bps INTEGER NOT NULL,
+  signer_name TEXT NOT NULL,
+  accepted_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vendor_fee_agreements_vendor
+  ON vendor_fee_agreements(vendor_id, accepted_at);
+
+CREATE TABLE IF NOT EXISTS booking_receipts (
+  id TEXT PRIMARY KEY,
+  receipt_number TEXT NOT NULL UNIQUE,
+  claim_id TEXT NOT NULL REFERENCES claims(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  vendor_id TEXT NOT NULL REFERENCES vendors(id),
+  amount_paisa INTEGER NOT NULL,
+  vat_paisa INTEGER NOT NULL DEFAULT 0,
+  provider TEXT,
+  transaction_ref TEXT,
+  title TEXT NOT NULL,
+  issued_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_booking_receipts_claim ON booking_receipts(claim_id);
+CREATE INDEX IF NOT EXISTS idx_booking_receipts_user ON booking_receipts(user_id, issued_at);
+CREATE INDEX IF NOT EXISTS idx_claims_fee_status ON claims(fee_status, created_at);

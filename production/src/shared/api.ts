@@ -32,6 +32,9 @@ export interface Deal {
   reviewCount?: number;
   expiresAt?: string;
   paymentMode: PaymentMode;
+  feeModel?: "legacy" | "booking_fee";
+  bookingFeePaisa?: number;
+  commissionRateBps?: number;
   bookable?: boolean;
   bookableSlots?: { id: string; label: string; capacityLeft: number }[];
   description?: string;
@@ -184,7 +187,13 @@ export interface Customer {
 
 export interface Claim {
   id: string;
-  claimCode: string;
+  claimCode: string | null;
+  feeStatus?: string;
+  bookingFeePaisa?: number;
+  feeRateBps?: number | null;
+  receiptNumber?: string | null;
+  payoutStatus?: string;
+  feeHoldExpiresAt?: string | null;
   status: string;
   stage?: string;
   stageLabel?: string;

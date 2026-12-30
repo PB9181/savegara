@@ -1,5 +1,17 @@
 # SaveGara — Production Codebase (Skeleton)
 
+## Booking fee (Nepal)
+
+On a booking-fee deal the customer verifies mobile, pays SaveGara only the locked booking fee, and pays the deal price to the vendor at the venue. The claim code and receipt appear after the fee is confirmed. Admin sets each vendor's percent in Nexus → Vendors → Manage. The vendor sees the rate and cannot edit it.
+
+Local demo: customer `9812345678` / `demo-customer-password`, deal `[DEMO] Booking-fee massage in Thamel` (NPR 1,700 at 5% = NPR 85 fee). Vendor and Nexus demo logins are in `database/seed-demo.sql`. Outside production, OTP returns a test code. Live SMS needs `SMS_API_URL` and `SMS_API_KEY`. Wallet and bank checkout still confirm by transaction ID until merchant APIs are connected.
+
+Live D1 already has the booking-fee schema from `database/migrations/026-booking-fee.sql`. Do not run that ALTER TABLE file again. Fresh local databases use `database/schema.sql`.
+
+Customer Profile lists every issued booking-fee receipt (`GET /api/v1/receipts`). Receipts stay after redeem, cancel, refund due, and refunded. Open a receipt from Profile or Wallet.
+
+A paid booking-fee cancel or vendor decline queues a refund of the locked fee only. Nexus Money lists the fee, receipt, customer, deal, and original payment method. Marking refunded records the manual send and sets `fee_status` to `refunded`. Automatic merchant refunds are not connected.
+
 Save gara! Nepal's deals, coupons & last-minute offers in one app.
 Kathmandu Valley first. https://savegara.com
 

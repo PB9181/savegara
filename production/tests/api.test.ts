@@ -67,8 +67,8 @@ describe("SaveGara API v1", () => {
     const cats = await req("/api/v1/categories");
     expect(cats.json.categories.some((c: any) => c.slug === "spa")).toBe(true);
     const deals = await req("/api/v1/deals?category=spa");
-    expect(deals.json.deals).toHaveLength(1);
-    expect(deals.json.deals[0].quantityLeft).toBe(20);
+    expect(deals.json.deals.some((d: any) => d.id === "demo_deal" && d.quantityLeft === 20)).toBe(true);
+    expect(deals.json.deals.some((d: any) => d.id === "demo_fee_deal" && d.feeModel === "booking_fee")).toBe(true);
     const detail = await req("/api/v1/deals/demo_deal");
     expect(detail.json.deal.bookableSlots).toHaveLength(2);
     expect(detail.json.deal.bookableSlots[0].capacityLeft).toBe(4);
@@ -453,13 +453,13 @@ describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
     await req("/api/v1/auth/email-verification/verify", { db, method: "POST",
       body: { token: signup.json.emailVerification.testToken } });
 
-    // Plans honest: manual payment, IDs not published in seed
+    // Plans honest: manual payment. Demo seed publishes local payment details.
     const plans = await req("/api/v1/plus/plans", { db });
     expect(plans.json.plans).toEqual(expect.arrayContaining([
       expect.objectContaining({ plan: "monthly", pricePaisa: 29900 }),
       expect.objectContaining({ plan: "yearly", pricePaisa: 249900 })]));
     expect(plans.json.payment.mode).toBe("manual");
-    expect(plans.json.payment.detailsPublished).toBe(false);
+    expect(plans.json.payment.detailsPublished).toBe(true);
 
     const sub = await req("/api/v1/plus/subscribe", { db, method: "POST", token,
       body: { plan: "monthly", provider: "esewa", transactionRef: "TXN-PLUS-1" } });

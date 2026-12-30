@@ -116,15 +116,54 @@ function VendorsTab({ focus }: { focus?: { id?: string; contract?: string } }) {
   </>;
 }
 
+function BookingFeeQueue() {
+  const [data, setData] = useState<any>(null);
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try { setData(await api<any>("/nexus/booking-fees")); setError(""); }
+    catch (e: any) { setError(e.message); }
+  }, []);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 10000); return () => clearInterval(t); }, [load]);
+  return <section className="pt-card"><h2>Booking fees to confirm</h2>
+    <p className="pt-muted">Customer pays only this fee to SaveGara by eSewa, Khalti, Fonepay/QR or bank. Confirm the transaction ID to issue the claim code and receipt. The venue price is paid to the vendor.</p>
+    {error && <p className="pt-error">{error}</p>}
+    {msg && <p className="pt-ok" role="status">{msg}</p>}
+    {data && <p className="pt-muted">Paid fees {data.summary.paidCount} · fee income {npr(data.summary.feeIncomePaisa)} · redeemed {data.summary.redeemedCount}. {data.note}</p>}
+    {data?.pending?.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
+      <th>Customer</th><th>Deal</th><th>Fee</th><th>Paid via</th><th>Transaction ID</th><th></th></tr></thead>
+      <tbody>{data.pending.map((r: any) => <tr key={r.id}>
+        <td><strong>{r.customerName}</strong><br /><span className="pt-muted">{r.mobile}</span></td>
+        <td>{r.dealTitle}<br /><span className="pt-muted">{r.vendorName}</span></td>
+        <td>{npr(r.amountPaisa)}</td><td>{r.provider}</td><td>{r.transactionRef}</td>
+        <td><div className="pt-flex">
+          <button className="pt-btn" onClick={async () => {
+            try { const v = await post<any>(`/nexus/booking-fees/${r.id}/verify`, { approve: true });
+              setMsg(`Confirmed. Code ${v.claimCode} and receipt ${v.receiptNumber} issued.`); void load(); }
+            catch (e: any) { setMsg(e.message); }
+          }}>Confirm & issue code</button>
+          <button className="pt-btn-ghost" onClick={async () => {
+            try { await post(`/nexus/booking-fees/${r.id}/verify`, { approve: false });
+              setMsg("Rejected. No fee kept and no code issued."); void load(); }
+            catch (e: any) { setMsg(e.message); }
+          }}>Reject</button>
+        </div></td>
+      </tr>)}</tbody></table></div>
+      : <p className="pt-empty">No booking-fee payments waiting.</p>}
+  </section>;
+}
+
 function CustomersTab() {
-  const [sub, setSub] = useState<"customers" | "plus" | "rewards">("customers");
+  const [sub, setSub] = useState<"customers" | "plus" | "fees" | "rewards">("customers");
   return <>
     <SubTabs label="Customers sections" value={sub} onChange={setSub} items={[
       { id: "customers", label: "Customers" },
       { id: "plus", label: "Plus payments" },
+      { id: "fees", label: "Booking fees" },
       { id: "rewards", label: "Scratch, wheel & prizes" }]} />
     {sub === "customers" && <Customers />}
     {sub === "plus" && <Rewards section="plus" />}
+    {sub === "fees" && <BookingFeeQueue />}
     {sub === "rewards" && <Rewards section="rewards" />}
   </>;
 }
@@ -683,7 +722,7 @@ function Money({ onGoSub, onCustomers }:
           ["Held for vendors", npr(sum.held.vendorPayablePaisa), `${sum.held.count} awaiting redemption`],
           ["Refunds payable", npr(sum.refundDue.customerPaidPaisa), `${sum.refundDue.count} due`],
           ["Invoices receivable", npr(sum.invoiceOutstandingPaisa), `${sum.invoiceOpenCount} open · ${sum.invoiceOverdueCount} overdue`],
-          ["Commission income", npr(sum.commissionEarnedPaisa), "token/prepay only"],
+          ["Commission income", npr(sum.commissionEarnedPaisa), "token/prepay, plus confirmed booking fees in Customers"],
           ["VAT payable", npr(acc?.vat?.netVatPaisa ?? 0), acc?.vat?.registered ? "Nepal VAT 13%" : "PAN-only — no VAT"]]
           .map(([label, value, note]) => <div className="pt-acct-kpi" key={label}>
             <span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}
@@ -721,7 +760,7 @@ function Money({ onGoSub, onCustomers }:
 
       <section className="pt-acct-panel">
         <div className="pt-flex"><h3>Accounts summary</h3>
-          <span className="pt-muted">Pay-at-venue: {sum.payAtVenueClaims} claims · {sum.payAtVenueRedeemed} redeemed · NPR 0 commission</span></div>
+          <span className="pt-muted">Legacy pay-at-venue: {sum.payAtVenueClaims} claims · {sum.payAtVenueRedeemed} redeemed. Booking-fee deals are confirmed under Customers → Booking fees.</span></div>
         <div className="pt-table-wrap"><table className="pt-table pt-acct-table">
           <thead><tr><th>Code</th><th>Account</th><th className="pt-inv-num">Debit</th>
             <th className="pt-inv-num">Credit</th><th>Note</th></tr></thead>

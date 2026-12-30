@@ -40,6 +40,7 @@ import {
   type DealsResult,
 } from "../shared/api";
 import { DealReviews, MyExtras, ReviewClaim } from "./Extras";
+import { ReceiptsSection, ReceiptViewer, WalletReceiptLine } from "./Receipts";
 import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiGet, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
@@ -264,6 +265,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   const [walletPage, setWalletPage] = useState(1);
   const [claimsError, setClaimsError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [openReceipt, setOpenReceipt] = useState<string | null>(null);
   const [ownerPreview, setOwnerPreview] = useState(false);
   // Footer/old-link Nearby must always land on the visible homepage
   // section: clear filters first (Nearby is hidden while filtering),
@@ -955,10 +957,14 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                       {cl.slot ? ` · ${cl.slot.date} ${cl.slot.startsAt}` : ""}
                       {cl.expiresAt ? <> · <Countdown expiresAt={cl.expiresAt} /></> : ""}
                     </p>
-                    {["issued", "pending_acceptance", "checked_in"].includes(cl.status) && <>
+                    {cl.feeStatus && !["none", "paid"].includes(cl.feeStatus) && ["issued", "pending_acceptance"].includes(cl.status) && (
+                      <BookingFeePay claimId={cl.id} onPaid={() => { setRefreshKey((k) => k + 1); void loadClaims(); }} onOpenReceipt={setOpenReceipt} />
+                    )}
+                    {["issued", "pending_acceptance", "checked_in"].includes(cl.status) && cl.claimCode && <>
                       <QrCode value={`SAVEGARA:${cl.claimCode}`} label={`Show QR or code ${cl.claimCode} at venue`} />
                       <p className="sg-claim-code">{cl.claimCode}</p>
                     </>}
+                    <WalletReceiptLine claim={cl} onOpen={setOpenReceipt} />
                     <p>
                       {cl.paymentMode === "pay_at_venue"
                         ? `Pay ${formatNpr(cl.balanceDuePaisa)} at the venue`
@@ -1020,7 +1026,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               </>
             )}
           </section>
-          {user && <><ReferralCard /><MyExtras /></>}
+          {user && <><ReceiptsSection onOpen={setOpenReceipt} /><ReferralCard /><MyExtras /></>}
         </>
       )}
 
@@ -1104,8 +1110,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
           saved={saved}
           onToggleSave={toggleSave}
           onOpenDeal={(d) => void openDeal(d)}
+          onOpenReceipt={setOpenReceipt}
         />
       )}
+
+      {openReceipt && <ReceiptViewer receiptNumber={openReceipt} onClose={() => setOpenReceipt(null)} />}
 
       {!comingSoonGate && !selected && <AskSaveGara user={user} company={site?.company}
         onSignIn={() => setTab("profile")}
@@ -1413,6 +1422,67 @@ function ForgotPassword(props: {
   );
 }
 
+function BookingFeePay({ claimId, onPaid, onOpenReceipt }: { claimId: string; onPaid: (claim: Claim) => void; onOpenReceipt?: (receiptNumber: string) => void }) {
+  const [info, setInfo] = useState<any>(null);
+  const [provider, setProvider] = useState("esewa");
+  const [txn, setTxn] = useState("");
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { setInfo(await apiGet<any>(`/claims/${claimId}/booking-fee`)); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not load the booking fee."); }
+  }, [claimId]);
+  useEffect(() => { void load(); }, [load]);
+  const claim = info?.claim;
+  const details = info?.payment?.details ?? {};
+  if (claim?.feeStatus === "paid" && claim.claimCode) {
+    return <div className="sg-form">
+      <p><strong>Booking fee confirmed.</strong> Receipt {claim.receiptNumber}.</p>
+      {claim.receiptNumber && onOpenReceipt && (
+        <button className="sg-btn-ghost" onClick={() => onOpenReceipt(claim.receiptNumber!)}>Open receipt</button>
+      )}
+      <p className="sg-muted">Show this code at the venue. Pay {formatNpr(claim.balanceDuePaisa)} to the vendor.</p>
+      <p className="sg-claim-code">{claim.claimCode}</p>
+    </div>;
+  }
+  return <div className="sg-form">
+    <p><strong>Pay the SaveGara booking fee</strong></p>
+    <p>Booking fee {formatNpr(claim?.bookingFeePaisa ?? 0)}. Pay {formatNpr(claim?.balanceDuePaisa ?? 0)} at the venue. Your code appears only after this fee is confirmed.</p>
+    <p className="sg-muted">{info?.payment?.note}</p>
+    <p className="sg-muted">eSewa {details.esewa ?? "—"} · Khalti {details.khalti ?? "—"} · Fonepay/QR {details.fonepay ?? "—"} · Bank {details.bankName ?? "—"} {details.accountNumber ?? ""}</p>
+    {details.instructions && <p className="sg-muted">{details.instructions}</p>}
+    {claim?.feeStatus === "pending_verification" && <p className="sg-banner">Payment submitted. Waiting for confirmation. No code is issued yet.</p>}
+    {error && <p className="sg-error" role="alert">{error}</p>}
+    {msg && <p className="sg-banner">{msg}</p>}
+    {claim?.feeStatus !== "pending_verification" && <>
+      <label>Payment method
+        <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+          <option value="esewa">eSewa</option>
+          <option value="khalti">Khalti</option>
+          <option value="fonepay">Fonepay / NepalQR</option>
+          <option value="bank">Bank transfer</option>
+        </select>
+      </label>
+      <label>Transaction ID<input value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="Wallet or bank reference" /></label>
+      <button className="sg-btn-grab" disabled={busy || txn.trim().length < 4} onClick={async () => {
+        setBusy(true); setError(""); setMsg("");
+        try {
+          const r = await apiPost<any>(`/claims/${claimId}/booking-fee/pay`, { provider, transactionRef: txn.trim() });
+          setMsg(r.message);
+          await load();
+        } catch (e) { setError(e instanceof Error ? e.message : "Payment could not be submitted."); }
+        finally { setBusy(false); }
+      }}>Submit booking-fee payment</button>
+    </>}
+    <button className="sg-btn-ghost" onClick={async () => {
+      await load();
+      const latest = await apiGet<any>(`/claims/${claimId}/booking-fee`).catch(() => null);
+      if (latest?.claim?.feeStatus === "paid") onPaid({ id: claimId, claimCode: latest.claim.claimCode, status: "issued", dealId: "", dealTitle: "", partySize: 1, paymentMode: "pay_at_venue", balanceDuePaisa: latest.claim.balanceDuePaisa, feeStatus: "paid", receiptNumber: latest.claim.receiptNumber, bookingFeePaisa: latest.claim.bookingFeePaisa });
+    }}>Check payment status</button>
+  </div>;
+}
+
 function OtpVerify({
   user, onVerified, actionLabel,
 }: {
@@ -1586,7 +1656,7 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
 }
 
 function DealDetail({
-  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal,
+  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal, onOpenReceipt,
 }: {
   deal: Deal;
   user: Customer | null;
@@ -1597,6 +1667,7 @@ function DealDetail({
   saved: Set<string>;
   onToggleSave: (d: Deal) => void;
   onOpenDeal: (d: Deal) => void;
+  onOpenReceipt: (receiptNumber: string) => void;
 }) {
   const t = useText();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -1646,6 +1717,15 @@ function DealDetail({
       .then((r) => setRelated(r.deals.filter((d) => d.id !== deal.id).slice(0, cap)))
       .catch(() => setRelated([]));
   }, [deal.id, dealPageSize]);
+  useEffect(() => {
+    if (!user || deal.feeModel !== "booking_fee") return;
+    fetchClaims().then((rows) => {
+      const open = rows.find((cl) => cl.dealId === deal.id && ["pending_acceptance", "issued"].includes(cl.status));
+      if (!open) return;
+      setClaim(open);
+      setStep("done");
+    }).catch(() => {});
+  }, [user, deal.id, deal.feeModel]);
   const pointsBalance = user?.pointsBalance ?? 0;
   const maxPointsDiscount = Math.floor(deal.dealPricePaisa * 0.2 / 1000) * 1000;
   const pointsDiscount = usePoints
@@ -1653,7 +1733,8 @@ function DealDetail({
 
   const slots = deal.bookableSlots ?? [];
   const needsSlot = slots.length > 0;
-  const needsVerified = deal.paymentMode !== "pay_at_venue";
+  const bookingFeeDeal = deal.feeModel === "booking_fee";
+  const needsVerified = bookingFeeDeal || deal.paymentMode !== "pay_at_venue";
   const inclusions = parseInclusions(deal.terms);
   const faqs = buildDealFaqs({
     paymentMode: deal.paymentMode,
@@ -1713,7 +1794,9 @@ function DealDetail({
       ? "Grab deal — create free account"
       : needsVerified && !user.mobileVerified
         ? "Grab deal — verify mobile to claim"
-        : "Grab deal — get my code";
+        : bookingFeeDeal
+          ? "Book — verify mobile and pay the booking fee"
+          : "Grab deal — get my code";
 
   return (
     <div className="sg-sheet-backdrop" role="dialog" aria-modal="true" aria-label={deal.title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -1792,14 +1875,20 @@ function DealDetail({
               {deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
             </p>
             <p className="sg-muted">
-              {deal.paymentMode === "pay_at_venue"
+              {bookingFeeDeal
+                ? `Pay SaveGara ${formatNpr(deal.bookingFeePaisa ?? 0)} to book. Pay ${formatNpr(deal.dealPricePaisa)} at the venue.`
+                : deal.paymentMode === "pay_at_venue"
                 ? "Pay at venue — claim with your free account, no subscription needed"
                 : "Money passes through SaveGara first; vendor is paid after redemption"}
             </p>
 
-            {step === "done" && claim ? (
+            {step === "done" && claim && claim.feeStatus && claim.feeStatus !== "none" && claim.feeStatus !== "paid" ? (
+              <BookingFeePay claimId={claim.id} onPaid={(paid) => setClaim(paid)} onOpenReceipt={onOpenReceipt} />
+            ) : step === "done" && claim ? (
               <div className="sg-form">
                 <p><strong>🎉 Offer accepted — you're entitled.</strong></p>
+                {claim.receiptNumber && <p className="sg-muted">Receipt {claim.receiptNumber}. Pay {formatNpr(claim.balanceDuePaisa)} at the venue.{" "}
+                  <button className="sg-btn-ghost" onClick={() => onOpenReceipt(claim.receiptNumber!)}>Open receipt</button></p>}
                 <p className="sg-muted">Show this code at {deal.vendorName}:</p>
                 <p className="sg-claim-code">{claim.claimCode}</p>
                 <p>

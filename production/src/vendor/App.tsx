@@ -68,7 +68,7 @@ function VendorApp() {
       </nav>
       {tab === "bookings" && <Bookings />}
       {tab === "offers" && <Offers me={me} />}
-      {tab === "sales" && <><Analytics /><Payouts /></>}
+      {tab === "sales" && <><Analytics /><BookingFeeSales /><Payouts /></>}
       {tab === "business" && <div className="pt-business">
         <p className="pt-muted pt-business-intro">Essentials first. Open a section only when you need it.</p>
         {company && (company.vendorEmail || company.vendorPhone || company.supportEmail || company.supportPhone) &&
@@ -282,7 +282,7 @@ function Bookings() {
   useEffect(() => { setLoading(true); loadOrders(); }, [loadOrders]);
   // Quiet auto-refresh so a busy counter sees new claims without tapping.
   useEffect(() => {
-    const t = setInterval(() => { if (!document.hidden && !pagedRef.current) { loadOrders(); notes.reload(); } }, 30000);
+    const t = setInterval(() => { if (!document.hidden && !pagedRef.current) { loadOrders(); notes.reload(); } }, 10000);
     return () => clearInterval(t);
   }, [loadOrders]);
 
@@ -361,7 +361,7 @@ function Bookings() {
       <div className="pt-section-head"><h2>Bookings</h2>
         <button type="button" className="pt-btn-ghost" onClick={() => loadOrders()}>↻ Refresh</button></div>
       <p className="pt-muted">All bookings live here — today, tomorrow and past. Filter by date,
-        offering/package or stage. Action first, then by slot time. Auto-refreshes every 30 seconds.</p>
+        offering/package or stage. Action first, then by slot time. Auto-refreshes every 10 seconds. Unpaid booking-fee holds stay hidden until the fee is confirmed.</p>
       <div className="pt-stage-tabs" role="tablist" aria-label="Booking date">
         {WHEN_TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={whenFilter === key}
           className={`pt-stage-tab ${whenFilter === key ? "active" : ""}`}
@@ -588,6 +588,7 @@ function Offers({ me }: { me: VendorMe }) {
       dealType: f.dealType, description: f.description,
       normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(f.deal),
       quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
+      feeModel: (me.vendor as any).feeAgreementAccepted ? "booking_fee" : "legacy",
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : null,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
       expiresAt: f.expires ? new Date(f.expires).toISOString() : null,
@@ -665,6 +666,11 @@ function Offers({ me }: { me: VendorMe }) {
           <label>Normal price (NPR)<input required type="number" min="1" value={f.normal} onChange={set("normal")} /></label>
           <label>Deal price (NPR)<input required type="number" min="1" value={f.deal} onChange={set("deal")} /></label>
         </div>
+        {(me.vendor as any).feeAgreementAccepted ? <p className="pt-muted" role="status">
+          Booking fee locked by SaveGara: {((me.vendor as any).commissionRateBps ?? 0) / 100}% of the deal price
+          {parseFloat(f.deal) > 0 ? ` — customer pays about NPR ${Math.round(parseFloat(f.deal) * ((me.vendor as any).commissionRateBps ?? 0) / 10000).toLocaleString("en-IN")} to SaveGara and NPR ${parseFloat(f.deal).toLocaleString("en-IN")} to you at the venue` : ""}.
+          You cannot edit this rate. The customer gets a code only after the fee is confirmed.
+        </p> : <>
         <div className="pt-row">
           <label>Payment mode<select value={f.paymentMode} onChange={set("paymentMode")}>
             <option value="pay_at_venue">Pay at venue — no commission</option>
@@ -676,6 +682,7 @@ function Offers({ me }: { me: VendorMe }) {
           Commission shown before publishing: 10% of the deal price
           {parseFloat(f.deal) > 0 ? ` (about NPR ${Math.round(parseFloat(f.deal) * 0.1).toLocaleString("en-IN")} on NPR ${parseFloat(f.deal).toLocaleString("en-IN")})` : ""},
           deducted only from money paid through SaveGara. Pay-at-venue = no commission.</p>}
+        </>}
         <div className="pt-gallery-box">
           <strong>Offer photos <span className="pt-muted">({totalPhotos}/8 — first photo is the cover customers see)</span></strong>
           <p className="pt-muted">📸 Use a real, bright, landscape photo of this exact offer or venue.
@@ -887,6 +894,34 @@ function Poster({ offer }: { offer: Offer }) {
   </div>;
 }
 
+function BookingFeeSales() {
+  const { data, error } = useLoad<any>("/vendor/booking-fees");
+  const [signer, setSigner] = useState("");
+  const [msg, setMsg] = useState("");
+  return <section className="pt-card"><h2>Booking fees</h2>
+    {error && <p className="pt-error">{error}</p>}
+    {msg && <p className="pt-ok">{msg}</p>}
+    {data && <>
+      <p>Your rate: <strong>{data.commissionRateBps == null ? "not set" : `${data.commissionRateBps / 100}%`}</strong>
+        {" · "}{data.agreementAccepted ? "accepted" : "not accepted yet"}</p>
+      <p className="pt-muted">{data.note}</p>
+      {!data.agreementAccepted && data.commissionRateBps != null && <form className="pt-form" onSubmit={async (e) => {
+        e.preventDefault();
+        try { await post("/vendor/fee-agreement/accept", { signerName: signer }); setMsg("Booking-fee rate accepted ✓"); }
+        catch (err: any) { setMsg(err.message); }
+      }}>
+        <label>Signer name<input required value={signer} onChange={(e) => setSigner(e.target.value)} /></label>
+        <button className="pt-btn">Accept this booking-fee rate</button>
+      </form>}
+      {data.sales?.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
+        <th>Deal</th><th>Code</th><th>Fee to SaveGara</th><th>Collect at venue</th><th>Status</th></tr></thead>
+        <tbody>{data.sales.map((s: any) => <tr key={s.id}><td>{s.dealTitle}</td><td>{s.claimCode}</td>
+          <td>{npr(s.bookingFeePaisa)}</td><td>{npr(s.venueDuePaisa)}</td><td>{s.status}</td></tr>)}</tbody></table></div>
+        : <p className="pt-empty">No paid booking-fee sales yet.</p>}
+    </>}
+  </section>;
+}
+
 function Payouts() {
   const { data, error } = useLoad<any>("/vendor/money");
   const sum = data?.summary;
@@ -897,7 +932,7 @@ function Payouts() {
         <div className="pt-kpi"><b>{npr(sum.readyToPayOutPaisa)}</b><span>To be paid · {sum.readyCount}</span></div>
         <div className="pt-kpi"><b>{npr(sum.heldPaisa)}</b><span>Held · {sum.heldCount} not redeemed yet</span></div>
         <div className="pt-kpi"><b>{npr(sum.paidOutPaisa)}</b><span>Paid to you · {sum.paidOutCount}</span></div>
-        <div className="pt-kpi"><b>{npr(sum.commissionPaisa ?? 0)}</b><span>SaveGara commission (token/prepay only)</span></div>
+        <div className="pt-kpi"><b>{npr(sum.commissionPaisa ?? 0)}</b><span>SaveGara fee on token, prepay, and booking-fee deals</span></div>
         <div className="pt-kpi"><b>{npr(sum.refundedPaisa)}</b><span>Refunded · {sum.refundedCount}{sum.refundDueCount ? ` · ${npr(sum.refundDuePaisa)} queued` : ""}</span></div>
       </div>
       {!data.payoutDestination.configured

@@ -90,11 +90,15 @@ export function RefundQueue() {
       <p className="pt-muted">{refunds.data?.note ?? "Customer cancellations with prepaid money land here."}</p>
       {(refunds.data?.refunds ?? []).length === 0 && <p className="pt-muted">No refunds due 🎉</p>}
       {(refunds.data?.refunds ?? []).map((r: any) => (
-        <p key={r.id}><strong>{npr(r.amountPaisa)}</strong> · {r.dealTitle} · {r.customerName} · {r.claimCode}{" "}
+        <p key={r.id}><strong>{npr(r.amountPaisa)}</strong>
+          {r.kind === "booking_fee" ? " booking fee" : ""}
+          {" · "}{r.dealTitle} · {r.customerName} · {r.claimCode}
+          {r.receiptNumber ? ` · ${r.receiptNumber}` : ""}
+          {r.provider || r.transactionRef ? ` · ${[r.provider, r.transactionRef].filter(Boolean).join(" ")}` : ""}{" "}
           <button className="pt-btn-ghost" onClick={() => {
             const method = window.prompt("Refund method (eSewa/Khalti/bank…)"); if (!method) return;
             const reference = window.prompt("Transaction reference"); if (!reference) return;
-            if (!window.confirm("Confirm the refund money has actually been sent?")) return;
+            if (!window.confirm("Confirm the refund money has actually been sent? SaveGara records the refund; sending money back is manual until merchant refunds are connected.")) return;
             void act(() => post(`/nexus/refunds/${r.id}/mark-refunded`,
               { method, reference, confirmSent: true }), "Refund marked sent ✓ Customer notified");
           }}>Mark refunded</button></p>

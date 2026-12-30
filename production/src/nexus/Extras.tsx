@@ -46,6 +46,27 @@ export function VendorManage({ vendorId, onClose, onChanged }:
     {detail && <div className="pt-form pt-manage">
         <h3>{detail.vendor.businessName} — stage: {detail.crm.stage}</h3>
         <p className="pt-muted">Claims {detail.claims.total} · redeemed {detail.claims.redeemed ?? 0} · commission {npr(detail.claims.commission)} · payable {npr(detail.claims.payable)}</p>
+        <form className="pt-form" onSubmit={async (e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const percent = Number((form.elements.namedItem("commissionPercent") as HTMLInputElement).value);
+          const reason = (form.elements.namedItem("commissionReason") as HTMLInputElement).value;
+          try {
+            const r: any = await patch(`/nexus/vendors/${detail.vendor.id}/commission`, { commissionPercent: percent, reason });
+            setMsg(`Booking fee set to ${r.commissionRateBps / 100}%. Vendor must accept it before new booking-fee deals.`);
+            open(detail.vendor.id); onChanged?.();
+          } catch (err: any) { setMsg(err.message); }
+        }}>
+          <h3>Booking-fee rate</h3>
+          <p className="pt-muted">Current rate: {detail.commissionRateBps == null ? "not set" : `${detail.commissionRateBps / 100}%`}.
+            {detail.feeAgreement?.current ? ` Accepted by ${detail.feeAgreement.signerName}.` : " Vendor has not accepted the current rate."}
+            The customer pays this percent of the deal price to SaveGara. The vendor collects the deal price at the venue.</p>
+          <div className="pt-row">
+            <label>Commission %<input name="commissionPercent" type="number" min="0" max="50" step="0.5" defaultValue={detail.commissionRateBps == null ? 5 : detail.commissionRateBps / 100} /></label>
+            <label>Reason<input name="commissionReason" required minLength={3} placeholder="Agreed rate for this vendor" /></label>
+          </div>
+          <button className="pt-btn">Save booking-fee rate</button>
+        </form>
         <section className="pt-contract-park">
           <div className="pt-flex"><h3>🤝 Business Partner contract</h3>
             <span className={`pt-badge ${detail.contract && !detail.contract.acknowledgedAt ? "warn" : ""}`}>
