@@ -41,15 +41,18 @@ export function encodePlusCode(lat: number, lng: number): string {
 }
 
 export function formatNepalAddress(a: NepalAddress): string {
+  // API data is untrusted at runtime: a non-string field must never crash
+  // a card/page render (error boundary, 30 Dec 2026 hardening).
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
   // Landmarks are often saved already prefixed ("near Kumaripati chowk");
   // strip it so the full address never reads "near near …".
-  const landmark = a.landmark?.trim().replace(/^near\s+/i, "");
+  const landmark = str(a.landmark).trim().replace(/^near\s+/i, "");
   const raw = [
-    a.tole, a.area,
+    str(a.tole), str(a.area),
     a.ward ? `Ward ${a.ward}` : undefined,
-    a.municipality, a.city,
+    str(a.municipality), str(a.city),
     landmark ? `near ${landmark}` : undefined,
-  ].filter((x): x is string => !!x && !!String(x).trim()).map((x) => x.trim());
+  ].filter((x): x is string => !!x && !!x.trim()).map((x) => x.trim());
   // Tole and area are often the same name (Kumaripati, Kumaripati) —
   // show each part once, in order.
   const seen = new Set<string>();
@@ -59,8 +62,8 @@ export function formatNepalAddress(a: NepalAddress): string {
     seen.add(key);
     return true;
   });
-  const base = parts.length ? parts.join(", ") : (a.address ?? "");
-  const plus = a.plusCode || (a.latitude != null && a.longitude != null
+  const base = parts.length ? parts.join(", ") : str(a.address);
+  const plus = str(a.plusCode) || (a.latitude != null && a.longitude != null
     ? encodePlusCode(a.latitude, a.longitude) : "");
   return [base, plus].filter(Boolean).join(" · ");
 }
@@ -72,7 +75,7 @@ export function formatNepalAddress(a: NepalAddress): string {
  *  there is no real area, so the card shows no pin line at all instead of
  *  a generic "Kathmandu Valley". */
 export function shortAreaLabel(a: NepalAddress): string {
-  const clean = (v?: string) => (v ?? "")
+  const clean = (v?: string) => (typeof v === "string" ? v : "")
     .split(",")[0] // first segment only, if a full address slipped in
     .replace(/\b[23456789CFGHJMPQRVWX]{4,}\+[23456789CFGHJMPQRVWX]{2,}\b/g, "") // Plus Code
     .replace(/\s+/g, " ")
