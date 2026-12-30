@@ -41,16 +41,46 @@ export function encodePlusCode(lat: number, lng: number): string {
 }
 
 export function formatNepalAddress(a: NepalAddress): string {
-  const parts = [
+  // Landmarks are often saved already prefixed ("near Kumaripati chowk");
+  // strip it so the full address never reads "near near …".
+  const landmark = a.landmark?.trim().replace(/^near\s+/i, "");
+  const raw = [
     a.tole, a.area,
     a.ward ? `Ward ${a.ward}` : undefined,
     a.municipality, a.city,
-    a.landmark ? `near ${a.landmark}` : undefined,
-  ].filter((x) => x && String(x).trim());
+    landmark ? `near ${landmark}` : undefined,
+  ].filter((x): x is string => !!x && !!String(x).trim()).map((x) => x.trim());
+  // Tole and area are often the same name (Kumaripati, Kumaripati) —
+  // show each part once, in order.
+  const seen = new Set<string>();
+  const parts = raw.filter((x) => {
+    const key = x.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const base = parts.length ? parts.join(", ") : (a.address ?? "");
   const plus = a.plusCode || (a.latitude != null && a.longitude != null
     ? encodePlusCode(a.latitude, a.longitude) : "");
   return [base, plus].filter(Boolean).join(" · ");
+}
+
+/** Short area label for listing cards (Silver, 30 Dec 2026): cards show
+ *  only the area ("📍 Kumaripati") — never the full address and never the
+ *  Plus Code, which means nothing to customers. The full address + Plus
+ *  Code live on the deal/product page (Where to redeem). Returns "" when
+ *  there is no real area, so the card shows no pin line at all instead of
+ *  a generic "Kathmandu Valley". */
+export function shortAreaLabel(a: NepalAddress): string {
+  const clean = (v?: string) => (v ?? "")
+    .split(",")[0] // first segment only, if a full address slipped in
+    .replace(/\b[23456789CFGHJMPQRVWX]{4,}\+[23456789CFGHJMPQRVWX]{2,}\b/g, "") // Plus Code
+    .replace(/\s+/g, " ")
+    .trim();
+  const area = clean(a.area) || clean(a.tole);
+  if (area) return area;
+  const city = clean(a.city);
+  return city && city.toLowerCase() !== "kathmandu valley" ? city : "";
 }
 
 /** Free Google Maps directions link (no API key, no billing). */
