@@ -30,7 +30,7 @@ describe("Silent PWA update + Nexus filter row (27 Dec 2026)", () => {
 
   it("service worker skips waiting on install and claims clients", () => {
     const sw = read("public/sw.js");
-    expect(sw).toContain('const VERSION = "savegara-v20261227-silent-update"');
+    expect(sw).toContain('const VERSION = "savegara-v20261230-chunk-recovery"');
     const install = sw.slice(sw.indexOf('"install"'), sw.indexOf('"activate"'));
     expect(install).toContain("self.skipWaiting()");
     expect(sw).toContain("self.clients.claim()");
