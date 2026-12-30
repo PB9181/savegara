@@ -20,8 +20,11 @@ bucket_name = "savegara-media"
 
 [assets]
 directory = "dist"
+binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/media/*", "/sitemap.xml", "/robots.txt"]
+# /assets/* also runs first: a hashed chunk deleted by a newer deploy
+# must 404, never SPA-fallback HTML with immutable caching (30 Dec crash).
+run_worker_first = ["/api/*", "/media/*", "/assets/*", "/sitemap.xml", "/robots.txt"]
 
 [vars]
 APP_ENV = "production"
