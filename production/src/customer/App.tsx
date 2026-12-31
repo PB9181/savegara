@@ -1876,7 +1876,7 @@ function DealDetail({
             </p>
             <p className="sg-muted">
               {bookingFeeDeal
-                ? `Pay SaveGara ${formatNpr(deal.bookingFeePaisa ?? 0)} to book. Pay ${formatNpr(deal.dealPricePaisa)} at the venue.`
+                ? `Pay SaveGara ${formatNpr(deal.bookingFeePaisa ?? 0)} to book. Pay ${formatNpr(deal.dealPricePaisa)} at the venue. Customer discount ${deal.customerDiscountPct ?? discountPct(deal)}% versus the normal price.`
                 : deal.paymentMode === "pay_at_venue"
                 ? "Pay at venue — claim with your free account, no subscription needed"
                 : "Money passes through SaveGara first; vendor is paid after redemption"}

@@ -1157,6 +1157,28 @@ function NexusOffers() {
             } catch(e:any){ setMsg(e.message); }
           }}>⧉ Duplicate</button>
         </div>
+        <form className="pt-form pt-row" onSubmit={async (e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const agreedDiscountPercent = Number((form.elements.namedItem("agreed") as HTMLInputElement).value);
+          const commissionPercent = Number((form.elements.namedItem("commission") as HTMLInputElement).value);
+          try {
+            const r: any = await patch(`/nexus/offers/${o.id}/fee-split`, {
+              agreedDiscountPercent, commissionPercent, reason: "Deal-level booking-fee override",
+            });
+            setMsg(`Override saved for ${o.title}: discount ${r.agreedDiscountBps / 100}%, commission ${r.commissionRateBps / 100}%, venue ${npr(r.dealPricePaisa)}.`);
+            reload();
+          } catch (err: any) { setMsg(err.message); }
+        }}>
+          <span className="pt-muted">{o.feeOverride ? "Deal override" : "Vendor default"} ·
+            discount {o.agreedDiscountBps == null ? "—" : `${o.agreedDiscountBps / 100}%`} ·
+            commission {o.commissionRateBps == null ? "—" : `${o.commissionRateBps / 100}%`}</span>
+          <label>Discount %<input name="agreed" type="number" min="0.5" max="99.5" step="0.5"
+            defaultValue={o.agreedDiscountBps == null ? 25 : o.agreedDiscountBps / 100} /></label>
+          <label>Commission %<input name="commission" type="number" min="0" max="50" step="0.5"
+            defaultValue={o.commissionRateBps == null ? 10 : o.commissionRateBps / 100} /></label>
+          <button className="pt-btn-ghost">Save deal override</button>
+        </form>
       </article>)}</div> : <p className="pt-empty">No offers match.</p>}
     {filtered.length > shown && <button className="pt-btn-ghost" onClick={() => setShown(shown + 10)}>
       Show 10 more ({filtered.length - shown} hidden)</button>}

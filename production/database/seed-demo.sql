@@ -66,16 +66,18 @@ INSERT OR IGNORE INTO contract_acceptances
 
 -- Demo booking-fee deal. The original demo_deal stays a token deal so the
 -- existing claim and redeem path is unchanged.
-UPDATE vendors SET commission_rate_bps = 500 WHERE id = 'demo_vendor' AND commission_rate_bps IS NULL;
+-- Split: agreed discount 25%, SaveGara commission 10%, customer discount 15%.
+-- Normal NPR 1,000 → fee NPR 100 to SaveGara, venue NPR 750, customer total NPR 850.
+UPDATE vendors SET commission_rate_bps = 1000, agreed_discount_bps = 2500 WHERE id = 'demo_vendor';
 INSERT OR IGNORE INTO vendor_fee_agreements
-  (id, vendor_id, commission_rate_bps, signer_name, accepted_at) VALUES
-  ('demo_fee_agreement', 'demo_vendor', 500, 'Demo Owner', '2026-12-26T00:00:00Z');
+  (id, vendor_id, commission_rate_bps, agreed_discount_bps, signer_name, accepted_at) VALUES
+  ('demo_fee_agreement', 'demo_vendor', 1000, 2500, 'Demo Owner', '2026-12-26T00:00:00Z');
 INSERT OR IGNORE INTO deals (id, vendor_id, category_id, title, description, status,
   normal_price_paisa, deal_price_paisa, quantity_total, quantity_claimed, payment_mode,
-  commission_rate_bps, fee_model, terms_inclusions, redemption_method, bookable, expires_at, created_at, updated_at) VALUES
+  commission_rate_bps, agreed_discount_bps, fee_override, fee_model, terms_inclusions, redemption_method, bookable, expires_at, created_at, updated_at) VALUES
   ('demo_fee_deal', 'demo_vendor', 'cat_spa', '[DEMO] Booking-fee massage in Thamel',
-   'Demo booking-fee deal. Customer pays the SaveGara fee, then NPR 1,700 at the venue.',
-   'live', 300000, 170000, 10, 0, 'pay_at_venue', 500, 'booking_fee',
+   'Demo booking-fee deal. Customer pays SaveGara NPR 100, then NPR 750 at the venue. Customer discount 15% versus NPR 1,000.',
+   'live', 100000, 75000, 10, 0, 'pay_at_venue', 1000, 2500, 0, 'booking_fee',
    '60-minute massage. Venue bill is separate from the SaveGara booking fee.',
    'Show the claim QR only after the booking fee is confirmed.',
    0, '2099-01-01T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z');

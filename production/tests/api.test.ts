@@ -49,6 +49,12 @@ function makeR2() {
 let DB: D1Database;
 beforeAll(() => { DB = makeD1(); });
 
+/** Demo vendor has accepted the booking-fee split. Tests that still cover
+ *  the legacy pay-at-venue / token path clear that acceptance first. */
+function keepLegacyOffers(db: any) {
+  db.raw.prepare("DELETE FROM vendor_fee_agreements WHERE vendor_id='demo_vendor'").run();
+}
+
 async function req(path: string, opts: { method?: string; body?: unknown; token?: string; db?: D1Database; env?: Record<string, unknown> } = {}) {
   const res = await app.request(path, {
     method: opts.method ?? "GET",
@@ -154,6 +160,7 @@ describe("SaveGara API v1", () => {
 
   it("pay-at-venue NPR 3,500 claim works for registered unverified customer; production OTP honest", async () => {
     const db = makeD1();
+    keepLegacyOffers(db);
     const vendor = await req("/api/v1/vendor/auth/login", {
       db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" },
     });
@@ -564,6 +571,7 @@ describe("Plus manual payment + scratch/draw + Ask SaveGara chat", () => {
 describe("Batch A delivery", () => {
   it("vendor settings, quote math, delivery claim, dispatch status", async () => {
     const db = makeD1();
+    keepLegacyOffers(db);
     const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
     const vt = vendor.json.token;
     const settings = await req("/api/v1/vendor/delivery-settings", { db, method: "PATCH", token: vt, body: {
@@ -714,6 +722,7 @@ describe("Batch C Nexus CRM/takeover/support", () => {
 describe("Batch D vendor analytics/staff/API + Plus promo/early", () => {
   it("analytics peak/offpeak, staff, api key integration, promo trial, early access gate", async () => {
     const db = makeD1();
+    keepLegacyOffers(db);
     const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
     const vt = vendor.json.token;
     const analytics = await req("/api/v1/vendor/analytics", { db, token: vt });
@@ -1229,6 +1238,7 @@ describe("Self-service password reset by email (Resend)", () => {
 
   it("parity batch1: slots, accept/decline, private messages, filters, payout mark-paid", async () => {
     const db: any = makeD1();
+    keepLegacyOffers(db);
     const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST",
       body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
     const vToken = vendor.json.token;
@@ -1461,6 +1471,7 @@ describe("Parity batch 2: copywriter, gallery/video, price proof, documents/hour
 describe("Final polish: PDF, Dev/QA, Coming Soon, points redeem, webhooks, claim email, push honesty", () => {
   it("full final-polish flow", async () => {
     const db = makeD1();
+    keepLegacyOffers(db);
     const vendor = await req("/api/v1/vendor/auth/login", { db, method: "POST",
       body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" } });
     const vToken = vendor.json.token;
@@ -1620,6 +1631,7 @@ describe("Final polish: PDF, Dev/QA, Coming Soon, points redeem, webhooks, claim
 describe("Upgrade: nearby, dynamic categories, sorting, referral, refunds, roles", () => {
   it("full upgrade flow", async () => {
     const db = makeD1();
+    keepLegacyOffers(db);
     const login = async (path: string, body: any) =>
       (await req(path, { db, method: "POST", body })).json.token;
     const vToken = await login("/api/v1/vendor/auth/login",

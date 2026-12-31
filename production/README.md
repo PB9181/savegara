@@ -2,11 +2,15 @@
 
 ## Booking fee (Nepal)
 
-On a booking-fee deal the customer verifies mobile, pays SaveGara only the locked booking fee, and pays the deal price to the vendor at the venue. The claim code and receipt appear after the fee is confirmed. Admin sets each vendor's percent in Nexus → Vendors → Manage. The vendor sees the rate and cannot edit it.
+On a booking-fee deal the customer verifies mobile, pays SaveGara only the locked booking fee, and pays the venue price to the vendor at the premises. SaveGara holds only its commission. That commission is a slice of the vendor’s agreed customer discount, not an extra charge.
 
-Local demo: customer `9812345678` / `demo-customer-password`, deal `[DEMO] Booking-fee massage in Thamel` (NPR 1,700 at 5% = NPR 85 fee). Vendor and Nexus demo logins are in `database/seed-demo.sql`. Outside production, OTP returns a test code. Live SMS needs `SMS_API_URL` and `SMS_API_KEY`. Wallet and bank checkout still confirm by transaction ID until merchant APIs are connected.
+Example: agreed discount 25%, SaveGara commission 10%, customer discount 15%. On normal price NPR 1,000 the customer pays NPR 100 to SaveGara and NPR 750 at the venue (NPR 850 total). Venue price = normal × (1 − agreed discount). Booking fee = normal × commission. Customer discount = agreed discount − commission. If commission is greater than the agreed discount, the configuration is rejected.
 
-Live D1 already has the booking-fee schema from `database/migrations/026-booking-fee.sql`. Do not run that ALTER TABLE file again. Fresh local databases use `database/schema.sql`.
+Admin sets each vendor’s agreed discount and commission in Nexus → Vendors → Manage, and can override both on a specific deal. The vendor sees both rates and cannot edit them. Changing either rate requires the vendor to accept the current pair again before new booking-fee deals go live. Existing claims keep their locked fee. When a vendor creates a deal, or Admin duplicates a deal for that vendor, the current accepted pair is applied automatically and the venue price is computed from the normal price.
+
+Local demo: customer `9812345678` / `demo-customer-password`, deal `[DEMO] Booking-fee massage in Thamel` (normal NPR 1,000, 25% agreed discount, 10% commission, NPR 100 fee, NPR 750 at the venue). Vendor and Nexus demo logins are in `database/seed-demo.sql`. Outside production, OTP returns a test code. Live SMS needs `SMS_API_URL` and `SMS_API_KEY`. Wallet and bank checkout still confirm by transaction ID until merchant APIs are connected.
+
+Live D1 already has the booking-fee schema from `database/migrations/026-booking-fee.sql`. Do not run that ALTER TABLE file again. Run `database/migrations/027-commission-split.sql` once on live D1 before deploying the matching Worker. Fresh local databases use `database/schema.sql`.
 
 Customer Profile lists every issued booking-fee receipt (`GET /api/v1/receipts`). Receipts stay after redeem, cancel, refund due, and refunded. Open a receipt from Profile or Wallet.
 

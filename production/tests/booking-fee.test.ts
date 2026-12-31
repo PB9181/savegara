@@ -47,8 +47,9 @@ describe("booking fee", () => {
     const token = login.json.token;
 
     const deal = await req("/api/v1/deals/demo_fee_deal");
-    expect(deal.json.deal.bookingFeePaisa).toBe(8500);
-    expect(deal.json.deal.dealPricePaisa).toBe(170000);
+    expect(deal.json.deal.bookingFeePaisa).toBe(10000);
+    expect(deal.json.deal.dealPricePaisa).toBe(75000);
+    expect(deal.json.deal.customerDiscountPct).toBe(15);
 
     const claim = await req("/api/v1/claims", {
       method: "POST", token, body: { dealId: "demo_fee_deal", partySize: 1 },
@@ -56,8 +57,8 @@ describe("booking fee", () => {
     expect(claim.status).toBe(201);
     expect(claim.json.claim.claimCode).toBeNull();
     expect(claim.json.claim.feeStatus).toBe("awaiting_payment");
-    expect(claim.json.claim.bookingFeePaisa).toBe(8500);
-    expect(claim.json.claim.balanceDuePaisa).toBe(170000);
+    expect(claim.json.claim.bookingFeePaisa).toBe(10000);
+    expect(claim.json.claim.balanceDuePaisa).toBe(75000);
 
     const vendor = await req("/api/v1/vendor/auth/login", {
       method: "POST", body: { email: "demo-vendor@savegara.local", password: "demo-vendor-password" },
@@ -97,7 +98,7 @@ describe("booking fee", () => {
     expect(paid.json.claim.claimCode).toBe(verified.json.claimCode);
     expect(paid.json.receipt.title).toBe("Booking fee receipt");
     expect(paid.json.receipt.vatPaisa).toBe(0);
-    expect(paid.json.receipt.amountPaisa).toBe(8500);
+    expect(paid.json.receipt.amountPaisa).toBe(10000);
 
     const redeem = await req("/api/v1/vendor/orders/redeem", {
       method: "POST", token: vendor.json.token, body: { claimCode: verified.json.claimCode },
@@ -124,7 +125,9 @@ describe("booking fee", () => {
     });
     expect(offer.status).toBe(201);
     expect(offer.json.offer.feeModel).toBe("booking_fee");
-    expect(offer.json.offer.bookingFeePaisa).toBe(8500);
+    expect(offer.json.offer.dealPricePaisa).toBe(187500);
+    expect(offer.json.offer.bookingFeePaisa).toBe(25000);
+    expect(offer.json.offer.customerDiscountPct).toBe(15);
   });
 
   it("requires OTP before a booking-fee claim and lets admin set a vendor rate", async () => {
@@ -143,10 +146,12 @@ describe("booking fee", () => {
       method: "POST", body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" },
     });
     const setRate = await req("/api/v1/nexus/vendors/demo_vendor/commission", {
-      method: "PATCH", token: nexus.json.token, body: { commissionPercent: 5, reason: "Demo booking fee" },
+      method: "PATCH", token: nexus.json.token,
+      body: { commissionPercent: 10, agreedDiscountPercent: 25, reason: "Demo booking fee" },
     });
     expect(setRate.status).toBe(200);
-    expect(setRate.json.commissionRateBps).toBe(500);
+    expect(setRate.json.commissionRateBps).toBe(1000);
+    expect(setRate.json.agreedDiscountBps).toBe(2500);
   });
 });
 
@@ -207,7 +212,7 @@ describe("booking fee receipts and refunds", () => {
     const list = await call("/api/v1/receipts", { token });
     expect(list.json.receipts).toHaveLength(1);
     expect(list.json.receipts[0].receiptNumber).toBe(paid.receiptNumber);
-    expect(list.json.receipts[0].amountPaisa).toBe(8500);
+    expect(list.json.receipts[0].amountPaisa).toBe(10000);
     expect(list.json.receipts[0].dealTitle).toMatch(/Booking-fee massage/);
     expect(list.json.receipts[0].vendorName).toBeTruthy();
     expect(list.json.receipts[0].provider).toBe("esewa");
@@ -258,7 +263,7 @@ describe("booking fee receipts and refunds", () => {
       method: "POST", token, body: { reason: "Cannot visit" },
     });
     expect(cancel.json.refund.status).toBe("refund_due");
-    expect(cancel.json.refund.amountPaisa).toBe(8500);
+    expect(cancel.json.refund.amountPaisa).toBe(10000);
     expect(cancel.json.refund.note).toMatch(/manual until merchant refunds are connected/);
 
     const receipts = await call("/api/v1/receipts", { token });
@@ -271,7 +276,7 @@ describe("booking fee receipts and refunds", () => {
     const row = queue.json.refunds.find((r: any) => r.id === paid.claimId);
     expect(row).toBeTruthy();
     expect(row.kind).toBe("booking_fee");
-    expect(row.amountPaisa).toBe(8500);
+    expect(row.amountPaisa).toBe(10000);
     expect(row.receiptNumber).toBe(paid.receiptNumber);
     expect(row.provider).toBe("esewa");
     expect(row.transactionRef).toBe("ESEWA-RCPT-2");
@@ -299,7 +304,7 @@ describe("booking fee receipts and refunds", () => {
     const offer = await call("/api/v1/vendor/offers", {
       method: "POST", token: vendor.json.token,
       body: {
-        title: "Accept-required booking fee facial", normalPricePaisa: 250000, dealPricePaisa: 170000,
+        title: "Accept-required booking fee facial", normalPricePaisa: 250000, dealPricePaisa: 187500,
         quantityTotal: 4, paymentMode: "pay_at_venue", feeModel: "booking_fee", publish: true,
         acceptRequired: true, termsInclusions: "Facial included",
         redemptionMethod: "Show code after fee is paid",
@@ -322,7 +327,7 @@ describe("booking fee receipts and refunds", () => {
     const queue = await call("/api/v1/nexus/refunds", { token: paid.nexusToken });
     const row = queue.json.refunds.find((r: any) => r.id === paid.claimId);
     expect(row.kind).toBe("booking_fee");
-    expect(row.amountPaisa).toBe(8500);
+    expect(row.amountPaisa).toBe(25000);
     expect(row.receiptNumber).toBe(paid.receiptNumber);
   });
 });

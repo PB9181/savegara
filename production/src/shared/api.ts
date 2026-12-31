@@ -35,6 +35,10 @@ export interface Deal {
   feeModel?: "legacy" | "booking_fee";
   bookingFeePaisa?: number;
   commissionRateBps?: number;
+  agreedDiscountBps?: number | null;
+  customerDiscountBps?: number | null;
+  customerDiscountPct?: number | null;
+  feeOverride?: boolean;
   bookable?: boolean;
   bookableSlots?: { id: string; label: string; capacityLeft: number }[];
   description?: string;
@@ -167,6 +171,10 @@ export function formatNpr(paisa: number): string {
 }
 
 export function discountPct(deal: Deal): number {
+  if (deal.feeModel === "booking_fee" && deal.customerDiscountPct != null)
+    return deal.customerDiscountPct;
+  if (typeof deal.discountPct === "number" && deal.feeModel === "booking_fee")
+    return deal.discountPct;
   if (!deal.normalPricePaisa) return 0;
   return Math.round(
     ((deal.normalPricePaisa - deal.dealPricePaisa) / deal.normalPricePaisa) * 100,

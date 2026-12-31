@@ -382,6 +382,12 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   `fee_status=refunded` — gateway refunds await merchant approval).
 - Customer receipts: `GET /receipts` and `GET /receipts/:receiptNumber`
   (signed-in customer only; every issued booking-fee receipt, newest first).
+- Booking-fee split: `PATCH /nexus/vendors/:id/commission`
+  `{commissionPercent, agreedDiscountPercent, reason}` sets the vendor pair
+  and requires re-acceptance. `PATCH /nexus/offers/:id/fee-split` overrides
+  one deal. Commission cannot exceed the agreed discount. Run
+  `database/migrations/027-commission-split.sql` once on live D1 before the
+  matching Worker deploy. Do not run `026-booking-fee.sql` again.
 - Nexus roles: `GET/POST /nexus/roles`, `PATCH/DELETE /nexus/roles/:id`
   (custom tick-permission roles; Super Admin writes), `POST /nexus/users`
   and `PATCH /nexus/users/:id {role|roleId,status}` (Super Admin only,

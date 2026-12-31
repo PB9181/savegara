@@ -580,15 +580,20 @@ function Offers({ me }: { me: VendorMe }) {
   async function save(publish: boolean) {
     setError(""); setMsg("");
     if (f.title.trim().length < 3) { setError("Title needs at least 3 characters."); return; }
-    if (!(parseFloat(f.deal) > 0) || !(parseFloat(f.normal) > parseFloat(f.deal))) {
+    const feeAccepted = !!(me.vendor as any).feeAgreementAccepted;
+    const agreedBps = (me.vendor as any).agreedDiscountBps ?? 0;
+    const computedDeal = feeAccepted && parseFloat(f.normal) > 0
+      ? Math.round(parseFloat(f.normal) * (10000 - agreedBps) / 100) / 100
+      : parseFloat(f.deal);
+    if (!(parseFloat(f.normal) > 0) || !(computedDeal > 0) || !(parseFloat(f.normal) > computedDeal)) {
       setError("Deal price must be below normal price."); return;
     }
     const body = { title: f.title, categorySlug: f.categorySlug,
       categorySlugs: [f.categorySlug, ...f.extraCategories.split(",").map((x) => x.trim()).filter(Boolean)],
       dealType: f.dealType, description: f.description,
-      normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(f.deal),
-      quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
-      feeModel: (me.vendor as any).feeAgreementAccepted ? "booking_fee" : "legacy",
+      normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(String(computedDeal)),
+      quantityTotal: parseInt(f.quantity) || 0, paymentMode: feeAccepted ? "pay_at_venue" : f.paymentMode,
+      feeModel: feeAccepted ? "booking_fee" : "legacy",
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : null,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
       expiresAt: f.expires ? new Date(f.expires).toISOString() : null,
@@ -664,12 +669,18 @@ function Offers({ me }: { me: VendorMe }) {
           <input value={f.extraCategories} onChange={set("extraCategories")} placeholder="beauty, lifestyle" /></label>
         <div className="pt-row">
           <label>Normal price (NPR)<input required type="number" min="1" value={f.normal} onChange={set("normal")} /></label>
-          <label>Deal price (NPR)<input required type="number" min="1" value={f.deal} onChange={set("deal")} /></label>
+          {(me.vendor as any).feeAgreementAccepted
+            ? <label>Venue price (NPR)<input readOnly type="number" value={parseFloat(f.normal) > 0
+              ? String(Math.round(parseFloat(f.normal) * (10000 - ((me.vendor as any).agreedDiscountBps ?? 0)) / 100) / 100)
+              : ""} /></label>
+            : <label>Deal price (NPR)<input required type="number" min="1" value={f.deal} onChange={set("deal")} /></label>}
         </div>
         {(me.vendor as any).feeAgreementAccepted ? <p className="pt-muted" role="status">
-          Booking fee locked by SaveGara: {((me.vendor as any).commissionRateBps ?? 0) / 100}% of the deal price
-          {parseFloat(f.deal) > 0 ? ` — customer pays about NPR ${Math.round(parseFloat(f.deal) * ((me.vendor as any).commissionRateBps ?? 0) / 10000).toLocaleString("en-IN")} to SaveGara and NPR ${parseFloat(f.deal).toLocaleString("en-IN")} to you at the venue` : ""}.
-          You cannot edit this rate. The customer gets a code only after the fee is confirmed.
+          Agreed discount {((me.vendor as any).agreedDiscountBps ?? 0) / 100}%.
+          SaveGara commission locked at {((me.vendor as any).commissionRateBps ?? 0) / 100}% of the normal price.
+          Customer discount {Math.max(0, ((me.vendor as any).agreedDiscountBps ?? 0) - ((me.vendor as any).commissionRateBps ?? 0)) / 100}%.
+          {parseFloat(f.normal) > 0 ? ` On NPR ${parseFloat(f.normal).toLocaleString("en-IN")}, the customer pays about NPR ${Math.round(parseFloat(f.normal) * ((me.vendor as any).commissionRateBps ?? 0) / 10000).toLocaleString("en-IN")} to SaveGara and NPR ${(Math.round(parseFloat(f.normal) * (10000 - ((me.vendor as any).agreedDiscountBps ?? 0)) / 100) / 100).toLocaleString("en-IN")} to you at the venue.` : ""}
+          You cannot edit these rates. The customer gets a code only after the fee is confirmed.
         </p> : <>
         <div className="pt-row">
           <label>Payment mode<select value={f.paymentMode} onChange={set("paymentMode")}>
@@ -902,16 +913,18 @@ function BookingFeeSales() {
     {error && <p className="pt-error">{error}</p>}
     {msg && <p className="pt-ok">{msg}</p>}
     {data && <>
-      <p>Your rate: <strong>{data.commissionRateBps == null ? "not set" : `${data.commissionRateBps / 100}%`}</strong>
+      <p>Agreed discount: <strong>{data.agreedDiscountBps == null ? "not set" : `${data.agreedDiscountBps / 100}%`}</strong>
+        {" · "}SaveGara commission: <strong>{data.commissionRateBps == null ? "not set" : `${data.commissionRateBps / 100}%`}</strong>
+        {data.customerDiscountBps != null ? <> · Customer keeps <strong>{data.customerDiscountBps / 100}%</strong></> : null}
         {" · "}{data.agreementAccepted ? "accepted" : "not accepted yet"}</p>
-      <p className="pt-muted">{data.note}</p>
-      {!data.agreementAccepted && data.commissionRateBps != null && <form className="pt-form" onSubmit={async (e) => {
+      <p className="pt-muted">{data.note} You can see these rates. You cannot edit them.</p>
+      {!data.agreementAccepted && data.commissionRateBps != null && data.agreedDiscountBps != null && <form className="pt-form" onSubmit={async (e) => {
         e.preventDefault();
-        try { await post("/vendor/fee-agreement/accept", { signerName: signer }); setMsg("Booking-fee rate accepted ✓"); }
+        try { await post("/vendor/fee-agreement/accept", { signerName: signer }); setMsg("Booking-fee split accepted ✓"); }
         catch (err: any) { setMsg(err.message); }
       }}>
         <label>Signer name<input required value={signer} onChange={(e) => setSigner(e.target.value)} /></label>
-        <button className="pt-btn">Accept this booking-fee rate</button>
+        <button className="pt-btn">Accept this agreed discount and commission</button>
       </form>}
       {data.sales?.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
         <th>Deal</th><th>Code</th><th>Fee to SaveGara</th><th>Collect at venue</th><th>Status</th></tr></thead>

@@ -1,7 +1,11 @@
 /**
  * Customer-paid booking fee for Nepal.
- * SaveGara collects only the locked fee. The customer pays the deal price
- * to the vendor at the venue. Existing claims keep fee_status "none".
+ * SaveGara holds only its commission, taken as a slice of the vendor's
+ * agreed customer discount. The customer pays the venue price to the
+ * vendor at the premises. Existing claims keep fee_status "none".
+ *
+ * Example: agreed discount 25%, commission 10%, customer discount 15%.
+ * Normal NPR 1,000 → fee NPR 100, venue NPR 750, customer total NPR 850.
  */
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -11,8 +15,55 @@ import { requireKind } from "./auth";
 const FEE_HOLD_MS = 30 * 60_000;
 const PROVIDERS = ["esewa", "khalti", "fonepay", "bank"] as const;
 
+/** Legacy booking-fee deals without an agreed discount still use deal price × rate. */
 export function bookingFeePaisa(dealPricePaisa: number, partySize: number, rateBps: number): number {
   return Math.round((dealPricePaisa * partySize * rateBps) / 10_000);
+}
+
+export function bookingFeeFromNormalPaisa(normalPaisa: number, partySize: number, commissionBps: number): number {
+  return Math.round((normalPaisa * partySize * commissionBps) / 10_000);
+}
+
+export function venuePriceFromNormalPaisa(normalPaisa: number, agreedDiscountBps: number): number {
+  return Math.round((normalPaisa * (10_000 - agreedDiscountBps)) / 10_000);
+}
+
+export function customerDiscountBps(agreedDiscountBps: number, commissionBps: number): number {
+  return agreedDiscountBps - commissionBps;
+}
+
+export function percentToBps(percent: number): number {
+  return Math.round(percent * 100);
+}
+
+export function feeSplitError(agreedDiscountBps: number | null | undefined, commissionBps: number | null | undefined): string | null {
+  if (agreedDiscountBps == null || commissionBps == null)
+    return "Set both the agreed customer discount and the SaveGara commission.";
+  if (!Number.isInteger(agreedDiscountBps) || agreedDiscountBps <= 0 || agreedDiscountBps >= 10_000)
+    return "Agreed customer discount must be between 0.5 and 99.5 percent.";
+  if (!Number.isInteger(commissionBps) || commissionBps < 0 || commissionBps > 5000)
+    return "SaveGara commission must be between 0 and 50 percent.";
+  if (commissionBps > agreedDiscountBps)
+    return "SaveGara commission cannot be greater than the agreed customer discount.";
+  return null;
+}
+
+export function dealUsesSplit(deal: { fee_model?: string | null; agreed_discount_bps?: number | null }): boolean {
+  return deal.fee_model === "booking_fee" && deal.agreed_discount_bps != null;
+}
+
+export function lockedDealFeePaisa(deal: {
+  fee_model?: string | null;
+  agreed_discount_bps?: number | null;
+  normal_price_paisa?: number | null;
+  deal_price_paisa?: number | null;
+  commission_rate_bps?: number | null;
+  vendor_commission_rate_bps?: number | null;
+}, partySize = 1): number {
+  const rate = deal.commission_rate_bps ?? deal.vendor_commission_rate_bps ?? 0;
+  if (dealUsesSplit(deal))
+    return bookingFeeFromNormalPaisa(deal.normal_price_paisa ?? 0, partySize, rate);
+  return bookingFeePaisa(deal.deal_price_paisa ?? 0, partySize, rate);
 }
 
 export function feeCodeVisible(claim: { fee_status?: string | null }): boolean {
@@ -27,13 +78,37 @@ export async function latestFeeAgreement(db: D1Database, vendorId: string) {
 }
 
 export async function vendorFeeReady(db: D1Database, vendorId: string) {
-  const vendor = await first<any>(db, "SELECT commission_rate_bps FROM vendors WHERE id=?", vendorId);
+  const vendor = await first<any>(db, "SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id=?", vendorId);
   const rate = vendor?.commission_rate_bps;
+  const agreed = vendor?.agreed_discount_bps;
   const agreement = await latestFeeAgreement(db, vendorId);
+  const splitOk = feeSplitError(
+    typeof agreed === "number" ? agreed : null,
+    typeof rate === "number" ? rate : null,
+  ) == null;
   return {
     commissionRateBps: typeof rate === "number" ? rate : null,
-    accepted: !!agreement && agreement.commission_rate_bps === rate,
+    agreedDiscountBps: typeof agreed === "number" ? agreed : null,
+    accepted: splitOk && !!agreement
+      && agreement.commission_rate_bps === rate
+      && agreement.agreed_discount_bps === agreed,
     agreement,
+  };
+}
+
+export async function applyVendorFeeSplit(db: D1Database, vendorId: string, normalPaisa: number) {
+  const ready = await vendorFeeReady(db, vendorId);
+  if (!ready.accepted || ready.commissionRateBps == null || ready.agreedDiscountBps == null)
+    return null;
+  const dealPricePaisa = venuePriceFromNormalPaisa(normalPaisa, ready.agreedDiscountBps);
+  if (dealPricePaisa <= 0 || dealPricePaisa >= normalPaisa)
+    throw new Error("Agreed discount must leave a venue price below the normal price.");
+  return {
+    dealPricePaisa,
+    commissionRateBps: ready.commissionRateBps,
+    agreedDiscountBps: ready.agreedDiscountBps,
+    customerDiscountBps: customerDiscountBps(ready.agreedDiscountBps, ready.commissionRateBps),
+    bookingFeePaisa: bookingFeeFromNormalPaisa(normalPaisa, 1, ready.commissionRateBps),
   };
 }
 
@@ -78,11 +153,18 @@ async function companyPay(db: D1Database) {
 }
 
 export async function lockBookingFee(db: D1Database, claimId: string, deal: any, partySize: number) {
-  const vendor = await first<any>(db, "SELECT commission_rate_bps FROM vendors WHERE id=?", deal.vendor_id);
+  const vendor = await first<any>(db, "SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id=?", deal.vendor_id);
   const rate = deal.commission_rate_bps ?? vendor?.commission_rate_bps;
   if (!Number.isInteger(rate) || rate < 0 || rate > 5000)
     throw new Error("This vendor has no booking-fee rate yet.");
-  const fee = bookingFeePaisa(deal.deal_price_paisa, partySize, rate);
+  const agreed = deal.agreed_discount_bps ?? vendor?.agreed_discount_bps;
+  if (deal.agreed_discount_bps != null || (deal.fee_model === "booking_fee" && agreed != null && deal.normal_price_paisa)) {
+    const splitErr = feeSplitError(agreed, rate);
+    if (splitErr) throw new Error(splitErr);
+  }
+  const fee = (deal.agreed_discount_bps != null)
+    ? bookingFeeFromNormalPaisa(deal.normal_price_paisa, partySize, rate)
+    : bookingFeePaisa(deal.deal_price_paisa, partySize, rate);
   const holdUntil = new Date(Date.now() + FEE_HOLD_MS).toISOString();
   await run(db,
     `UPDATE claims SET fee_status='awaiting_payment', booking_fee_paisa=?, fee_rate_bps=?,
@@ -336,39 +418,90 @@ export function registerBookingFeeRoutes(app: Hono<{ Bindings: Env; Variables: {
   app.patch("/api/v1/nexus/vendors/:id/commission", requireKind("nexus"), async (c) => {
     const parsed = z.object({
       commissionPercent: z.number().min(0).max(50),
+      agreedDiscountPercent: z.number().min(0.5).max(99.5).optional(),
       reason: z.string().trim().min(3).max(300),
     }).safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) return c.json({ error: "validation", message: "Enter a commission from 0 to 50 percent and a reason" }, 422);
+    if (!parsed.success) return c.json({ error: "validation", message: "Enter a commission from 0 to 50 percent, an agreed discount, and a reason" }, 422);
     const vendorId = c.req.param("id")!;
-    const vendor = await first<any>(c.env.DB, "SELECT id, business_name FROM vendors WHERE id=? AND deleted_at IS NULL", vendorId);
+    const vendor = await first<any>(c.env.DB,
+      "SELECT id, business_name, commission_rate_bps, agreed_discount_bps FROM vendors WHERE id=? AND deleted_at IS NULL", vendorId);
     if (!vendor) return c.json({ error: "not_found" }, 404);
-    const bps = Math.round(parsed.data.commissionPercent * 100);
-    await run(c.env.DB, "UPDATE vendors SET commission_rate_bps=?, updated_at=? WHERE id=?", bps, nowIso(), vendorId);
-    await notify(c.env.DB, "vendor", vendorId, "commission_changed", "Booking fee rate updated",
-      `SaveGara set your booking fee to ${parsed.data.commissionPercent}%. Accept it in Business before new booking-fee deals go live. Existing claims keep their locked rate.`,
+    const commissionBps = percentToBps(parsed.data.commissionPercent);
+    const agreedBps = parsed.data.agreedDiscountPercent != null
+      ? percentToBps(parsed.data.agreedDiscountPercent)
+      : vendor.agreed_discount_bps;
+    const splitErr = feeSplitError(agreedBps, commissionBps);
+    if (splitErr) return c.json({ error: "validation", message: splitErr }, 422);
+    await run(c.env.DB, "UPDATE vendors SET commission_rate_bps=?, agreed_discount_bps=?, updated_at=? WHERE id=?",
+      commissionBps, agreedBps, nowIso(), vendorId);
+    const customerPct = (agreedBps - commissionBps) / 100;
+    await notify(c.env.DB, "vendor", vendorId, "commission_changed", "Booking fee split updated",
+      `SaveGara set your agreed customer discount to ${agreedBps / 100}% and commission to ${commissionBps / 100}%. Customers keep ${customerPct}%. Accept the current pair in Sales before new booking-fee deals go live. Existing claims keep their locked fee.`,
       "vendor", vendorId);
     await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId ?? "nexus", "commission_changed", "vendor", vendorId,
-      `${parsed.data.commissionPercent}% — ${parsed.data.reason}`);
-    return c.json({ ok: true, commissionRateBps: bps, needsVendorAcceptance: true });
+      `discount ${agreedBps / 100}% · commission ${commissionBps / 100}% — ${parsed.data.reason}`);
+    return c.json({
+      ok: true, commissionRateBps: commissionBps, agreedDiscountBps: agreedBps,
+      customerDiscountBps: agreedBps - commissionBps, needsVendorAcceptance: true,
+    });
+  });
+
+  app.patch("/api/v1/nexus/offers/:id/fee-split", requireKind("nexus"), async (c) => {
+    const parsed = z.object({
+      commissionPercent: z.number().min(0).max(50),
+      agreedDiscountPercent: z.number().min(0.5).max(99.5),
+      reason: z.string().trim().min(3).max(300),
+    }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: "validation", message: "Enter commission, agreed discount, and a reason" }, 422);
+    const deal = await first<any>(c.env.DB, "SELECT * FROM deals WHERE id=? AND deleted_at IS NULL", c.req.param("id"));
+    if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+    const commissionBps = percentToBps(parsed.data.commissionPercent);
+    const agreedBps = percentToBps(parsed.data.agreedDiscountPercent);
+    const splitErr = feeSplitError(agreedBps, commissionBps);
+    if (splitErr) return c.json({ error: "validation", message: splitErr }, 422);
+    const ready = await vendorFeeReady(c.env.DB, deal.vendor_id);
+    if (!ready.accepted)
+      return c.json({ error: "fee_agreement_required", message: "The vendor must accept the current booking-fee pair before a deal override can go live" }, 409);
+    const venue = venuePriceFromNormalPaisa(deal.normal_price_paisa, agreedBps);
+    if (venue <= 0 || venue >= deal.normal_price_paisa)
+      return c.json({ error: "validation", message: "Agreed discount must leave a venue price below the normal price." }, 422);
+    await run(c.env.DB,
+      `UPDATE deals SET fee_model='booking_fee', payment_mode='pay_at_venue', fee_override=1,
+         commission_rate_bps=?, agreed_discount_bps=?, deal_price_paisa=?, updated_at=? WHERE id=?`,
+      commissionBps, agreedBps, venue, nowIso(), deal.id);
+    await activity(c.env.DB, "nexus", c.get("session")!.nexusUserId ?? "nexus", "deal_fee_override", "deal", deal.id,
+      `discount ${agreedBps / 100}% · commission ${commissionBps / 100}% — ${parsed.data.reason}`);
+    return c.json({
+      ok: true, dealId: deal.id, feeOverride: true, feeModel: "booking_fee",
+      commissionRateBps: commissionBps, agreedDiscountBps: agreedBps,
+      customerDiscountBps: agreedBps - commissionBps,
+      dealPricePaisa: venue,
+      bookingFeePaisa: bookingFeeFromNormalPaisa(deal.normal_price_paisa, 1, commissionBps),
+    });
   });
 
   app.post("/api/v1/vendor/fee-agreement/accept", requireKind("vendor"), async (c) => {
     const parsed = z.object({ signerName: z.string().trim().min(2).max(80) }).safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ error: "validation", message: "Enter the signer name" }, 422);
     const vendorId = c.get("session")!.vendorId!;
-    const vendor = await first<any>(c.env.DB, "SELECT commission_rate_bps FROM vendors WHERE id=?", vendorId);
-    if (vendor?.commission_rate_bps == null)
-      return c.json({ error: "conflict", message: "SaveGara has not set a booking-fee rate for this business yet" }, 409);
+    const vendor = await first<any>(c.env.DB, "SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id=?", vendorId);
+    const splitErr = feeSplitError(vendor?.agreed_discount_bps, vendor?.commission_rate_bps);
+    if (splitErr)
+      return c.json({ error: "conflict", message: "SaveGara has not set a booking-fee split for this business yet" }, 409);
     const current = await latestFeeAgreement(c.env.DB, vendorId);
-    if (current && current.commission_rate_bps === vendor.commission_rate_bps)
-      return c.json({ ok: true, alreadyAccepted: true, commissionRateBps: vendor.commission_rate_bps });
+    if (current && current.commission_rate_bps === vendor.commission_rate_bps
+      && current.agreed_discount_bps === vendor.agreed_discount_bps)
+      return c.json({
+        ok: true, alreadyAccepted: true,
+        commissionRateBps: vendor.commission_rate_bps, agreedDiscountBps: vendor.agreed_discount_bps,
+      });
     await run(c.env.DB,
-      `INSERT INTO vendor_fee_agreements (id, vendor_id, commission_rate_bps, signer_name, accepted_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      newId("feeagr"), vendorId, vendor.commission_rate_bps, parsed.data.signerName, nowIso());
+      `INSERT INTO vendor_fee_agreements (id, vendor_id, commission_rate_bps, agreed_discount_bps, signer_name, accepted_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      newId("feeagr"), vendorId, vendor.commission_rate_bps, vendor.agreed_discount_bps, parsed.data.signerName, nowIso());
     await activity(c.env.DB, "vendor", vendorId, "fee_agreement_accepted", "vendor", vendorId,
-      `Accepted booking fee ${vendor.commission_rate_bps / 100}% by ${parsed.data.signerName}`);
-    return c.json({ ok: true, commissionRateBps: vendor.commission_rate_bps });
+      `Accepted discount ${vendor.agreed_discount_bps / 100}% and commission ${vendor.commission_rate_bps / 100}% by ${parsed.data.signerName}`);
+    return c.json({ ok: true, commissionRateBps: vendor.commission_rate_bps, agreedDiscountBps: vendor.agreed_discount_bps });
   });
 
   app.get("/api/v1/vendor/booking-fees", requireKind("vendor"), async (c) => {
@@ -382,6 +515,9 @@ export function registerBookingFeeRoutes(app: Hono<{ Bindings: Env; Variables: {
        ORDER BY cl.created_at DESC LIMIT 100`, vendorId);
     return c.json({
       commissionRateBps: ready.commissionRateBps,
+      agreedDiscountBps: ready.agreedDiscountBps,
+      customerDiscountBps: ready.agreedDiscountBps != null && ready.commissionRateBps != null
+        ? ready.agreedDiscountBps - ready.commissionRateBps : null,
       agreementAccepted: ready.accepted,
       sales: rows.map((r) => ({
         id: r.id, claimCode: r.claim_code, status: r.status, dealTitle: r.deal_title,

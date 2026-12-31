@@ -22,9 +22,10 @@ import { SITE_TEXT_DEFS, SITE_TEXT_DEFAULTS, SITE_TEXT_KEYS, cleanSiteTextOverri
 import { BUILTIN_ROLES, NEXUS_PERMISSIONS, cleanPermissions, permissionsForRole } from "../shared/nexus-permissions";
 import { SUPPORT_SECTIONS, supportSectionFor } from "../shared/support-sections";
 import {
-  bookingFeePaisa, bookingFeeRefundPaisa, expireUnpaidFeeHolds, feeCodeVisible,
-  isBookingFeeRefund, lockBookingFee, registerBookingFeeRoutes, reserveDealQuantity,
-  vendorFeeReady,
+  applyVendorFeeSplit, bookingFeeRefundPaisa,
+  customerDiscountBps, dealUsesSplit, expireUnpaidFeeHolds, feeCodeVisible,
+  isBookingFeeRefund, lockBookingFee, lockedDealFeePaisa, registerBookingFeeRoutes,
+  reserveDealQuantity, vendorFeeReady, venuePriceFromNormalPaisa,
 } from "./booking-fee";
 
 type Vars = { session?: import("./lib").SessionUser };
@@ -900,7 +901,7 @@ app.get("/api/v1/categories", async (c) => {
 
 // ---------------------------------------------------------------- deals
 const DEAL_SELECT = `
-  SELECT d.*, v.business_name AS vendor_name, v.status AS vendor_status, v.commission_rate_bps AS vendor_commission_rate_bps, v.opening_hours_json, v.holidays_json,
+  SELECT d.*, v.business_name AS vendor_name, v.status AS vendor_status, v.commission_rate_bps AS vendor_commission_rate_bps, v.agreed_discount_bps AS vendor_agreed_discount_bps, v.opening_hours_json, v.holidays_json,
          cat.slug AS category_slug, cat.name AS category_name,
          b.area AS branch_area, b.city AS branch_city, b.lat AS branch_lat, b.lng AS branch_lng, b.address AS branch_address, b.municipality AS branch_municipality, b.ward AS branch_ward, b.tole AS branch_tole, b.landmark AS branch_landmark, b.directions_note AS branch_directions, b.plus_code AS branch_plus_code,
          (SELECT GROUP_CONCAT(cat2.slug) FROM deal_categories dc JOIN categories cat2 ON cat2.id=dc.category_id WHERE dc.deal_id=d.id) AS category_slugs,
@@ -970,9 +971,14 @@ function mapDeal(r: any) {
     categories: r.category_slugs ? String(r.category_slugs).split(",")
       : (r.category_slug ? [r.category_slug] : []),
     dealType: r.deal_type ?? "discount", isFlash: r.deal_type === "flash_sale",
-    discountPct: r.normal_price_paisa > 0
-      ? Math.round((1 - r.deal_price_paisa / r.normal_price_paisa) * 100) : 0,
-    savingsPaisa: Math.max(0, (r.normal_price_paisa ?? 0) - (r.deal_price_paisa ?? 0)),
+    discountPct: dealUsesSplit(r) && r.normal_price_paisa > 0
+      ? Math.round(customerDiscountBps(r.agreed_discount_bps, r.commission_rate_bps ?? r.vendor_commission_rate_bps ?? 0) / 100)
+      : (r.normal_price_paisa > 0
+        ? Math.round((1 - r.deal_price_paisa / r.normal_price_paisa) * 100) : 0),
+    savingsPaisa: dealUsesSplit(r)
+      ? Math.max(0, (r.normal_price_paisa ?? 0)
+        - lockedDealFeePaisa(r, 1) - (r.deal_price_paisa ?? 0))
+      : Math.max(0, (r.normal_price_paisa ?? 0) - (r.deal_price_paisa ?? 0)),
     popularity: (r.quantity_claimed ?? 0) + (r.saved_count ?? 0),
     latitude: r.branch_lat ?? undefined, longitude: r.branch_lng ?? undefined,
     branchAddress: r.branch_address ?? undefined,
@@ -991,10 +997,16 @@ function mapDeal(r: any) {
     expiresAt: r.expires_at ?? undefined, paymentMode: r.payment_mode,
     tokenAmountPaisa: r.token_amount_paisa ?? undefined,
     commissionRateBps: r.commission_rate_bps ?? r.vendor_commission_rate_bps ?? 1000,
+    agreedDiscountBps: r.agreed_discount_bps ?? r.vendor_agreed_discount_bps ?? null,
+    customerDiscountBps: dealUsesSplit(r)
+      ? customerDiscountBps(r.agreed_discount_bps, r.commission_rate_bps ?? r.vendor_commission_rate_bps ?? 0)
+      : null,
+    customerDiscountPct: dealUsesSplit(r)
+      ? Math.round(customerDiscountBps(r.agreed_discount_bps, r.commission_rate_bps ?? r.vendor_commission_rate_bps ?? 0) / 100)
+      : null,
+    feeOverride: !!r.fee_override,
     feeModel: r.fee_model ?? "legacy",
-    bookingFeePaisa: (r.fee_model === "booking_fee")
-      ? bookingFeePaisa(r.deal_price_paisa ?? 0, 1, r.commission_rate_bps ?? r.vendor_commission_rate_bps ?? 0)
-      : 0,
+    bookingFeePaisa: (r.fee_model === "booking_fee") ? lockedDealFeePaisa(r, 1) : 0,
     terms: r.terms_inclusions ?? undefined, redemptionMethod: r.redemption_method ?? undefined,
     cancellationPolicy: r.cancellation_policy ?? undefined,
     photoUrl, imageUrl: photoUrl, photoUrls: photoUrlsFrom(r),
@@ -2157,6 +2169,7 @@ app.get("/api/v1/vendor/me", requireKind("vendor"), async (c) => {
       mobileVerified: !!vendor.mobile_verified_at,
       contractSigned: !!acceptance, contractVersion: CONTRACT_VERSION, publishGate: gate,
       commissionRateBps: vendor.commission_rate_bps ?? null,
+      agreedDiscountBps: vendor.agreed_discount_bps ?? null,
       feeAgreementAccepted: (await vendorFeeReady(c.env.DB, s.vendorId!)).accepted,
       contractAcceptance: acceptance, description: vendor.description ?? undefined,
       panOrRegistration: vendor.pan_or_registration ?? undefined,
@@ -2320,7 +2333,7 @@ const offerCreate = z.object({
   dealType: z.enum(["last_minute","coupon","discount","flash_sale","bundle"]).optional(),
   description: z.string().trim().max(2000).optional(),
   normalPricePaisa: z.number().int().positive(),
-  dealPricePaisa: z.number().int().positive(),
+  dealPricePaisa: z.number().int().positive().optional(),
   quantityTotal: z.number().int().positive().max(100000),
   paymentMode: z.enum(["pay_at_venue", "token", "full_prepay"]).default("pay_at_venue"),
   feeModel: z.enum(["legacy", "booking_fee"]).optional(),
@@ -2369,14 +2382,23 @@ async function syncDealCategories(db: any, dealId: string, slugs: string[]) {
 app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
   const input = await body(c, offerCreate);
   if (isResponse(input)) return input;
-  if (input.dealPricePaisa >= input.normalPricePaisa)
-    return c.json({ error: "validation", message: "Deal price must be below normal price" }, 422);
   const s = c.get("session")!;
-  if (input.feeModel === "booking_fee") {
-    const ready = await vendorFeeReady(c.env.DB, s.vendorId!);
-    if (!ready.accepted || ready.commissionRateBps == null)
-      return c.json({ error: "fee_agreement_required", message: "Accept the current booking-fee rate in Sales before publishing a booking-fee deal" }, 409);
+  const feeReady = await vendorFeeReady(c.env.DB, s.vendorId!);
+  const autoSplit = feeReady.accepted;
+  if (input.feeModel === "booking_fee" && !autoSplit)
+    return c.json({ error: "fee_agreement_required", message: "Accept the current booking-fee rate in Sales before publishing a booking-fee deal" }, 409);
+  let dealPricePaisa = input.dealPricePaisa ?? 0;
+  let split: Awaited<ReturnType<typeof applyVendorFeeSplit>> = null;
+  if (autoSplit) {
+    try { split = await applyVendorFeeSplit(c.env.DB, s.vendorId!, input.normalPricePaisa); }
+    catch (e) { return c.json({ error: "validation", message: e instanceof Error ? e.message : "Could not apply the booking-fee split" }, 422); }
+    if (!split) return c.json({ error: "fee_agreement_required", message: "Accept the current booking-fee rate in Sales before publishing a booking-fee deal" }, 409);
+    dealPricePaisa = split.dealPricePaisa;
+  } else if (!input.dealPricePaisa) {
+    return c.json({ error: "validation", message: "Deal price is required" }, 422);
   }
+  if (dealPricePaisa >= input.normalPricePaisa)
+    return c.json({ error: "validation", message: "Deal price must be below normal price" }, 422);
   const gate = await publishGate(c.env.DB, s.vendorId!);
   const category = input.categorySlug
     ? await first<any>(c.env.DB, "SELECT id FROM categories WHERE slug = ?", input.categorySlug) : null;
@@ -2392,7 +2414,7 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
        bookable, accept_required, video_key, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, s.vendorId, category?.id ?? null, input.title, input.description ?? null, status, pausedReason,
-    input.normalPricePaisa, input.dealPricePaisa, input.quantityTotal, input.paymentMode,
+    input.normalPricePaisa, dealPricePaisa, input.quantityTotal, split ? "pay_at_venue" : input.paymentMode,
     input.tokenAmountPaisa ?? null, input.termsInclusions, input.redemptionMethod,
     input.expiresAt ?? null, input.photoUrls ? storedPhotos(input.photoUrls) : storedPhoto(input.photoUrl), input.deliveryMode ?? "visit",
     JSON.stringify({ areas: input.deliveryAreas ?? null, prepMinutes: input.deliveryPrepMinutes ?? null, freeThresholdPaisa: input.freeDeliveryThresholdPaisa ?? null }),
@@ -2403,10 +2425,10 @@ app.post("/api/v1/vendor/offers", requireKind("vendor"), async (c) => {
     input.categorySlugs?.length ? input.categorySlugs : input.categorySlug ? [input.categorySlug] : []);
   if (primaryCat) await run(c.env.DB, "UPDATE deals SET category_id=? WHERE id=?", primaryCat, id);
   if (input.dealType) await run(c.env.DB, "UPDATE deals SET deal_type=? WHERE id=?", input.dealType, id);
-  const feeReady = await vendorFeeReady(c.env.DB, s.vendorId!);
-  if (input.feeModel === "booking_fee" && feeReady.commissionRateBps != null)
-    await run(c.env.DB, "UPDATE deals SET fee_model='booking_fee', commission_rate_bps=?, payment_mode='pay_at_venue' WHERE id=?",
-      feeReady.commissionRateBps, id);
+  if (split)
+    await run(c.env.DB,
+      "UPDATE deals SET fee_model='booking_fee', commission_rate_bps=?, agreed_discount_bps=?, fee_override=0, payment_mode='pay_at_venue', deal_price_paisa=? WHERE id=?",
+      split.commissionRateBps, split.agreedDiscountBps, split.dealPricePaisa, id);
   await activity(c.env.DB, "vendor", s.vendorId!, status === "live" ? "deal_published" : "deal_created",
     "deal", id, input.title);
   const created = await first<any>(c.env.DB, `${DEAL_SELECT} WHERE d.id=?`, id);
@@ -2431,6 +2453,12 @@ async function duplicateOffer(c: any, source: any, targetVendorId: string, title
   if (!target) return null;
   const id = newId("deal"), now = nowIso();
   const expires = source.expires_at && Date.parse(source.expires_at) > Date.now() ? source.expires_at : null;
+  let split: Awaited<ReturnType<typeof applyVendorFeeSplit>> = null;
+  try { split = await applyVendorFeeSplit(c.env.DB, targetVendorId, source.normal_price_paisa); }
+  catch { split = null; }
+  const dealPrice = split?.dealPricePaisa ?? source.deal_price_paisa;
+  const paymentMode = split ? "pay_at_venue" : source.payment_mode;
+  const commissionBps = split?.commissionRateBps ?? source.commission_rate_bps;
   await run(c.env.DB, `INSERT INTO deals (id,vendor_id,category_id,title,description,deal_type,status,paused_reason,
     normal_price_paisa,deal_price_paisa,member_price_paisa,peak_price_paisa,off_peak_price_paisa,quantity_total,quantity_claimed,
     payment_mode,token_amount_paisa,commission_rate_bps,terms_inclusions,redemption_method,cancellation_policy,photo_keys_json,video_key,
@@ -2438,11 +2466,15 @@ async function duplicateOffer(c: any, source: any, targetVendorId: string, title
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id,targetVendorId,source.category_id,title ?? `${source.title} (copy)`.slice(0,160),source.description,source.deal_type ?? "discount",
     "paused","Duplicated draft — review details, price proof and dates, then publish",
-    source.normal_price_paisa,source.deal_price_paisa,source.member_price_paisa,source.peak_price_paisa,source.off_peak_price_paisa,
-    source.quantity_total,0,source.payment_mode,source.token_amount_paisa,source.commission_rate_bps,source.terms_inclusions,
+    source.normal_price_paisa,dealPrice,source.member_price_paisa,source.peak_price_paisa,source.off_peak_price_paisa,
+    source.quantity_total,0,paymentMode,source.token_amount_paisa,commissionBps,source.terms_inclusions,
     source.redemption_method,source.cancellation_policy,source.photo_keys_json,source.video_key,
     targetVendorId===source.vendor_id ? source.branch_ids_json : null,source.delivery_mode,source.delivery_json,
     source.bookable,source.accept_required,source.plus_early_access_minutes,source.plus_member_only,null,expires,now,now);
+  if (split)
+    await run(c.env.DB,
+      "UPDATE deals SET fee_model='booking_fee', agreed_discount_bps=?, fee_override=0, commission_rate_bps=?, deal_price_paisa=?, payment_mode='pay_at_venue' WHERE id=?",
+      split.agreedDiscountBps, split.commissionRateBps, split.dealPricePaisa, id);
   const cats = await all<any>(c.env.DB,"SELECT category_id,is_primary FROM deal_categories WHERE deal_id=?",source.id).catch(()=>[]);
   for (const cat of cats) await run(c.env.DB,
     "INSERT OR IGNORE INTO deal_categories (deal_id,category_id,is_primary,created_at) VALUES (?,?,?,?)",
@@ -3004,7 +3036,10 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
   const deal = await first<any>(c.env.DB, "SELECT * FROM deals WHERE id=? AND vendor_id=? AND deleted_at IS NULL", c.req.param("id"), s.vendorId);
   if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
   const normal = input.normalPricePaisa ?? deal.normal_price_paisa;
-  const dealPrice = input.dealPricePaisa ?? deal.deal_price_paisa;
+  let dealPrice = input.dealPricePaisa ?? deal.deal_price_paisa;
+  if (deal.fee_model === "booking_fee" && deal.agreed_discount_bps != null) {
+    dealPrice = venuePriceFromNormalPaisa(normal, deal.agreed_discount_bps);
+  }
   if (dealPrice >= normal) return c.json({ error: "validation", message: "Deal price must be below normal price" }, 422);
   const gate = await publishGate(c.env.DB, s.vendorId!);
   let status = input.status ?? (input.publish ? "live" : deal.status);
@@ -3023,7 +3058,8 @@ app.patch("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
     member_price_paisa=?, plus_member_only=?, plus_early_access_minutes=?, peak_price_paisa=?, off_peak_price_paisa=?,
     bookable=?, accept_required=?, video_key=?, updated_at=? WHERE id=?`,
     input.title ?? deal.title, input.description ?? deal.description, category?.id ?? null, status, pausedReason,
-    normal, dealPrice, input.quantityTotal ?? deal.quantity_total, input.paymentMode ?? deal.payment_mode,
+    normal, dealPrice, input.quantityTotal ?? deal.quantity_total,
+    deal.fee_model === "booking_fee" ? "pay_at_venue" : (input.paymentMode ?? deal.payment_mode),
     input.tokenAmountPaisa === undefined ? deal.token_amount_paisa : input.tokenAmountPaisa, input.termsInclusions ?? deal.terms_inclusions,
     input.redemptionMethod ?? deal.redemption_method, input.expiresAt === undefined ? deal.expires_at : input.expiresAt,
     newPhotoJson,
@@ -6207,6 +6243,7 @@ app.get("/api/v1/nexus/crm/vendors/:id", requireKind("nexus"), async (c) => {
       email: vendor.email, mobile: vendor.mobile, category: vendor.category, status: vendor.status, createdAt: vendor.created_at },
     contract, setup, nextAction: partnerNextAction(vendor, contract, setup),
     commissionRateBps: vendor.commission_rate_bps ?? null,
+    agreedDiscountBps: vendor.agreed_discount_bps ?? null,
     feeAgreement: await latestFeeAgreementSafe(c.env.DB, id),
     crm: crm ? { stage: crm.stage, assignee: crm.assignee, followUpAt: crm.follow_up_at } : { stage: "lead" },
     notes: notes.map((n: any) => ({ id: n.id, author: n.author, body: n.body, createdAt: n.created_at })),
@@ -9086,7 +9123,9 @@ app.get("/api/v1/vendor/invoices/:id/pdf", requireKind("vendor"), async (c) => {
 async function latestFeeAgreementSafe(db: D1Database, vendorId: string) {
   const ready = await vendorFeeReady(db, vendorId);
   return ready.agreement
-    ? { commissionRateBps: ready.agreement.commission_rate_bps, signerName: ready.agreement.signer_name,
+    ? { commissionRateBps: ready.agreement.commission_rate_bps,
+        agreedDiscountBps: ready.agreement.agreed_discount_bps ?? null,
+        signerName: ready.agreement.signer_name,
         acceptedAt: ready.agreement.accepted_at, current: ready.accepted }
     : null;
 }

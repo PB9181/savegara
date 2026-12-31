@@ -75,6 +75,7 @@ CREATE TABLE vendors (
   approved_by     TEXT,
   approved_at     TEXT,
   commission_rate_bps INTEGER,            -- basis points, NULL = category default
+  agreed_discount_bps INTEGER,            -- vendor agreed customer discount, basis points of normal price
   payout_method   TEXT,                   -- bank / esewa / khalti / fonepay
   payout_details_encrypted TEXT,          -- AES-GCM ciphertext (PAYOUT_ENCRYPTION_KEY), masked in API
   payout_account_name TEXT,
@@ -202,6 +203,8 @@ CREATE TABLE deals (
                   CHECK (payment_mode IN ('pay_at_venue','token','full_prepay')),
   token_amount_paisa INTEGER,
   commission_rate_bps INTEGER,
+  agreed_discount_bps INTEGER,            -- agreed customer discount locked on this deal
+  fee_override    INTEGER NOT NULL DEFAULT 0, -- 1 = Nexus overrode this deal's split
   fee_model       TEXT NOT NULL DEFAULT 'legacy', -- legacy | booking_fee
   terms_inclusions TEXT,                  -- go-live checklist required
   redemption_method TEXT,                 -- go-live checklist required
@@ -1016,10 +1019,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_vendors_email_canonical
 
 -- Booking fee (026): customer pays SaveGara only the locked fee.
 -- Existing claims stay fee_status 'none' and keep the old redeem path.
+-- Commission split (027): agreed_discount_bps is the vendor's agreed
+-- customer discount. SaveGara commission is a slice of that discount.
 CREATE TABLE IF NOT EXISTS vendor_fee_agreements (
   id TEXT PRIMARY KEY,
   vendor_id TEXT NOT NULL REFERENCES vendors(id),
   commission_rate_bps INTEGER NOT NULL,
+  agreed_discount_bps INTEGER,
   signer_name TEXT NOT NULL,
   accepted_at TEXT NOT NULL
 );

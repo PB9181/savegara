@@ -46,26 +46,33 @@ export function VendorManage({ vendorId, onClose, onChanged }:
     {detail && <div className="pt-form pt-manage">
         <h3>{detail.vendor.businessName} — stage: {detail.crm.stage}</h3>
         <p className="pt-muted">Claims {detail.claims.total} · redeemed {detail.claims.redeemed ?? 0} · commission {npr(detail.claims.commission)} · payable {npr(detail.claims.payable)}</p>
-        <form className="pt-form" onSubmit={async (e) => {
+        <form className="pt-form" key={`${detail.agreedDiscountBps}-${detail.commissionRateBps}`} onSubmit={async (e) => {
           e.preventDefault();
           const form = e.currentTarget;
           const percent = Number((form.elements.namedItem("commissionPercent") as HTMLInputElement).value);
+          const agreed = Number((form.elements.namedItem("agreedDiscountPercent") as HTMLInputElement).value);
           const reason = (form.elements.namedItem("commissionReason") as HTMLInputElement).value;
           try {
-            const r: any = await patch(`/nexus/vendors/${detail.vendor.id}/commission`, { commissionPercent: percent, reason });
-            setMsg(`Booking fee set to ${r.commissionRateBps / 100}%. Vendor must accept it before new booking-fee deals.`);
+            const r: any = await patch(`/nexus/vendors/${detail.vendor.id}/commission`, {
+              commissionPercent: percent, agreedDiscountPercent: agreed, reason,
+            });
+            setMsg(`Agreed discount ${r.agreedDiscountBps / 100}%, SaveGara commission ${r.commissionRateBps / 100}%, customer keeps ${r.customerDiscountBps / 100}%. Vendor must accept this pair before new booking-fee deals.`);
             open(detail.vendor.id); onChanged?.();
           } catch (err: any) { setMsg(err.message); }
         }}>
-          <h3>Booking-fee rate</h3>
-          <p className="pt-muted">Current rate: {detail.commissionRateBps == null ? "not set" : `${detail.commissionRateBps / 100}%`}.
-            {detail.feeAgreement?.current ? ` Accepted by ${detail.feeAgreement.signerName}.` : " Vendor has not accepted the current rate."}
-            The customer pays this percent of the deal price to SaveGara. The vendor collects the deal price at the venue.</p>
+          <h3>Booking-fee split</h3>
+          <p className="pt-muted">Agreed discount: {detail.agreedDiscountBps == null ? "not set" : `${detail.agreedDiscountBps / 100}%`}.
+            SaveGara commission: {detail.commissionRateBps == null ? "not set" : `${detail.commissionRateBps / 100}%`}.
+            {detail.agreedDiscountBps != null && detail.commissionRateBps != null
+              ? ` Customer keeps ${Math.max(0, detail.agreedDiscountBps - detail.commissionRateBps) / 100}%.` : ""}
+            {detail.feeAgreement?.current ? ` Accepted by ${detail.feeAgreement.signerName}.` : " Vendor has not accepted the current pair."}
+            The commission is a slice of the agreed discount, not an extra charge. The customer pays SaveGara the fee and pays the venue price to the vendor. Commission cannot be greater than the agreed discount.</p>
           <div className="pt-row">
-            <label>Commission %<input name="commissionPercent" type="number" min="0" max="50" step="0.5" defaultValue={detail.commissionRateBps == null ? 5 : detail.commissionRateBps / 100} /></label>
-            <label>Reason<input name="commissionReason" required minLength={3} placeholder="Agreed rate for this vendor" /></label>
+            <label>Agreed customer discount %<input name="agreedDiscountPercent" type="number" min="0.5" max="99.5" step="0.5" defaultValue={detail.agreedDiscountBps == null ? 25 : detail.agreedDiscountBps / 100} /></label>
+            <label>SaveGara commission %<input name="commissionPercent" type="number" min="0" max="50" step="0.5" defaultValue={detail.commissionRateBps == null ? 10 : detail.commissionRateBps / 100} /></label>
+            <label>Reason<input name="commissionReason" required minLength={3} placeholder="Agreed split for this vendor" /></label>
           </div>
-          <button className="pt-btn">Save booking-fee rate</button>
+          <button className="pt-btn">Save booking-fee split</button>
         </form>
         <section className="pt-contract-park">
           <div className="pt-flex"><h3>🤝 Business Partner contract</h3>
