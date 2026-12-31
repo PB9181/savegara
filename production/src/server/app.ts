@@ -2522,6 +2522,57 @@ app.post("/api/v1/nexus/offers/:id/duplicate", requireKind("nexus"), async (c) =
   return c.json(result,201);
 });
 
+/** Soft-delete an offer. Claims, receipts, payments and reviews stay on the
+ *  deal row so booking history is never wiped. Offers that already have a
+ *  claim must be paused instead of deleted. */
+async function softDeleteOffer(c: any, deal: any, actorKind: "vendor" | "nexus", actorId: string) {
+  const claims = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) n FROM claims WHERE deal_id=?", deal.id);
+  const receipts = await first<{ n: number }>(c.env.DB,
+    `SELECT COUNT(*) n FROM booking_receipts r JOIN claims cl ON cl.id=r.claim_id WHERE cl.deal_id=?`, deal.id)
+    .catch(() => ({ n: 0 }));
+  const payments = await first<{ n: number }>(c.env.DB,
+    `SELECT COUNT(*) n FROM payments p JOIN claims cl ON cl.id=p.claim_id WHERE cl.deal_id=?`, deal.id)
+    .catch(() => ({ n: 0 }));
+  const claimCount = Number(claims?.n ?? 0);
+  if (claimCount > 0 || Number(receipts?.n ?? 0) > 0 || Number(payments?.n ?? 0) > 0) {
+    return c.json({
+      error: "conflict",
+      message: `This offer has ${claimCount || "existing"} claim${claimCount === 1 ? "" : "s"}. Pause it instead so booking history, receipts, and paid fees stay intact.`,
+      claimCount,
+    }, 409);
+  }
+  const now = nowIso();
+  await run(c.env.DB,
+    `UPDATE deals SET deleted_at=?, status='ended', paused_reason=?, updated_at=?
+     WHERE id=? AND deleted_at IS NULL`,
+    now, "Deleted — hidden from customers and offer lists", now, deal.id);
+  await activity(c.env.DB, actorKind, actorId, "deal_updated", "deal", deal.id, `Deleted ${deal.title}`);
+  return c.json({ ok: true, deleted: true, id: deal.id, title: deal.title });
+}
+
+app.delete("/api/v1/vendor/offers/:id", requireKind("vendor"), async (c) => {
+  const s = c.get("session")!;
+  const deal = await first<any>(c.env.DB,
+    "SELECT * FROM deals WHERE id=? AND vendor_id=? AND deleted_at IS NULL",
+    c.req.param("id"), s.vendorId);
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  return softDeleteOffer(c, deal, "vendor", s.vendorId!);
+});
+
+app.delete("/api/v1/nexus/offers/:id", requireKind("nexus"), async (c) => {
+  const deal = await first<any>(c.env.DB,
+    "SELECT * FROM deals WHERE id=? AND deleted_at IS NULL", c.req.param("id"));
+  if (!deal) return c.json({ error: "not_found", message: "Offer not found" }, 404);
+  const result = await softDeleteOffer(c, deal, "nexus", c.get("session")!.nexusUserId!);
+  if (result.status === 200) {
+    await audit(c.env.DB, c.get("session")!.nexusUserId!, "offer_deleted", "deal", deal.id,
+      deal.vendor_id, `Deleted ${deal.title}`, { previousStatus: deal.status }, true);
+    await notify(c.env.DB, "vendor", deal.vendor_id, "offer_deleted", "Offer deleted",
+      `${deal.title} was removed from SaveGara. Booking history was not changed.`, "deal", deal.id);
+  }
+  return result;
+});
+
 app.get("/api/v1/vendor/orders", requireKind("vendor"), async (c) => {
   // Bookings (not just today): server-side date + offering/package + stage
   // + search filters with paging, so hundreds/day stay fast. Booking date =
@@ -6104,7 +6155,7 @@ app.get("/api/v1/saved", requireKind("customer"), async (c) => {
      LEFT JOIN categories cat ON cat.id=d.category_id
      LEFT JOIN vendor_branches b ON b.id = (SELECT bb.id FROM vendor_branches bb WHERE bb.vendor_id=d.vendor_id
        ORDER BY (bb.lat IS NOT NULL AND bb.lng IS NOT NULL) DESC, bb.is_primary DESC, bb.created_at ASC LIMIT 1)
-     WHERE sd.user_id=? ORDER BY sd.created_at DESC`, c.get("session")!.userId);
+     WHERE sd.user_id=? AND d.deleted_at IS NULL ORDER BY sd.created_at DESC`, c.get("session")!.userId);
   const saved = rows.map((r) => ({ ...mapDeal(r), targetPricePaisa: r.target_price_paisa,
     priceWatchHit: r.target_price_paisa != null && r.deal_price_paisa <= r.target_price_paisa }));
   if (!paged) return c.json({ saved, total: saved.length });

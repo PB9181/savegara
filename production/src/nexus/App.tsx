@@ -1156,6 +1156,13 @@ function NexusOffers() {
               setMsg(`Paused copy created for ${r.targetVendorName} ✓`); reload();
             } catch(e:any){ setMsg(e.message); }
           }}>⧉ Duplicate</button>
+          <button className="pt-btn-ghost" onClick={async()=>{
+            if (!window.confirm(`Delete “${o.title}”? Offers with claims cannot be deleted — pause those instead so booking history, receipts, and paid fees stay.`)) return;
+            try {
+              await api(`/nexus/offers/${o.id}`, { method: "DELETE" });
+              setMsg(`Deleted ${o.title} ✓`); reload();
+            } catch(e:any){ setMsg(e.message); }
+          }}>Delete offer</button>
         </div>
         <form className="pt-form pt-row" onSubmit={async (e) => {
           e.preventDefault();

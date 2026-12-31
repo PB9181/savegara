@@ -831,6 +831,13 @@ function Offers({ me }: { me: VendorMe }) {
               : o.status === "paused"
               ? <button className="pt-btn-ghost" onClick={async () => { await patch(`/vendor/offers/${o.id}`, { status: "live", publish: true }); offers.reload(); }}>Resume / go live</button>
               : null}
+            <button className="pt-btn-ghost" onClick={async () => {
+              if (!window.confirm(`Delete “${o.title}”? This hides the offer. Offers with claims cannot be deleted — pause those instead so booking history stays.`)) return;
+              try {
+                await api(`/vendor/offers/${o.id}`, { method: "DELETE" });
+                setMsg("Offer deleted ✓"); setError(""); offers.reload();
+              } catch (e: any) { setError(e.message); }
+            }}>Delete offer</button>
           </div>
           <div className="pt-offer-tools">
             <PriceProof offer={o} reload={offers.reload} />
