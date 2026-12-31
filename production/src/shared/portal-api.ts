@@ -27,7 +27,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, "API not reachable yet — deploy the Workers API or run it locally. No data is invented here.");
   }
   const data = (await res.json().catch(() => ({}))) as any;
-  if (!res.ok) throw new ApiError(res.status, data.message ?? data.error ?? `API ${res.status}`);
+  if (!res.ok) {
+    const issue = Array.isArray(data.issues) && data.issues[0]
+      ? ` (${data.issues[0].path}: ${data.issues[0].message})` : "";
+    throw new ApiError(res.status, `${data.message ?? data.error ?? `API ${res.status}`}${issue}`);
+  }
   return data as T;
 }
 export const post = <T,>(path: string, body: unknown) => api<T>(path, { method: "POST", body: JSON.stringify(body) });

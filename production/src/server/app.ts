@@ -2337,10 +2337,10 @@ const offerCreate = z.object({
   quantityTotal: z.number().int().positive().max(100000),
   paymentMode: z.enum(["pay_at_venue", "token", "full_prepay"]).default("pay_at_venue"),
   feeModel: z.enum(["legacy", "booking_fee"]).optional(),
-  tokenAmountPaisa: z.number().int().positive().optional(),
+  tokenAmountPaisa: z.number().int().positive().nullable().optional(),
   termsInclusions: z.string().trim().min(3).max(2000),
   redemptionMethod: z.string().trim().min(3).max(1000),
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
   photoUrl: z.string().trim().max(2048).refine(
     (u) => u === "" || u.startsWith("https://") || /^\/media\/offers\/[A-Za-z0-9_\-./]+$/.test(u),
     "Photo URL must start with https://").optional(),
@@ -2349,11 +2349,11 @@ const offerCreate = z.object({
   deliveryAreas: z.string().trim().max(300).optional(),
   deliveryPrepMinutes: z.number().int().min(0).max(1440).optional(),
   freeDeliveryThresholdPaisa: z.number().int().min(0).optional(),
-  memberPricePaisa: z.number().int().positive().optional(),
+  memberPricePaisa: z.number().int().positive().nullable().optional(),
   plusMemberOnly: z.boolean().optional(),
   plusEarlyAccessMinutes: z.number().int().min(0).max(10080).optional(),
-  peakPricePaisa: z.number().int().positive().optional(),
-  offPeakPricePaisa: z.number().int().positive().optional(),
+  peakPricePaisa: z.number().int().positive().nullable().optional(),
+  offPeakPricePaisa: z.number().int().positive().nullable().optional(),
   bookable: z.boolean().optional(),
   acceptRequired: z.boolean().optional(),
   photoUrls: z.array(z.string().trim().max(2048).refine(
@@ -2366,7 +2366,7 @@ const offerCreate = z.object({
 
 
 async function syncDealCategories(db: any, dealId: string, slugs: string[]) {
-  const clean = [...new Set(slugs.map((x) => x.trim()).filter(Boolean))].slice(0, 6);
+  const clean = [...new Set(slugs.map((x) => x.trim().toLowerCase()).filter(Boolean))].slice(0, 6);
   if (!clean.length) return null;
   const rows = await all<any>(db,
     `SELECT id, slug FROM categories WHERE slug IN (${clean.map(() => "?").join(",")})
