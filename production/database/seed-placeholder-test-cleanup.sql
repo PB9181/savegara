@@ -24,6 +24,8 @@ DELETE FROM support_tickets
      OR claim_id IN (SELECT id FROM claims WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\');
 DELETE FROM reviews WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\'
    OR deal_id LIKE 'test\_deal\_%' ESCAPE '\';
+DELETE FROM booking_receipts WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\'
+   OR claim_id IN (SELECT id FROM claims WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\');
 DELETE FROM payments WHERE claim_id IN
   (SELECT id FROM claims WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\');
 DELETE FROM payout_ledger WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\'
@@ -74,6 +76,7 @@ DELETE FROM deals WHERE id LIKE 'test\_deal\_%' ESCAPE '\'
    OR vendor_id LIKE 'test\_vendor\_%' ESCAPE '\';
 
 -- Vendor shell last (branches -> staff -> vendor).
+DELETE FROM vendor_fee_agreements WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\';
 DELETE FROM vendor_branches WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\';
 DELETE FROM vendor_staff WHERE vendor_id LIKE 'test\_vendor\_%' ESCAPE '\';
 DELETE FROM vendors WHERE id LIKE 'test\_vendor\_%' ESCAPE '\';

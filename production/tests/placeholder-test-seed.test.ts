@@ -8,6 +8,7 @@ import app from "../src/server/app";
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 function seeded() {
   const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
   db.exec(read("database/schema.sql"));
   db.exec(read("database/seed-demo.sql"));
   db.exec(read("database/seed-placeholder-test.sql"));
@@ -83,7 +84,11 @@ describe("placeholder test seed: 1 vendor per category, 2 deals each", () => {
     db.exec(`INSERT INTO claims (id,deal_id,vendor_id,user_id,status,claim_code,payment_mode,created_at,updated_at)
       VALUES ('claim_test_x','test_deal_food_1','test_vendor_food','demo_customer','issued','SG-TEST','pay_at_venue',datetime('now'),datetime('now'));
       INSERT INTO saved_deals (user_id,deal_id,created_at)
-      VALUES ('demo_customer','test_deal_food_1',datetime('now'));`);
+      VALUES ('demo_customer','test_deal_food_1',datetime('now'));
+      INSERT INTO booking_receipts (id, receipt_number, claim_id, user_id, vendor_id, amount_paisa, vat_paisa, title, issued_at)
+      VALUES ('rcpt_test_x','SG-R-TEST','claim_test_x','demo_customer','test_vendor_food',10000,0,'Booking fee receipt',datetime('now'));
+      INSERT INTO vendor_fee_agreements (id, vendor_id, commission_rate_bps, agreed_discount_bps, signer_name, accepted_at)
+      VALUES ('fee_test_x','test_vendor_spa',1000,2500,'Test',datetime('now'));`);
     db.exec(read("database/seed-placeholder-test-cleanup.sql"));
     db.exec(read("database/seed-placeholder-test-cleanup.sql")); // safe twice
     expect(one(db, "SELECT COUNT(*) n FROM vendors WHERE id LIKE 'test_vendor_%'")).toBe(0);
