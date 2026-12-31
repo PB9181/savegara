@@ -383,17 +383,15 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
 - Customer receipts: `GET /receipts` and `GET /receipts/:receiptNumber`
   (signed-in customer only; every issued booking-fee receipt, newest first).
 - Booking-fee split: `PATCH /nexus/vendors/:id/commission`
-  `{commissionPercent, agreedDiscountPercent, reason}` sets the vendor pair
-  and requires re-acceptance. `PATCH /nexus/offers/:id/fee-split` overrides
-  one deal. Commission cannot exceed the agreed discount. Run
-  `database/migrations/027-commission-split.sql` once on live D1 before the
-  matching Worker deploy. Do not run `026-booking-fee.sql` again.
-- Flat commission: `POST /nexus/vendors/commission-flat` `{reason}`
-  (`vendors.manage`) sets every non-deleted vendor to 10% commission. Keep
-  the current agreed discount when it is above 10%. If the agreed discount
-  is missing or not above 10%, set it to 25%. Changing a pair requires the
-  vendor to accept it again. Returns `updated`, `unchanged`, `skipped`,
-  and `discountRule`.
+  `{commissionPercent, agreedDiscountPercent, reason}` sets that vendor’s
+  agreed discount and SaveGara commission, and requires re-acceptance.
+  `PATCH /nexus/offers/:id/fee-split` overrides one deal. A deal override
+  can differ from the vendor default. Commission cannot exceed the agreed
+  discount. Commission is 0 to 50 percent; agreed discount is 0.5 to 99.5
+  percent. Admin sets rates per vendor and per deal. 10% is not a required
+  standard. Run `database/migrations/027-commission-split.sql` once on live
+  D1 before the matching Worker deploy. Do not run `026-booking-fee.sql`
+  again.
 - Legacy cleanup: `POST /nexus/offers/retire-legacy` `{reason?}`
   (`vendors.manage`) soft-deletes unclaimed `legacy` deals (`deleted_at`,
   status `ended`) and pauses legacy deals that have a claim, booking

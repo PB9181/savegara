@@ -663,18 +663,8 @@ function Vendors({ focus }: { focus?: { id?: string; contract?: string } }) {
       {!!data?.counts?.contractNeedsAck &&
         <span className="pt-badge warn">{data.counts.contractNeedsAck} contract(s) to acknowledge</span>}</div>
     <p className="pt-muted">Signed copy and full history: Manage.</p>
+    <p className="pt-muted">Each vendor’s commission is set in Manage. Deals can use a different commission with Save deal override.</p>
     <div className="pt-flex">
-      <button className="pt-btn" onClick={async () => {
-        const reason = window.prompt("Reason for applying 10% commission to every vendor:", "Flat 10% SaveGara commission");
-        if (reason == null) return;
-        if (reason.trim().length < 3) { setMsg("Enter a reason of at least 3 characters."); return; }
-        if (!window.confirm("Apply 10% SaveGara commission to every vendor? Agreed discounts above 10% stay. Missing discounts or discounts of 10% or less become 25%. Vendors must accept the new pair before new booking-fee deals.")) return;
-        try {
-          const r: any = await post("/nexus/vendors/commission-flat", { reason: reason.trim() });
-          setMsg(`Updated ${r.updated}, unchanged ${r.unchanged}, skipped ${r.skipped}. ${r.discountRule}`);
-          reload();
-        } catch (e: any) { setMsg(e.message); }
-      }}>Apply 10% commission to all vendors</button>
       <button className="pt-btn-ghost" onClick={async () => {
         if (!window.confirm("Retire legacy deals? Unclaimed legacy deals will be deleted. Legacy deals with claims, receipts, or payments will be paused. Booking-fee deals stay as they are. Claims, receipts, and payments are not wiped.")) return;
         try {

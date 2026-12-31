@@ -4,9 +4,6 @@ import { join } from "node:path";
 // @ts-ignore node:sqlite is available in Node 22.5+/24
 import { DatabaseSync } from "node:sqlite";
 import app from "../src/server/app";
-import {
-  FALLBACK_AGREED_DISCOUNT_BPS, FLAT_COMMISSION_BPS, nextAgreedDiscountBps,
-} from "../src/server/booking-fee";
 
 function makeD1() {
   const db = new DatabaseSync(":memory:");
@@ -55,80 +52,65 @@ async function vendorLogin(db: any) {
 }
 
 describe("platform ops", () => {
-  it("keeps agreed discount above 10% and falls back to 25% otherwise", () => {
-    expect(FLAT_COMMISSION_BPS).toBe(1000);
-    expect(FALLBACK_AGREED_DISCOUNT_BPS).toBe(2500);
-    expect(nextAgreedDiscountBps(3000)).toBe(3000);
-    expect(nextAgreedDiscountBps(1001)).toBe(1001);
-    expect(nextAgreedDiscountBps(1000)).toBe(2500);
-    expect(nextAgreedDiscountBps(800)).toBe(2500);
-    expect(nextAgreedDiscountBps(null)).toBe(2500);
-    expect(nextAgreedDiscountBps(undefined)).toBe(2500);
-  });
-
-  it("applies flat 10% commission to every non-deleted vendor", async () => {
+  it("lets two vendors keep different commissions and one deal override its vendor commission", async () => {
     const db = makeD1();
     db.raw.prepare(`INSERT INTO vendors (id, vendor_number, business_name, slug, owner_name, email, email_canonical, mobile, category, status, commission_rate_bps, agreed_discount_bps, created_at, updated_at)
-      VALUES ('keep_vendor', 2, 'Keep Discount Spa', 'keep-discount-spa', 'Owner', 'keep@test.local', 'keep@test.local', '9822222222', 'spa', 'active', 500, 3000, '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`).run();
-    db.raw.prepare(`INSERT INTO vendors (id, vendor_number, business_name, slug, owner_name, email, email_canonical, mobile, category, status, commission_rate_bps, agreed_discount_bps, created_at, updated_at)
-      VALUES ('low_vendor', 3, 'Low Discount Spa', 'low-discount-spa', 'Owner', 'low@test.local', 'low@test.local', '9833333333', 'spa', 'active', 500, 800, '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`).run();
-    db.raw.prepare(`INSERT INTO vendors (id, vendor_number, business_name, slug, owner_name, email, email_canonical, mobile, category, status, commission_rate_bps, agreed_discount_bps, created_at, updated_at, deleted_at)
-      VALUES ('gone_vendor', 4, 'Gone Spa', 'gone-spa', 'Owner', 'gone@test.local', 'gone@test.local', '9844444444', 'spa', 'active', 500, 3000, '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-30T00:00:00Z')`).run();
+      VALUES ('other_vendor', 2, 'Other Spa', 'other-spa', 'Owner', 'other@test.local', 'other@test.local', '9822222222', 'spa', 'active', 800, 2000, '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`).run();
 
     const nexus = await nexusLogin(db);
-    const missing = await req(db, "/api/v1/nexus/vendors/commission-flat", {
-      method: "POST", token: nexus.json.token, body: {},
+    const gone = await req(db, "/api/v1/nexus/vendors/commission-flat", {
+      method: "POST", token: nexus.json.token, body: { reason: "Flat route should be gone" },
     });
-    expect(missing.status).toBe(422);
+    expect(gone.status).toBe(404);
 
-    const applied = await req(db, "/api/v1/nexus/vendors/commission-flat", {
-      method: "POST", token: nexus.json.token, body: { reason: "Flat 10% for every vendor" },
+    const demoRate = await req(db, "/api/v1/nexus/vendors/demo_vendor/commission", {
+      method: "PATCH", token: nexus.json.token,
+      body: { agreedDiscountPercent: 25, commissionPercent: 12, reason: "Demo vendor commission 12%" },
     });
-    expect(applied.status).toBe(200);
-    expect(applied.json.updated).toBe(2);
-    expect(applied.json.unchanged).toBe(1);
-    expect(applied.json.skipped).toBe(1);
-    expect(applied.json.discountRule).toMatch(/above 10%/);
-    expect(applied.json.needsVendorAcceptance).toBe(true);
+    expect(demoRate.status).toBe(200);
+    expect(demoRate.json.commissionRateBps).toBe(1200);
+
+    const otherRate = await req(db, "/api/v1/nexus/vendors/other_vendor/commission", {
+      method: "PATCH", token: nexus.json.token,
+      body: { agreedDiscountPercent: 20, commissionPercent: 6, reason: "Other vendor commission 6%" },
+    });
+    expect(otherRate.status).toBe(200);
+    expect(otherRate.json.commissionRateBps).toBe(600);
 
     const demo = db.raw.prepare("SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id='demo_vendor'").get() as any;
-    expect(demo.commission_rate_bps).toBe(1000);
-    expect(demo.agreed_discount_bps).toBe(2500);
-    const keep = db.raw.prepare("SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id='keep_vendor'").get() as any;
-    expect(keep.commission_rate_bps).toBe(1000);
-    expect(keep.agreed_discount_bps).toBe(3000);
-    const low = db.raw.prepare("SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id='low_vendor'").get() as any;
-    expect(low.commission_rate_bps).toBe(1000);
-    expect(low.agreed_discount_bps).toBe(2500);
-    const gone = db.raw.prepare("SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id='gone_vendor'").get() as any;
-    expect(gone.commission_rate_bps).toBe(500);
-    expect(gone.agreed_discount_bps).toBe(3000);
+    const other = db.raw.prepare("SELECT commission_rate_bps, agreed_discount_bps FROM vendors WHERE id='other_vendor'").get() as any;
+    expect(demo.commission_rate_bps).toBe(1200);
+    expect(other.commission_rate_bps).toBe(600);
+    expect(demo.commission_rate_bps).not.toBe(other.commission_rate_bps);
 
     const vendor = await vendorLogin(db);
-    const me = await req(db, "/api/v1/vendor/me", { token: vendor.json.token });
-    expect(me.json.vendor.feeAgreementAccepted).toBe(true);
+    const accepted = await req(db, "/api/v1/vendor/fee-agreement/accept", {
+      method: "POST", token: vendor.json.token, body: { signerName: "Demo Owner" },
+    });
+    expect(accepted.status).toBe(200);
 
-    db.raw.prepare("UPDATE vendors SET commission_rate_bps=500, agreed_discount_bps=3000 WHERE id='demo_vendor'").run();
-    const changed = await req(db, "/api/v1/nexus/vendors/commission-flat", {
-      method: "POST", token: nexus.json.token, body: { reason: "Reset demo vendor to flat 10%" },
+    const override = await req(db, "/api/v1/nexus/offers/demo_fee_deal/fee-split", {
+      method: "PATCH", token: nexus.json.token,
+      body: { agreedDiscountPercent: 25, commissionPercent: 5, reason: "Deal commission override" },
     });
-    expect(changed.status).toBe(200);
-    expect(changed.json.needsVendorAcceptance).toBe(true);
-    const after = await req(db, "/api/v1/vendor/me", { token: vendor.json.token });
-    expect(after.json.vendor.commissionRateBps).toBe(1000);
-    expect(after.json.vendor.agreedDiscountBps).toBe(3000);
-    expect(after.json.vendor.feeAgreementAccepted).toBe(false);
-    const blocked = await req(db, "/api/v1/vendor/offers", {
-      method: "POST", token: vendor.json.token,
-      body: {
-        title: "Needs re-accept facial", normalPricePaisa: 100000, dealPricePaisa: 90000,
-        quantityTotal: 3, paymentMode: "token", publish: true, feeModel: "booking_fee",
-        termsInclusions: "Facial included", redemptionMethod: "Show code after fee is paid",
-      },
+    expect(override.status).toBe(200);
+    expect(override.json.feeOverride).toBe(true);
+    expect(override.json.commissionRateBps).toBe(500);
+    expect(override.json.commissionRateBps).not.toBe(demo.commission_rate_bps);
+
+    const deal = await req(db, "/api/v1/deals/demo_fee_deal");
+    expect(deal.json.deal.commissionRateBps).toBe(500);
+    expect(deal.json.deal.feeOverride).toBe(true);
+    const vendorAfter = db.raw.prepare("SELECT commission_rate_bps FROM vendors WHERE id='demo_vendor'").get() as any;
+    expect(vendorAfter.commission_rate_bps).toBe(1200);
+
+    const vendorPatch = await req(db, "/api/v1/nexus/vendors/demo_vendor/commission", {
+      method: "PATCH", token: vendor.json.token,
+      body: { agreedDiscountPercent: 25, commissionPercent: 4, reason: "Vendor cannot edit rates" },
     });
-    expect(blocked.status).toBe(409);
-    expect(blocked.json.message).toMatch(/accept/i);
+    expect(vendorPatch.status).toBe(403);
   });
+
 
   it("soft-deletes unclaimed legacy deals and pauses claimed ones", async () => {
     const db = makeD1();
@@ -185,10 +167,17 @@ describe("platform ops", () => {
     expect(card).toContain("at the venue");
     expect(card).toContain("customer discount");
     expect(card).toContain('deal.feeModel === "booking_fee"');
-    expect(read("src/nexus/App.tsx")).toContain("Apply 10% commission to all vendors");
-    expect(read("src/nexus/App.tsx")).toContain("Retire legacy deals");
+    const nexus = read("src/nexus/App.tsx");
+    expect(nexus).not.toContain("Apply 10% commission to all vendors");
+    expect(nexus).not.toContain("commission-flat");
+    expect(nexus).toContain("Each vendor’s commission is set in Manage. Deals can use a different commission with Save deal override.");
+    expect(nexus).toContain("Save deal override");
+    expect(nexus).toContain("Retire legacy deals");
+    expect(read("src/nexus/Extras.tsx")).toContain("Save booking-fee split");
     expect(read("src/vendor/App.tsx")).toContain("Onboarding checklist");
+    expect(read("src/vendor/App.tsx")).toContain("You can see these rates. You cannot edit them.");
   });
+
 
   it("lists confirmed booking-fee receipts on the ledger after payment confirm", async () => {
     const db = makeD1();

@@ -13,10 +13,6 @@ import { all, first, run, notify, activity, newId, nowIso, type Env } from "./li
 import { requireKind } from "./auth";
 import { pdfResponse } from "./pdf";
 
-export const FLAT_COMMISSION_BPS = 1000;
-export const FALLBACK_AGREED_DISCOUNT_BPS = 2500;
-export const FLAT_COMMISSION_DISCOUNT_RULE =
-  "Keep a vendor’s current agreed discount when it is above 10%. If the agreed discount is missing or not above 10%, set it to 25% so the customer still gets a discount. Commission cannot exceed the agreed discount.";
 export const LEGACY_PAUSE_REASON =
   "Paused: legacy deal kept because it has claims, receipts, or payments. Booking history was not changed.";
 
@@ -42,13 +38,6 @@ export function customerDiscountBps(agreedDiscountBps: number, commissionBps: nu
 
 export function percentToBps(percent: number): number {
   return Math.round(percent * 100);
-}
-
-/** Keep agreed discount only when it is above the flat 10% commission. */
-export function nextAgreedDiscountBps(current: number | null | undefined): number {
-  if (typeof current === "number" && Number.isInteger(current) && current > FLAT_COMMISSION_BPS)
-    return current;
-  return FALLBACK_AGREED_DISCOUNT_BPS;
 }
 
 export function feeSplitError(agreedDiscountBps: number | null | undefined, commissionBps: number | null | undefined): string | null {
@@ -680,45 +669,6 @@ export function registerBookingFeeRoutes(app: Hono<{ Bindings: Env; Variables: {
           : receipt.refundStatus === "refunded" ? "Refunded" : "None"],
       ],
       footerNote: receipt.note,
-    });
-  });
-
-  app.post("/api/v1/nexus/vendors/commission-flat", requireKind("nexus"), async (c) => {
-    const parsed = z.object({
-      reason: z.string().trim().min(3).max(300),
-    }).safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success)
-      return c.json({ error: "validation", message: "Enter a reason of at least 3 characters" }, 422);
-    const actor = c.get("session")!.nexusUserId ?? "nexus";
-    const vendors = await all<any>(c.env.DB,
-      "SELECT id, business_name, commission_rate_bps, agreed_discount_bps, deleted_at FROM vendors");
-    let updated = 0, unchanged = 0, skipped = 0;
-    const now = nowIso();
-    for (const vendor of vendors) {
-      if (vendor.deleted_at) { skipped += 1; continue; }
-      const agreedBps = nextAgreedDiscountBps(vendor.agreed_discount_bps);
-      const splitErr = feeSplitError(agreedBps, FLAT_COMMISSION_BPS);
-      if (splitErr) { skipped += 1; continue; }
-      const sameCommission = vendor.commission_rate_bps === FLAT_COMMISSION_BPS;
-      const sameDiscount = vendor.agreed_discount_bps === agreedBps;
-      if (sameCommission && sameDiscount) { unchanged += 1; continue; }
-      await run(c.env.DB, "UPDATE vendors SET commission_rate_bps=?, agreed_discount_bps=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
-        FLAT_COMMISSION_BPS, agreedBps, now, vendor.id);
-      const customerPct = (agreedBps - FLAT_COMMISSION_BPS) / 100;
-      await notify(c.env.DB, "vendor", vendor.id, "commission_changed", "Booking fee split updated",
-        `SaveGara set your agreed customer discount to ${agreedBps / 100}% and commission to ${FLAT_COMMISSION_BPS / 100}%. Customers keep ${customerPct}%. Accept the current pair in Sales before new booking-fee deals go live. Existing claims keep their locked fee.`,
-        "vendor", vendor.id);
-      await activity(c.env.DB, "nexus", actor, "commission_changed", "vendor", vendor.id,
-        `flat 10% · discount ${agreedBps / 100}% — ${parsed.data.reason}`);
-      updated += 1;
-    }
-    return c.json({
-      ok: true,
-      updated, unchanged, skipped,
-      commissionRateBps: FLAT_COMMISSION_BPS,
-      fallbackAgreedDiscountBps: FALLBACK_AGREED_DISCOUNT_BPS,
-      discountRule: FLAT_COMMISSION_DISCOUNT_RULE,
-      needsVendorAcceptance: updated > 0,
     });
   });
 
