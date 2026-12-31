@@ -91,9 +91,17 @@ export function DealCard({
         </p>
         {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus {formatNpr(deal.memberPricePaisa)}</p> : null}
         {deal.earlyAccess ? <p className="sg-member-price">⭐ Plus early access</p> : null}
+        {deal.feeModel === "booking_fee" ? (
+          <p className="sg-deal-fee">
+            Pay {formatNpr(deal.bookingFeePaisa ?? 0)} to SaveGara · {formatNpr(deal.dealPricePaisa)} at the venue
+            {deal.customerDiscountPct != null ? ` · ${deal.customerDiscountPct}% customer discount` : ""}
+          </p>
+        ) : null}
         <p className="sg-deal-meta">
           <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{t("deal.left", { count: deal.quantityLeft })}</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
-          {deal.paymentMode === "pay_at_venue"
+          {deal.feeModel === "booking_fee"
+            ? " · Booking fee"
+            : deal.paymentMode === "pay_at_venue"
             ? ` · ${t("deal.payAtVenue")}`
             : deal.paymentMode === "token"
               ? ` · ${t("deal.token")}`

@@ -388,6 +388,25 @@ Legend: 🌐 public · 👤 customer · 🏪 vendor · 🛡 Nexus · 🔑 vendor
   one deal. Commission cannot exceed the agreed discount. Run
   `database/migrations/027-commission-split.sql` once on live D1 before the
   matching Worker deploy. Do not run `026-booking-fee.sql` again.
+- Flat commission: `POST /nexus/vendors/commission-flat` `{reason}`
+  (`vendors.manage`) sets every non-deleted vendor to 10% commission. Keep
+  the current agreed discount when it is above 10%. If the agreed discount
+  is missing or not above 10%, set it to 25%. Changing a pair requires the
+  vendor to accept it again. Returns `updated`, `unchanged`, `skipped`,
+  and `discountRule`.
+- Legacy cleanup: `POST /nexus/offers/retire-legacy` `{reason?}`
+  (`vendors.manage`) soft-deletes unclaimed `legacy` deals (`deleted_at`,
+  status `ended`) and pauses legacy deals that have a claim, booking
+  receipt, or payment. Booking-fee deals stay unchanged. Claims, receipts,
+  and payments are not wiped. Returns deleted titles/ids, paused
+  titles/ids, and `keptBookingFee`.
+- Booking-fee ledger: `GET /nexus/money/booking-fee-ledger` lists confirmed
+  receipts (date, receipt number, vendor, customer, fee, VAT, provider,
+  transaction ID, refund status) plus daily totals for confirmed fees,
+  refunds due, and refunds recorded. CSV:
+  `GET /nexus/export/booking-fee-ledger.csv`.
+- Receipt PDF: `GET /receipts/:receiptNumber/pdf` (signed-in customer).
+  Print receipt stays available.
 - Nexus roles: `GET/POST /nexus/roles`, `PATCH/DELETE /nexus/roles/:id`
   (custom tick-permission roles; Super Admin writes), `POST /nexus/users`
   and `PATCH /nexus/users/:id {role|roleId,status}` (Super Admin only,

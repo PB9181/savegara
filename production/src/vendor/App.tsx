@@ -52,6 +52,17 @@ function VendorApp() {
         </div>
       </header>
       {me.vendor.emailVerified === false && <VendorEmailVerifyBanner email={me.vendor.email} />}
+      <section className="pt-card" aria-label="Onboarding checklist">
+        <h2>Onboarding checklist</h2>
+        <ul className="pt-muted">
+          <li>Contract signed: {me.vendor.contractSigned ? "yes" : "not yet — sign in Business"}</li>
+          <li>Email verified: {me.vendor.emailVerified === false ? "not yet" : "yes"}</li>
+          <li>Current fee pair accepted: {(me.vendor as any).feeAgreementAccepted ? "yes" : "not yet — accept in Sales"}</li>
+          <li>Booking-fee deal: {((me.vendor as any).bookingFeeDealCount ?? 0) > 0
+            ? `yes (${(me.vendor as any).bookingFeeDealCount})`
+            : "none yet"}</li>
+        </ul>
+      </section>
       {!(me.vendor as any).publishGate?.canPublish && <p className="pt-alert" role="status">
         <strong>Drafts only for now — customers cannot see your offers yet.</strong>{" "}
         To publish you need: Nexus approval {(me.vendor as any).publishGate?.approved ? "✓" : "— waiting"} ·

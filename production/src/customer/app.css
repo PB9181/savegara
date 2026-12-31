@@ -274,6 +274,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-price-row strong { font-size: 25px; letter-spacing: -.03em; color: var(--sg-primary-dark); }
 .sg-save-amt { color: var(--sg-primary-dark); background: var(--sg-primary-soft);
   font-weight: 850; font-size: 12.5px; padding: 4px 9px; border-radius: var(--sg-radius-pill); }
+.sg-deal-fee { margin: 4px 0 0; color: var(--sg-text-muted); font-size: 13px; font-weight: 650; }
 .sg-deal-meta { margin: 0; color: var(--sg-text-muted); font-size: 13.5px; font-weight: 600; }
 .sg-deal-meta .sg-urgent { color: var(--sg-accent-dark); font-weight: 850; }
 .sg-btn-primary, .sg-btn-grab {

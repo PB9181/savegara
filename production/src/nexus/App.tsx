@@ -163,20 +163,57 @@ function CustomersTab() {
       { id: "rewards", label: "Scratch, wheel & prizes" }]} />
     {sub === "customers" && <Customers />}
     {sub === "plus" && <Rewards section="plus" />}
-    {sub === "fees" && <BookingFeeQueue />}
+    {sub === "fees" && <><BookingFeeQueue /><BookingFeeLedger /></>}
     {sub === "rewards" && <Rewards section="rewards" />}
   </>;
 }
 
+function BookingFeeLedger() {
+  const { data, error } = useLoad<any>("/nexus/money/booking-fee-ledger");
+  const today = new Date().toISOString().slice(0, 10);
+  const todayRow = (data?.daily ?? []).find((d: any) => d.date === today);
+  const totals = data?.totals;
+  return <section className="pt-card">
+    <div className="pt-flex"><h2>Booking-fee ledger</h2>
+      <a className="pt-btn-ghost pt-export-btn" href="/api/v1/nexus/export/booking-fee-ledger.csv">⬇ Export CSV</a></div>
+    <p className="pt-muted">Confirmed booking-fee receipts only. SaveGara does not invent payments. Venue prices stay with the vendor.</p>
+    {error && <p className="pt-error">{error}</p>}
+    {!data && !error && <p className="pt-muted">Loading ledger…</p>}
+    {totals && <p className="pt-muted">
+      Today ({today}): confirmed fees {npr(todayRow?.confirmedFeePaisa ?? 0)} · refunds due {npr(todayRow?.refundsDuePaisa ?? 0)} · refunds recorded {npr(todayRow?.refundsRecordedPaisa ?? 0)}.
+      All receipts: confirmed {npr(totals.confirmedFeePaisa)} · refunds due {npr(totals.refundsDuePaisa)} · refunds recorded {npr(totals.refundsRecordedPaisa)}.
+    </p>}
+    {data?.daily?.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
+      <th>Date</th><th>Confirmed fees</th><th>Refunds due</th><th>Refunds recorded</th></tr></thead>
+      <tbody>{data.daily.map((d: any) => <tr key={d.date}>
+        <td>{d.date}</td>
+        <td>{npr(d.confirmedFeePaisa)} · {d.confirmedCount}</td>
+        <td>{npr(d.refundsDuePaisa)} · {d.refundsDueCount}</td>
+        <td>{npr(d.refundsRecordedPaisa)} · {d.refundsRecordedCount}</td>
+      </tr>)}</tbody></table></div> : data ? <p className="pt-empty">No booking-fee receipts yet.</p> : null}
+    {data?.entries?.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
+      <th>Date</th><th>Receipt</th><th>Vendor</th><th>Customer</th><th>Fee</th><th>VAT</th>
+      <th>Provider</th><th>Transaction ID</th><th>Refund</th></tr></thead>
+      <tbody>{data.entries.map((r: any) => <tr key={r.receiptNumber}>
+        <td>{r.date}</td><td>{r.receiptNumber}</td><td>{r.vendorName}</td><td>{r.customerName}</td>
+        <td>{npr(r.feePaisa)}</td><td>{r.vatPaisa ? npr(r.vatPaisa) : "—"}</td>
+        <td>{r.provider ?? "—"}</td><td>{r.transactionRef ?? "—"}</td>
+        <td>{r.refundStatus === "refund_due" ? "Refund due" : r.refundStatus === "refunded" ? "Refunded" : "—"}</td>
+      </tr>)}</tbody></table></div> : null}
+  </section>;
+}
+
 function MoneyTab({ onEditCompany, onCustomers }:
   { onEditCompany: () => void; onCustomers: () => void }) {
-  const [sub, setSub] = useState<"queues" | "invoices" | "exports">("queues");
+  const [sub, setSub] = useState<"queues" | "ledger" | "invoices" | "exports">("queues");
   return <>
     <SubTabs label="Money sections" value={sub} onChange={setSub} items={[
       { id: "queues", label: "Accounting & payables" },
+      { id: "ledger", label: "Booking-fee ledger" },
       { id: "invoices", label: "Invoices & VAT" },
       { id: "exports", label: "Exports" }]} />
     {sub === "queues" && <><Money onGoSub={setSub} onCustomers={onCustomers} /><RefundQueue /></>}
+    {sub === "ledger" && <BookingFeeLedger />}
     {sub === "invoices" && <NexusInvoices onEditCompany={onEditCompany} />}
     {sub === "exports" && <NexusExports />}
   </>;
@@ -626,6 +663,27 @@ function Vendors({ focus }: { focus?: { id?: string; contract?: string } }) {
       {!!data?.counts?.contractNeedsAck &&
         <span className="pt-badge warn">{data.counts.contractNeedsAck} contract(s) to acknowledge</span>}</div>
     <p className="pt-muted">Signed copy and full history: Manage.</p>
+    <div className="pt-flex">
+      <button className="pt-btn" onClick={async () => {
+        const reason = window.prompt("Reason for applying 10% commission to every vendor:", "Flat 10% SaveGara commission");
+        if (reason == null) return;
+        if (reason.trim().length < 3) { setMsg("Enter a reason of at least 3 characters."); return; }
+        if (!window.confirm("Apply 10% SaveGara commission to every vendor? Agreed discounts above 10% stay. Missing discounts or discounts of 10% or less become 25%. Vendors must accept the new pair before new booking-fee deals.")) return;
+        try {
+          const r: any = await post("/nexus/vendors/commission-flat", { reason: reason.trim() });
+          setMsg(`Updated ${r.updated}, unchanged ${r.unchanged}, skipped ${r.skipped}. ${r.discountRule}`);
+          reload();
+        } catch (e: any) { setMsg(e.message); }
+      }}>Apply 10% commission to all vendors</button>
+      <button className="pt-btn-ghost" onClick={async () => {
+        if (!window.confirm("Retire legacy deals? Unclaimed legacy deals will be deleted. Legacy deals with claims, receipts, or payments will be paused. Booking-fee deals stay as they are. Claims, receipts, and payments are not wiped.")) return;
+        try {
+          const r: any = await post("/nexus/offers/retire-legacy", { reason: "Retire legacy deals from Nexus" });
+          setMsg(`Deleted ${r.deletedCount} legacy deal(s), paused ${r.pausedCount}, kept ${r.keptBookingFee} booking-fee deal(s).`);
+          reload();
+        } catch (e: any) { setMsg(e.message); }
+      }}>Retire legacy deals</button>
+    </div>
     {error && <p className="pt-error">{error}</p>}{msg && <p className="pt-ok" role="status">{msg}</p>}
     <div className="pt-filter-grid">
       <label className="pt-filter-search">Search
@@ -680,7 +738,7 @@ function Vendors({ focus }: { focus?: { id?: string; contract?: string } }) {
 }
 
 function Money({ onGoSub, onCustomers }:
-  { onGoSub: (v: "queues" | "invoices" | "exports") => void; onCustomers: () => void }) {
+  { onGoSub: (v: "queues" | "ledger" | "invoices" | "exports") => void; onCustomers: () => void }) {
   const t = useText();
   const [q, setQ] = useState("");
   const [ledgerKind, setLedgerKind] = useState("all");

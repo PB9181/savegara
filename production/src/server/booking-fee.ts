@@ -11,6 +11,14 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import { all, first, run, notify, activity, newId, nowIso, type Env } from "./lib";
 import { requireKind } from "./auth";
+import { pdfResponse } from "./pdf";
+
+export const FLAT_COMMISSION_BPS = 1000;
+export const FALLBACK_AGREED_DISCOUNT_BPS = 2500;
+export const FLAT_COMMISSION_DISCOUNT_RULE =
+  "Keep a vendor’s current agreed discount when it is above 10%. If the agreed discount is missing or not above 10%, set it to 25% so the customer still gets a discount. Commission cannot exceed the agreed discount.";
+export const LEGACY_PAUSE_REASON =
+  "Paused: legacy deal kept because it has claims, receipts, or payments. Booking history was not changed.";
 
 const FEE_HOLD_MS = 30 * 60_000;
 const PROVIDERS = ["esewa", "khalti", "fonepay", "bank"] as const;
@@ -34,6 +42,13 @@ export function customerDiscountBps(agreedDiscountBps: number, commissionBps: nu
 
 export function percentToBps(percent: number): number {
   return Math.round(percent * 100);
+}
+
+/** Keep agreed discount only when it is above the flat 10% commission. */
+export function nextAgreedDiscountBps(current: number | null | undefined): number {
+  if (typeof current === "number" && Number.isInteger(current) && current > FLAT_COMMISSION_BPS)
+    return current;
+  return FALLBACK_AGREED_DISCOUNT_BPS;
 }
 
 export function feeSplitError(agreedDiscountBps: number | null | undefined, commissionBps: number | null | undefined): string | null {
@@ -256,6 +271,99 @@ export function isBookingFeeRefund(claim: { fee_status?: string | null; receipt_
 
 export function bookingFeeRefundPaisa(claim: { booking_fee_paisa?: number | null; amount_paid_paisa?: number | null }) {
   return claim.booking_fee_paisa || claim.amount_paid_paisa || 0;
+}
+
+function csvCell(v: unknown) {
+  let text = v == null ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
+}
+
+function csvResponse(filename: string, headers: string[], rows: unknown[][]) {
+  const csv = [headers, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return new Response(csv, { headers: {
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="${filename}"`,
+    "cache-control": "private, no-store",
+  } });
+}
+
+async function dealHistoryCounts(db: D1Database, dealId: string) {
+  const claims = await first<{ n: number }>(db, "SELECT COUNT(*) n FROM claims WHERE deal_id=?", dealId);
+  const receipts = await first<{ n: number }>(db,
+    `SELECT COUNT(*) n FROM booking_receipts r JOIN claims cl ON cl.id=r.claim_id WHERE cl.deal_id=?`, dealId)
+    .catch(() => ({ n: 0 }));
+  const payments = await first<{ n: number }>(db,
+    `SELECT COUNT(*) n FROM payments p JOIN claims cl ON cl.id=p.claim_id WHERE cl.deal_id=?`, dealId)
+    .catch(() => ({ n: 0 }));
+  return {
+    claims: Number(claims?.n ?? 0),
+    receipts: Number(receipts?.n ?? 0),
+    payments: Number(payments?.n ?? 0),
+  };
+}
+
+function dealHasHistory(counts: { claims: number; receipts: number; payments: number }) {
+  return counts.claims > 0 || counts.receipts > 0 || counts.payments > 0;
+}
+
+const LEDGER_SELECT = `SELECT r.issued_at, r.receipt_number, r.amount_paisa, r.vat_paisa, r.provider, r.transaction_ref,
+       v.business_name AS vendor_name, u.name AS customer_name, d.title AS deal_title,
+       cl.fee_status, cl.payout_status, cl.id AS claim_id
+     FROM booking_receipts r
+     JOIN claims cl ON cl.id = r.claim_id
+     JOIN deals d ON d.id = cl.deal_id
+     JOIN vendors v ON v.id = r.vendor_id
+     JOIN users u ON u.id = r.user_id`;
+
+function mapLedgerRow(row: any) {
+  const refundStatus = receiptRefundStatus(row);
+  return {
+    date: String(row.issued_at ?? "").slice(0, 10),
+    issuedAt: row.issued_at,
+    receiptNumber: row.receipt_number,
+    vendorName: row.vendor_name,
+    customerName: row.customer_name,
+    dealTitle: row.deal_title,
+    feePaisa: row.amount_paisa ?? 0,
+    vatPaisa: row.vat_paisa ?? 0,
+    provider: row.provider ?? null,
+    transactionRef: row.transaction_ref ?? null,
+    refundStatus,
+    claimId: row.claim_id,
+  };
+}
+
+async function loadBookingFeeLedger(db: D1Database) {
+  const rows = await all<any>(db, `${LEDGER_SELECT} ORDER BY r.issued_at DESC, r.receipt_number DESC LIMIT 5000`);
+  const entries = rows.map(mapLedgerRow);
+  const dailyMap = new Map<string, { date: string; confirmedFeePaisa: number; refundsDuePaisa: number; refundsRecordedPaisa: number; confirmedCount: number; refundsDueCount: number; refundsRecordedCount: number }>();
+  const totals = { confirmedFeePaisa: 0, refundsDuePaisa: 0, refundsRecordedPaisa: 0, confirmedCount: 0, refundsDueCount: 0, refundsRecordedCount: 0 };
+  for (const entry of entries) {
+    const day = entry.date || "unknown";
+    const bucket = dailyMap.get(day) ?? {
+      date: day, confirmedFeePaisa: 0, refundsDuePaisa: 0, refundsRecordedPaisa: 0,
+      confirmedCount: 0, refundsDueCount: 0, refundsRecordedCount: 0,
+    };
+    bucket.confirmedFeePaisa += entry.feePaisa;
+    bucket.confirmedCount += 1;
+    totals.confirmedFeePaisa += entry.feePaisa;
+    totals.confirmedCount += 1;
+    if (entry.refundStatus === "refund_due") {
+      bucket.refundsDuePaisa += entry.feePaisa;
+      bucket.refundsDueCount += 1;
+      totals.refundsDuePaisa += entry.feePaisa;
+      totals.refundsDueCount += 1;
+    } else if (entry.refundStatus === "refunded") {
+      bucket.refundsRecordedPaisa += entry.feePaisa;
+      bucket.refundsRecordedCount += 1;
+      totals.refundsRecordedPaisa += entry.feePaisa;
+      totals.refundsRecordedCount += 1;
+    }
+    dailyMap.set(day, bucket);
+  }
+  const daily = [...dailyMap.values()].sort((a, b) => b.date.localeCompare(a.date));
+  return { entries, daily, totals };
 }
 
 function mapReceipt(row: any) {
@@ -545,5 +653,136 @@ export function registerBookingFeeRoutes(app: Hono<{ Bindings: Env; Variables: {
       c.req.param("receiptNumber"), c.get("session")!.userId);
     if (!row) return c.json({ error: "not_found", message: "Receipt not found" }, 404);
     return c.json({ receipt: mapReceipt(row) });
+  });
+
+  app.get("/api/v1/receipts/:receiptNumber/pdf", requireKind("customer"), async (c) => {
+    const row = await first<any>(c.env.DB,
+      `${RECEIPT_SELECT} WHERE r.receipt_number=? AND r.user_id=?`,
+      c.req.param("receiptNumber"), c.get("session")!.userId);
+    if (!row) return c.json({ error: "not_found", message: "Receipt not found" }, 404);
+    const receipt = mapReceipt(row);
+    const npr = (paisa: number) => `NPR ${Math.round((paisa ?? 0) / 100).toLocaleString("en-IN")}`;
+    return pdfResponse(`${receipt.receiptNumber}.pdf`, {
+      title: receipt.title,
+      subtitle: `SaveGara · ${receipt.receiptNumber}`,
+      headers: ["Field", "Value"],
+      widths: [1.2, 3],
+      rows: [
+        ["Issued", receipt.issuedAt],
+        ["Deal", receipt.dealTitle],
+        ["Vendor", receipt.vendorName],
+        ["Booking fee", npr(receipt.amountPaisa)],
+        ["VAT", receipt.vatPaisa ? npr(receipt.vatPaisa) : "Not charged"],
+        ["Paid via", receipt.provider ?? "—"],
+        ["Transaction ID", receipt.transactionRef ?? "—"],
+        ["Pay at venue", receipt.venueDuePaisa != null ? `${npr(receipt.venueDuePaisa)} to the vendor` : "—"],
+        ["Refund", receipt.refundStatus === "refund_due" ? "Refund due"
+          : receipt.refundStatus === "refunded" ? "Refunded" : "None"],
+      ],
+      footerNote: receipt.note,
+    });
+  });
+
+  app.post("/api/v1/nexus/vendors/commission-flat", requireKind("nexus"), async (c) => {
+    const parsed = z.object({
+      reason: z.string().trim().min(3).max(300),
+    }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success)
+      return c.json({ error: "validation", message: "Enter a reason of at least 3 characters" }, 422);
+    const actor = c.get("session")!.nexusUserId ?? "nexus";
+    const vendors = await all<any>(c.env.DB,
+      "SELECT id, business_name, commission_rate_bps, agreed_discount_bps, deleted_at FROM vendors");
+    let updated = 0, unchanged = 0, skipped = 0;
+    const now = nowIso();
+    for (const vendor of vendors) {
+      if (vendor.deleted_at) { skipped += 1; continue; }
+      const agreedBps = nextAgreedDiscountBps(vendor.agreed_discount_bps);
+      const splitErr = feeSplitError(agreedBps, FLAT_COMMISSION_BPS);
+      if (splitErr) { skipped += 1; continue; }
+      const sameCommission = vendor.commission_rate_bps === FLAT_COMMISSION_BPS;
+      const sameDiscount = vendor.agreed_discount_bps === agreedBps;
+      if (sameCommission && sameDiscount) { unchanged += 1; continue; }
+      await run(c.env.DB, "UPDATE vendors SET commission_rate_bps=?, agreed_discount_bps=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
+        FLAT_COMMISSION_BPS, agreedBps, now, vendor.id);
+      const customerPct = (agreedBps - FLAT_COMMISSION_BPS) / 100;
+      await notify(c.env.DB, "vendor", vendor.id, "commission_changed", "Booking fee split updated",
+        `SaveGara set your agreed customer discount to ${agreedBps / 100}% and commission to ${FLAT_COMMISSION_BPS / 100}%. Customers keep ${customerPct}%. Accept the current pair in Sales before new booking-fee deals go live. Existing claims keep their locked fee.`,
+        "vendor", vendor.id);
+      await activity(c.env.DB, "nexus", actor, "commission_changed", "vendor", vendor.id,
+        `flat 10% · discount ${agreedBps / 100}% — ${parsed.data.reason}`);
+      updated += 1;
+    }
+    return c.json({
+      ok: true,
+      updated, unchanged, skipped,
+      commissionRateBps: FLAT_COMMISSION_BPS,
+      fallbackAgreedDiscountBps: FALLBACK_AGREED_DISCOUNT_BPS,
+      discountRule: FLAT_COMMISSION_DISCOUNT_RULE,
+      needsVendorAcceptance: updated > 0,
+    });
+  });
+
+  app.post("/api/v1/nexus/offers/retire-legacy", requireKind("nexus"), async (c) => {
+    const parsed = z.object({
+      reason: z.string().trim().min(3).max(300).optional(),
+    }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success)
+      return c.json({ error: "validation", message: "Reason must be 3 to 300 characters when provided" }, 422);
+    const actor = c.get("session")!.nexusUserId ?? "nexus";
+    const reason = parsed.data.reason ?? "Retire legacy deals";
+    const deals = await all<any>(c.env.DB,
+      "SELECT id, title, vendor_id, fee_model, status FROM deals WHERE deleted_at IS NULL");
+    const deleted: { id: string; title: string }[] = [];
+    const paused: { id: string; title: string }[] = [];
+    let keptBookingFee = 0;
+    const now = nowIso();
+    for (const deal of deals) {
+      if (deal.fee_model === "booking_fee") { keptBookingFee += 1; continue; }
+      const history = await dealHistoryCounts(c.env.DB, deal.id);
+      if (dealHasHistory(history)) {
+        await run(c.env.DB,
+          "UPDATE deals SET status='paused', paused_reason=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
+          LEGACY_PAUSE_REASON, now, deal.id);
+        await activity(c.env.DB, "nexus", actor, "deal_updated", "deal", deal.id,
+          `Paused legacy ${deal.title} — ${reason}`);
+        await notify(c.env.DB, "vendor", deal.vendor_id, "offer_paused", "Legacy deal paused",
+          `${deal.title} was paused because it has claims, receipts, or payments. Booking history was not changed.`,
+          "deal", deal.id);
+        paused.push({ id: deal.id, title: deal.title });
+        continue;
+      }
+      await run(c.env.DB,
+        `UPDATE deals SET deleted_at=?, status='ended', paused_reason=?, updated_at=?
+         WHERE id=? AND deleted_at IS NULL`,
+        now, "Deleted — hidden from customers and offer lists", now, deal.id);
+      await activity(c.env.DB, "nexus", actor, "deal_updated", "deal", deal.id, `Deleted ${deal.title} — ${reason}`);
+      await notify(c.env.DB, "vendor", deal.vendor_id, "offer_deleted", "Offer deleted",
+        `${deal.title} was removed from SaveGara. Booking history was not changed.`, "deal", deal.id);
+      deleted.push({ id: deal.id, title: deal.title });
+    }
+    return c.json({
+      ok: true,
+      deleted, paused, keptBookingFee,
+      deletedCount: deleted.length, pausedCount: paused.length,
+    });
+  });
+
+  app.get("/api/v1/nexus/money/booking-fee-ledger", requireKind("nexus"), async (c) => {
+    const ledger = await loadBookingFeeLedger(c.env.DB);
+    return c.json({
+      ...ledger,
+      note: "SaveGara books only confirmed booking-fee receipts. Venue prices are paid to the vendor. Refunds stay manual until merchant refunds are connected.",
+    });
+  });
+
+  app.get("/api/v1/nexus/export/booking-fee-ledger.csv", requireKind("nexus"), async (c) => {
+    const ledger = await loadBookingFeeLedger(c.env.DB);
+    return csvResponse("savegara-booking-fee-ledger.csv",
+      ["date", "receipt_number", "vendor", "customer", "deal", "fee_npr", "vat_npr", "provider", "transaction_id", "refund_status"],
+      ledger.entries.map((r) => [
+        r.date, r.receiptNumber, r.vendorName, r.customerName, r.dealTitle,
+        (r.feePaisa ?? 0) / 100, (r.vatPaisa ?? 0) / 100, r.provider, r.transactionRef,
+        r.refundStatus ?? "",
+      ]));
   });
 }

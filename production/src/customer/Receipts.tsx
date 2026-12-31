@@ -104,6 +104,11 @@ export function ReceiptViewer({
         <div className="sg-receipt-toolbar">
           <button className="sg-btn-ghost" onClick={onClose}>Close</button>
           <button className="sg-btn-primary" onClick={() => window.print()} disabled={!receipt}>Print receipt</button>
+          {receipt && (
+            <a className="sg-btn-ghost" href={`/api/v1/receipts/${encodeURIComponent(receipt.receiptNumber)}/pdf`}>
+              Download PDF
+            </a>
+          )}
         </div>
         {error && <p className="sg-error" role="alert">{error}</p>}
         {!error && !receipt && <p className="sg-muted">Loading receipt…</p>}

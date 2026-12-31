@@ -16,6 +16,8 @@ Customer Profile lists every issued booking-fee receipt (`GET /api/v1/receipts`)
 
 A paid booking-fee cancel or vendor decline queues a refund of the locked fee only. Nexus Money lists the fee, receipt, customer, deal, and original payment method. Marking refunded records the manual send and sets `fee_status` to `refunded`. Automatic merchant refunds are not connected.
 
+Nexus → Vendors has **Apply 10% commission to all vendors** (`POST /api/v1/nexus/vendors/commission-flat`, reason required) and **Retire legacy deals** (`POST /api/v1/nexus/offers/retire-legacy`). Flat commission keeps an agreed discount only when it is above 10%; otherwise the agreed discount becomes 25%. Vendors must accept a changed pair before new booking-fee deals. Unclaimed legacy deals are soft-deleted. Legacy deals with claims, receipts, or payments are paused. Booking-fee deals stay. After the Worker rebuild, run those two Nexus actions if live vendors and leftover legacy deals still need the reset. Do not run migrations 026 or 027 again. Nexus Money → Booking-fee ledger lists confirmed receipts and exports CSV. Customer receipts can still be printed, and `GET /api/v1/receipts/:receiptNumber/pdf` downloads a PDF.
+
 Save gara! Nepal's deals, coupons & last-minute offers in one app.
 Kathmandu Valley first. https://savegara.com
 
