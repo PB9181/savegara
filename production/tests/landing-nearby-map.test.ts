@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap, zoomMapView,
+  clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, panMapView, pinPositionInMap, zoomMapView,
 } from "../src/shared/location-input";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -99,7 +99,7 @@ describe("Nearby real map", () => {
     expect(css).toContain("min-width: 44px; min-height: 44px");
   });
 
-  it("keeps the nearby map fixed on pointer, wheel, and drag, with zoom buttons and Search", () => {
+  it("pans only after press-and-drag, keeps zoom on the buttons, and leaves Search active", () => {
     expect(css).toContain(".sg-nearby-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;\n  pointer-events: none; }");
     expect(css).toContain(".sg-nearby-map-shield");
     expect(css).toContain("touch-action: pan-y");
@@ -107,10 +107,27 @@ describe("Nearby real map", () => {
     expect(nearby).toContain('aria-label="Zoom in"');
     expect(nearby).toContain('aria-label="Zoom out"');
     expect(nearby).toContain("zoomMapView(mapView, delta)");
+    expect(nearby).toContain("panMapView(view, dx, dy)");
+    expect(nearby).toContain("onPointerDown={onMapPointerDown}");
+    expect(nearby).toContain("onPointerMove={onMapPointerMove}");
     expect(nearby).toContain('t("nearby.searchArea")');
-    expect(nearby).not.toContain("panMapView");
-    expect(nearby).not.toContain("onPointerDown");
+    expect(nearby).toContain("setMapZoom(null); setMapPan(null)");
+    expect(nearby).toContain("drag to look around");
     expect(nearby).not.toContain("onWheel");
+    expect(nearby).toContain("e.touches.length > 1 || panDrag.current?.panning");
+  });
+
+  it("pans without changing zoom so pins stay on the same map math", () => {
+    const view = { lat: 27.7154, lng: 85.3123, zoom: 14 };
+    const pin = { lat: 27.716664, lng: 85.311767 };
+    const panned = panMapView(view, 80, 0);
+    expect(panned.zoom).toBe(14);
+    expect(panned.lng).not.toBe(view.lng);
+    const before = pinPositionInMap(view, pin, 1100, 420)!;
+    const after = pinPositionInMap(panned, pin, 1100, 420)!;
+    expect(after.leftPct).not.toBe(before.leftPct);
+    expect(pinPositionInMap(panned, pin, 1100, 420)).toEqual(after);
+    expect(osmEmbedUrl(panned, 1100, 420)).not.toBe(osmEmbedUrl(view, 1100, 420));
   });
 
   it("zooms around the same centre so a pin stays on the same map math", () => {
