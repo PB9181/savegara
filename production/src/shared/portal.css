@@ -482,3 +482,11 @@ details.pt-inv-section>summary{cursor:pointer;display:flex;gap:9px;align-items:c
   .pt-tabs::-webkit-scrollbar,.pt-subtabs::-webkit-scrollbar{display:none}
   .pt-flex>.pt-btn,.pt-flex>.pt-btn-ghost{flex:1 1 auto}
 }
+
+/* Vendor voucher scanner: big button, visible viewfinder, confirm step. */
+.pt-scan-btn { display:block; width:100%; min-height:56px; font-size:18px; margin:14px 0; }
+.pt-scan-box { margin:14px 0; }
+.pt-scan-video { display:block; width:100%; max-height:60vh; aspect-ratio:4/3; object-fit:cover; background:#111; border:3px solid var(--sg-brand); border-radius:var(--sg-radius-lg); }
+.pt-scan-confirm { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:14px 0; padding:14px; border:2px solid var(--sg-brand); border-radius:var(--sg-radius-lg); }
+.pt-scan-confirm strong { font-size:22px; letter-spacing:.04em; }
+.pt-scan-confirm .pt-btn-accent { min-height:52px; font-size:17px; }
