@@ -275,12 +275,6 @@ export function mapBbox(view: MapView, width: number, height: number) {
   return { west, south, east, north };
 }
 
-export function osmEmbedUrl(view: MapView, width = 800, height = 420): string {
-  const b = mapBbox(view, width, height);
-  const bbox = [b.west, b.south, b.east, b.north].map((n) => n.toFixed(6)).join(",");
-  return `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik`;
-}
-
 /** Convert a click inside the map frame to exact coordinates. */
 export function pointFromMapClick(view: MapView, width: number, height: number,
   offsetX: number, offsetY: number): PinPoint {
@@ -372,39 +366,18 @@ export function fitNearbyMapView(centre: PinPoint, pins: PinPoint[], radiusKm: n
   return { ...medianCentre, zoom: zoomFloor };
 }
 
-/** Nearby and deal-page zoom buttons. Opening zoom still comes from
- *  fitNearbyMapView. Max 19 is the closest OpenStreetMap standard tiles
- *  go — street and building level, same cap the vendor pin picker uses. */
-export const NEARBY_MAP_ZOOM_MIN = 11;
-export const NEARBY_MAP_ZOOM_MAX = 19;
-/** Comfortable close view when a pin is tapped, like focusing a place. */
-export const MAP_PIN_FOCUS_ZOOM = 17;
-
-/** Change zoom and keep the same centre so pins stay aligned with the frame. */
-export function zoomMapView(view: MapView, delta: number,
-  minZoom = NEARBY_MAP_ZOOM_MIN, maxZoom = NEARBY_MAP_ZOOM_MAX): MapView {
-  const zoom = Math.min(maxZoom, Math.max(minZoom, view.zoom + delta));
-  return { lat: view.lat, lng: view.lng, zoom };
-}
-
-/** Centre the map on a shop pin. Zoom in to a close street view, and keep
- *  a closer zoom if the user already zoomed in further. */
-export function focusMapOnPin(pin: PinPoint, currentZoom: number,
-  focusZoom = MAP_PIN_FOCUS_ZOOM, maxZoom = NEARBY_MAP_ZOOM_MAX): MapView {
-  const zoom = Math.min(maxZoom, Math.max(currentZoom, focusZoom));
-  return { lat: pin.lat, lng: pin.lng, zoom };
-}
-
-/** Pan the view by screen pixels (dragging the map). */
-export function panMapView(view: MapView, dxPx: number, dyPx: number): MapView {
+/** Pan the view by screen pixels (dragging the map). Clamped to Nepal:
+ *  the map cannot be dragged to another country (Silver, 1 Jan 2027). */
+export function panMapView(view: MapView, dxPx: number, dyPx: number,
+  width = 800, height = 420): MapView {
   const world = 256 * 2 ** view.zoom;
   const cx = (view.lng + 180) / 360 * world - dxPx;
   const cy = mercatorY(view.lat) * world - dyPx;
-  return {
+  return clampMapViewToNepal({
     zoom: view.zoom,
-    lat: Math.round(latFromMercatorY(cy / world) * 1e7) / 1e7,
-    lng: Math.round((cx / world * 360 - 180) * 1e7) / 1e7,
-  };
+    lat: latFromMercatorY(cy / world),
+    lng: cx / world * 360 - 180,
+  }, width, height);
 }
 
 /* ---- Optional place search fallback (OpenStreetMap Nominatim) ----
@@ -426,4 +399,86 @@ export function parseNominatimResults(json: unknown): MapPlace[] {
     if (!label || !validPoint(lat, lng)) return [];
     return [{ id: `osm-${row.place_id ?? i}`, label, lat, lng, aliases: [] }];
   });
+}
+
+/* ---- Real slippy-map behaviour (Silver, 1 Jan 2027) ----
+ * The old maps were an OSM iframe with pins painted on top: dragging only
+ * jumped on release, the deal pin stayed centred while the map slid
+ * under it ("pin floats"), and panning was unbounded so the view (and a
+ * pressed pin) could be taken to another country. Now tiles + pins are
+ * rendered from the same view maths: a pin is fixed to its coordinate,
+ * drag pans live, click (not drag-end) places a pin, and the view is
+ * clamped to Nepal so it cannot be dragged abroad. */
+export const NEPAL_MAP_BOUNDS = { south: 26.3, north: 30.5, west: 80.0, east: 88.3 };
+export const MAP_MIN_ZOOM = 8;
+export const MAP_MAX_ZOOM = 19;
+export const clampMapZoom = (zoom: number) =>
+  Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, Math.round(zoom)));
+
+/** Clamp a view so its visible bbox stays inside Nepal (+small margin).
+ *  At low zoom the frame is wider than Nepal; then centre on Nepal. */
+export function clampMapViewToNepal(view: MapView, width = 800, height = 420): MapView {
+  const zoom = clampMapZoom(view.zoom);
+  const b = mapBbox({ ...view, zoom }, width, height);
+  const halfLng = (b.east - b.west) / 2, halfLat = (b.north - b.south) / 2;
+  const clampAxis = (centre: number, half: number, lo: number, hi: number) =>
+    half * 2 >= hi - lo ? (lo + hi) / 2 : Math.min(hi - half, Math.max(lo + half, centre));
+  return {
+    zoom,
+    lng: Math.round(clampAxis(view.lng, halfLng, NEPAL_MAP_BOUNDS.west, NEPAL_MAP_BOUNDS.east) * 1e7) / 1e7,
+    lat: Math.round(clampAxis(view.lat, halfLat, NEPAL_MAP_BOUNDS.south, NEPAL_MAP_BOUNDS.north) * 1e7) / 1e7,
+  };
+}
+
+/** A press that moved >6px is a drag (pan), never a pin drop. */
+export const isMapDragGesture = (dxPx: number, dyPx: number) => Math.hypot(dxPx, dyPx) > 6;
+
+/** Zoom keeping the geographic point under (offsetX,offsetY) in place. */
+export function zoomMapAtPoint(view: MapView, width: number, height: number,
+  offsetX: number, offsetY: number, nextZoom: number): MapView {
+  const zoom = clampMapZoom(nextZoom);
+  if (zoom === view.zoom) return clampMapViewToNepal(view, width, height);
+  const anchor = pointFromMapClick(view, width, height, offsetX, offsetY);
+  const world = 256 * 2 ** zoom;
+  const cx = (anchor.lng + 180) / 360 * world - (offsetX - width / 2);
+  const cy = mercatorY(anchor.lat) * world - (offsetY - height / 2);
+  return clampMapViewToNepal({
+    zoom,
+    lat: latFromMercatorY(cy / world),
+    lng: cx / world * 360 - 180,
+  }, width, height);
+}
+
+/** Pin pixel position inside frame (may be off-frame; caller hides). */
+export function pinPixelPosition(view: MapView, pin: PinPoint, width: number, height: number) {
+  const world = 256 * 2 ** view.zoom;
+  const cx = (view.lng + 180) / 360 * world;
+  const cy = mercatorY(view.lat) * world;
+  return {
+    x: (pin.lng + 180) / 360 * world - (cx - width / 2),
+    y: mercatorY(pin.lat) * world - (cy - height / 2),
+  };
+}
+
+export interface MapTile { key: string; url: string; left: number; top: number }
+/** OSM raster tiles covering the frame at this view (256px slippy tiles). */
+export function mapTiles(view: MapView, width: number, height: number): MapTile[] {
+  const zoom = clampMapZoom(view.zoom);
+  const world = 256 * 2 ** zoom;
+  const cx = (view.lng + 180) / 360 * world;
+  const cy = mercatorY(view.lat) * world;
+  const originX = cx - width / 2, originY = cy - height / 2;
+  const maxTile = 2 ** zoom - 1;
+  const tiles: MapTile[] = [];
+  for (let tx = Math.floor(originX / 256); tx * 256 < originX + width; tx++) {
+    for (let ty = Math.floor(originY / 256); ty * 256 < originY + height; ty++) {
+      if (tx < 0 || ty < 0 || tx > maxTile || ty > maxTile) continue;
+      tiles.push({
+        key: `${zoom}/${tx}/${ty}`,
+        url: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`,
+        left: Math.round(tx * 256 - originX), top: Math.round(ty * 256 - originY),
+      });
+    }
+  }
+  return tiles;
 }
