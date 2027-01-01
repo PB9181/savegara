@@ -22,19 +22,67 @@ describe("Nearby real map", () => {
     expect(clusters[0].items.map((x) => x.id)).toEqual(["a", "b", "c"]);
   });
 
-  it("fits centre and pins inside the frame without street-level zoom for 10 miles", () => {
+  it("fits centre and pins inside the frame at area level, capped at 14", () => {
     const centre = { lat: 27.7041, lng: 85.312 }; // New Road
     const pins = [{ lat: 27.716664, lng: 85.311767 }]; // Thamel test pin
-    const view = fitNearbyMapView(centre, pins, 16.09, 1100, 320);
-    expect(view.zoom).toBeLessThanOrEqual(13);
+    const view = fitNearbyMapView(centre, pins, 16.09, 1100, 420);
+    expect(view.zoom).toBeGreaterThanOrEqual(13);
+    expect(view.zoom).toBeLessThanOrEqual(14);
     for (const point of [centre, ...pins]) {
-      const pos = pinPositionInMap(view, point, 1100, 320)!;
-      expect(pos.leftPct).toBeGreaterThanOrEqual(6);
-      expect(pos.leftPct).toBeLessThanOrEqual(94);
+      const pos = pinPositionInMap(view, point, 1100, 420)!;
+      expect(pos.leftPct).toBeGreaterThanOrEqual(8);
+      expect(pos.leftPct).toBeLessThanOrEqual(92);
       expect(pos.topPct).toBeGreaterThanOrEqual(10);
       expect(pos.topPct).toBeLessThanOrEqual(90);
     }
-    expect(osmEmbedUrl(view, 1100, 320)).toContain("openstreetmap.org/export/embed.html?bbox=");
+    expect(osmEmbedUrl(view, 1100, 420)).toContain("openstreetmap.org/export/embed.html?bbox=");
+  });
+
+  it("opens at area level for a 5-mile Thamel search, not zoomed out to the valley", () => {
+    // Regression (31 Dec live check): fitting every pin spread across
+    // Kathmandu into a short wide frame forced zoom 12, pins clustered.
+    const centre = { lat: 27.7154, lng: 85.3123 }; // Thamel preset
+    const pins = [
+      { lat: 27.711, lng: 85.318 },   // Durbar Marg
+      { lat: 27.722, lng: 85.322 },   // Lazimpat
+      { lat: 27.7025, lng: 85.31 },   // New Road
+      { lat: 27.702, lng: 85.315 },   // Bagbazar
+      { lat: 27.7, lng: 85.314 },     // Sundhara
+      { lat: 27.735, lng: 85.312 },   // Gongabu
+      { lat: 27.6915, lng: 85.337 },  // Baneshwor
+      { lat: 27.677, lng: 85.313 },   // Jhamsikhel
+    ];
+    for (const [width, height] of [[1100, 420], [390, 340]] as const) {
+      const view = fitNearbyMapView(centre, pins, 8.05, width, height);
+      expect(view.zoom).toBeGreaterThanOrEqual(13);
+      expect(view.zoom).toBeLessThanOrEqual(15);
+      // Search centre stays on the map.
+      expect(pinPositionInMap(view, centre, width, height)).not.toBeNull();
+    }
+  });
+
+  it("never zooms out to country level for a wide radius, and ignores out-of-radius pins", () => {
+    const centre = { lat: 27.7154, lng: 85.3123 };
+    const wide = fitNearbyMapView(centre, [
+      { lat: 27.671, lng: 85.429 },  // Bhaktapur
+      { lat: 27.776, lng: 85.363 },  // Budhanilkantha
+      { lat: 27.679, lng: 85.277 },  // Kirtipur
+    ], 16.09, 1100, 420);
+    expect(wide.zoom).toBeGreaterThanOrEqual(12);
+    const withOutlier = fitNearbyMapView(centre, [
+      { lat: 27.711, lng: 85.318 },
+      { lat: 59.33, lng: 18.07 }, // Stockholm — must not drag the view
+    ], 8.05, 1100, 420);
+    expect(withOutlier.zoom).toBeGreaterThanOrEqual(13);
+    expect(Math.abs(withOutlier.lat - centre.lat)).toBeLessThan(0.05);
+    expect(Math.abs(withOutlier.lng - centre.lng)).toBeLessThan(0.05);
+  });
+
+  it("caps a single-shop search at 15 instead of opening at rooftop level", () => {
+    const centre = { lat: 27.7154, lng: 85.3123 };
+    const view = fitNearbyMapView(centre, [{ lat: 27.716664, lng: 85.311767 }], 4.83, 390, 340);
+    expect(view.zoom).toBe(15);
+    expect(css).toContain(".sg-nearby-map { position: relative; height: 420px");
   });
 
   it("renders a real OSM frame with attribution, not the empty schematic", () => {
