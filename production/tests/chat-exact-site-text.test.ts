@@ -126,14 +126,14 @@ describe("Ask SaveGara exact search (API)", () => {
   });
   it("category + area + discount combine exactly", async () => {
     const r = await chat("spa deals in Thamel at least 30% off");
-    expect(r.json.deals.map((d: any) => d.id).sort()).toEqual(["demo_deal"]);
+    expect(r.json.deals.map((d: any) => d.id)).toEqual(["demo_deal"]);
     const none = await chat("dental deals in Patan under 500");
     expect(none.json.deals).toEqual([]);
     expect(none.json.reply).toContain("No live deal matches");
   });
   it("between, bookable, payment and keyword no-match stay exact", async () => {
     const between = await chat("deals between 1000 and 2000");
-    expect(between.json.deals.map((d: any) => d.id).sort()).toEqual(["demo_deal"]);
+    expect(between.json.deals.map((d: any) => d.id)).toEqual(["demo_deal"]);
     const bookable = await chat("bookable deals under 1000");
     expect(bookable.json.deals.map((d: any) => d.id)).toEqual(["deal_dental_cheap"]);
     const pay = await chat("pay at venue deals more than 4000");
@@ -219,8 +219,9 @@ describe("mobile deal cards aligned", () => {
     expect(css).toContain(".sg-deal-distance { margin: 0; min-height: 1.35em;");
     expect(css).toContain(".sg-deal-meta { min-height: 2.8em;");
     expect(css).toContain(".sg-deal-vendor { min-height: 1.35em;");
-    // Distance row always rendered (reserved) so rows line up.
-    expect(card).toContain('className="sg-deal-distance"');
+    // Distance row always rendered (reserved on desktop so rows line
+    // up; marked is-empty so mobile one-per-row cards hide the blank).
+    expect(card).toContain('"sg-deal-distance is-empty"');
     expect(card).not.toContain("{distanceLabel &&");
   });
 });
