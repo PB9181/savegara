@@ -6,7 +6,7 @@ import type { Deal } from "../src/shared/api";
 const css = readFileSync(new URL("../src/customer/app.css", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/customer/App.tsx", import.meta.url), "utf8");
 const upgrade = readFileSync(new URL("../src/customer/Upgrade.tsx", import.meta.url), "utf8");
-const layer = css.slice(css.indexOf("landing banners + no mobile map"));
+const layer = css.slice(css.indexOf("landing banners + no landing map"));
 
 const deal = (over: Partial<Deal>): Deal => ({
   id: "d1", title: "Spa day", vendorName: "Thamel Spa", category: "spa",
@@ -97,27 +97,25 @@ describe("landing banner mosaic (1 Jan 2027, Silver)", () => {
   });
 });
 
-describe("no map in the mobile version (1 Jan 2027, Silver)", () => {
-  it("mobile hides the Nearby map; desktop map rules stay", () => {
-    expect(layer).toMatch(
-      /@media \(max-width: 760px\) \{[^}]*\.sg-nearby-map, \.sg-map-cluster-list \{ display: none; \}/s);
-    // Base desktop map still exists outside the mobile layer.
-    expect(css.slice(0, css.indexOf("landing banners + no mobile map")))
-      .toMatch(/\.sg-nearby-map \{ position: relative; height: 420px;/);
-    expect(layer).not.toMatch(/\.sg-redeem-map[^{]*\{[^}]*display: none/);
-  });
-
-  it("component does not even render the map on small screens", () => {
-    expect(upgrade).toContain("useSmallScreen()");
-    expect(upgrade).toMatch(/const mapView = !smallScreen && centre/);
-    expect(upgrade).toContain("{!smallScreen && openCluster");
-    // Deals near you itself stays: controls, list and pagination.
+describe("no map on the landing page, any width (1 Jan 2027, Silver)", () => {
+  it("landing Nearby renders no map or pin cluster list; list stays", () => {
+    expect(upgrade).not.toContain("OsmMap");
+    expect(upgrade).not.toContain("sg-nearby-map");
+    expect(upgrade).not.toContain("useSmallScreen");
+    expect(css).not.toContain(".sg-nearby-map");
+    expect(css).not.toContain(".sg-map-cluster-list");
     expect(upgrade).toContain('id="sg-nearby"');
     expect(upgrade).toContain('id="sg-nearby-list"');
     expect(upgrade).toContain("sg-nearby-controls");
+    expect(upgrade).toContain("<DealPagination");
   });
 
-  it("deal page Where to redeem map stays on every screen", () => {
+  it("deal page Where to redeem map stays on every screen, branch-switchable", () => {
     expect(app).toContain('className="sg-redeem-map"');
+    expect(app).toContain("sg-redeem-branch-picker");
+    expect(app).toContain("setBranchId(b.id)");
+    expect(css).not.toMatch(/\.sg-redeem-map[^{]*\{[^}]*display: none/);
+    expect(css).toContain(".sg-redeem-map { position: relative; height: 300px;");
+    expect(css).toMatch(/@media \(max-width: 760px\) \{\s*\.sg-redeem-map \{ height: 240px;/);
   });
 });

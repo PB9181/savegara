@@ -10,7 +10,7 @@ const nearby = read("src/customer/Upgrade.tsx");
 const css = read("src/customer/app.css");
 const vendor = read("src/vendor/App.tsx");
 
-describe("Nearby real map", () => {
+describe("Nearby list, no landing map (Silver, 1 Jan 2027)", () => {
   it("clusters several deals at one shop into one numbered pin", () => {
     const pin = { lat: 27.716664, lng: 85.311767 };
     const clusters = clusterNearbyPins([
@@ -82,17 +82,22 @@ describe("Nearby real map", () => {
     const centre = { lat: 27.7154, lng: 85.3123 };
     const view = fitNearbyMapView(centre, [{ lat: 27.716664, lng: 85.311767 }], 4.83, 390, 340);
     expect(view.zoom).toBe(15);
-    expect(css).toContain(".sg-nearby-map { position: relative; height: 420px");
   });
 
-  it("renders a real OSM frame with attribution, not the empty schematic", () => {
-    expect(nearby).toContain("<OsmMap");
+  it("landing renders NO map at any width; list/controls/pagination stay", () => {
+    expect(nearby).not.toContain("OsmMap");
+    expect(nearby).not.toContain("sg-nearby-map");
+    expect(nearby).not.toContain("sg-map-cluster-list");
+    expect(nearby).not.toContain("useSmallScreen");
+    expect(css).not.toContain(".sg-nearby-map");
+    expect(css).not.toContain(".sg-map-cluster-list");
+    expect(nearby).toContain('id="sg-nearby"');
+    expect(nearby).toContain('id="sg-nearby-list"');
+    expect(nearby).toContain("sg-nearby-controls");
+    expect(nearby).toContain("<DealPagination");
+    // The only customer map is inside the deal page.
+    expect(app).toContain('className="sg-redeem-map"');
     expect(read("src/shared/OsmMap.tsx")).toContain("OpenStreetMap contributors");
-    expect(nearby).toContain("is-cluster");
-    expect(nearby).toContain("Deals at this pin");
-    expect(nearby).not.toContain("Schematic pin map");
-    expect(read("src/shared/osm-map.css")).toContain(".sg-osm-tile");
-    expect(css).toContain("min-width: 44px; min-height: 44px");
   });
 });
 

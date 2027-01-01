@@ -43,7 +43,7 @@ describe("listing cards show short area only, no Plus Code/full address", () => 
 
   it("full address stays on the deal/product page (Where to redeem)", () => {
     expect(app).toContain("deal.address?.formatted");
-    expect(app).toContain("Plus Code {deal.address.plusCode}");
+    expect(app).toContain("Plus Code {plusCode}"); // branch-aware, deal page only
   });
 
   it("full address no longer duplicates parts or says 'near near'", () => {

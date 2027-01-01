@@ -74,12 +74,14 @@ describe("real map behaviour (Silver, 1 Jan 2027: pin floats / can be taken abro
     const tiles = mapTiles(THAMEL, 1000, 420);
     expect(tiles.length).toBeGreaterThan(6);
     expect(tiles.every((t) => t.url.startsWith("https://tile.openstreetmap.org/15/"))).toBe(true);
-    for (const file of ["src/vendor/PinPicker.tsx", "src/customer/Upgrade.tsx", "src/customer/App.tsx"]) {
+    for (const file of ["src/vendor/PinPicker.tsx", "src/customer/App.tsx"]) {
       const src = read(file);
       expect(src).not.toContain("osmEmbedUrl");
       expect(src).not.toContain("export/embed.html");
       expect(src).toContain("OsmMap");
     }
+    // Landing page has no map at all (Silver, 1 Jan 2027).
+    expect(read("src/customer/Upgrade.tsx")).not.toContain("OsmMap");
   });
 
   it("pin picker: click drops pin in Nepal only, plain message outside", () => {
@@ -93,11 +95,10 @@ describe("real map behaviour (Silver, 1 Jan 2027: pin floats / can be taken abro
     expect(server).toContain("outside Nepal");
   });
 
-  it("read-only maps have no pin-drop handler; pins are geo-fixed markers", () => {
-    const nearby = read("src/customer/Upgrade.tsx");
+  it("deal-page map is read-only, no pin-drop; vendor picker keeps its map", () => {
     const app = read("src/customer/App.tsx");
-    expect(nearby).not.toContain("onMapClick");
     expect(app).not.toContain("onMapClick");
+    expect(read("src/vendor/PinPicker.tsx")).toContain("<OsmMap");
     expect(app).toContain("the pin stays on the shop");
     const css = read("src/customer/app.css");
     expect(css).not.toContain(".sg-redeem-pin { position: absolute; left: 50%");

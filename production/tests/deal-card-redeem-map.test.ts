@@ -41,13 +41,21 @@ describe("Deal card CTA cleanup + Where to redeem map (28 Dec 2026, Silver)", ()
     expect(app).toContain("function WhereToRedeem");
     expect(app).toContain("<WhereToRedeem deal={deal} />");
     expect(app).toContain('<h3>{t("deal.whereRedeem")}</h3>');
-    expect(app).toContain("initialView={{ lat, lng, zoom: 16 }}");
+    expect(app).toContain("initialView={{ lat: lat!, lng: lng!, zoom: 16 }}");
     expect(app).toContain('className: "sg-redeem-pin"');
     expect(app).toContain('t("deal.getDirections")');
     expect(read("src/shared/OsmMap.tsx")).toContain("OpenStreetMap contributors");
     expect(app).not.toContain("Where &amp; when");
-    // No pin = honest note, never a fake map
+    // No pin = honest note, never a fake map; outside-Nepal pin too
     expect(app).toContain("Map pin not set by the vendor yet");
+    expect(app).toContain("!isOutsideNepalPin(rawLat, rawLng)");
+    // Branch picker switches map/address/directions together, remounting
+    // the map at the selected branch pin.
+    expect(app).toContain("sg-redeem-branch-picker");
+    expect(app).toContain("branch?.latitude");
+    expect(app).toContain('key={`${deal.id}-${branch?.id ?? "main"}-${lat},${lng}`}');
+    // Directions go to the selected branch pin.
+    expect(app).toContain("destination=${lat},${lng}");
     const css = read("src/customer/app.css");
     expect(css).toContain(".sg-redeem-map {");
     expect(css).toContain(".sg-redeem-pin {");
