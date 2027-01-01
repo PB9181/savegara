@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  BEST_STEALS_DESKTOP, DEAL_PAGE_SIZE, DEAL_SMALL_SCREEN_MAX_WIDTH, bestStealsCapForWidth,
-  clampDealPage, dealPageCount, dealPageSizeForWidth, paginationItems,
+  DEAL_PAGE_SIZE, DEAL_SMALL_SCREEN_MAX_WIDTH, clampDealPage, dealPageCount,
+  dealPageSizeForWidth, paginationItems,
 } from "../shared/layout";
 
 /** Responsive deal page size: 6 on smaller screens (<= 760px), 12 on
@@ -25,13 +25,16 @@ export function useDealPageSize(): number {
   return pageSize;
 }
 
-/** Today's best steals: 8 cards above 760px, 4 cards at or below it. */
-export function useBestStealsCap(): number {
-  const [cap, setCap] = useState(() => typeof window === "undefined"
-    ? BEST_STEALS_DESKTOP : bestStealsCapForWidth(window.innerWidth));
+/** True on small screens (<= 760px), live across rotation/resize.
+ *  Used to not render the Nearby map at all on mobile (Silver,
+ *  1 Jan 2027: no map in the mobile version) instead of hiding a
+ *  loaded iframe with CSS. */
+export function useSmallScreen(): boolean {
+  const [small, setSmall] = useState(() => typeof window !== "undefined"
+    && window.innerWidth <= DEAL_SMALL_SCREEN_MAX_WIDTH);
   useEffect(() => {
     const query = window.matchMedia(`(max-width: ${DEAL_SMALL_SCREEN_MAX_WIDTH}px)`);
-    const update = () => setCap(bestStealsCapForWidth(window.innerWidth));
+    const update = () => setSmall(query.matches);
     update();
     query.addEventListener?.("change", update);
     window.addEventListener("resize", update);
@@ -40,7 +43,7 @@ export function useBestStealsCap(): number {
       window.removeEventListener("resize", update);
     };
   }, []);
-  return cap;
+  return small;
 }
 
 /** Numbered pagination for every deal list: max 6 deals/page on smaller

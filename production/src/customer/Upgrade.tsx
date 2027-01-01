@@ -1,17 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  fetchCategories, fetchDealDetail, fetchLocationPresets, fetchNearby, fetchReferralMe,
+  fetchCategories, fetchLocationPresets, fetchNearby, fetchReferralMe,
   type ApiCategory, type Deal,
 } from "../shared/api";
 import { CATEGORIES } from "../shared/api";
 import { useText } from "../shared/SiteText";
 import { DealCard } from "./DealCard";
-import { DealPagination, useDealPageSize } from "./Pagination";
+import { DealPagination, useDealPageSize, useSmallScreen } from "./Pagination";
 import { remapDealPage } from "../shared/layout";
-import {
-  clusterNearbyPins, fitNearbyMapView, focusMapOnPin, NEARBY_MAP_ZOOM_MAX, NEARBY_MAP_ZOOM_MIN,
-  osmEmbedUrl, panMapView, pinPositionInMap, zoomMapView,
-} from "../shared/location-input";
+import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
   parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
@@ -20,17 +17,11 @@ import {
 
 /** Nearby deals: GPS (permission-first, coordinates never stored by the
  *  server), preset areas for searching elsewhere, radius in miles or km,
- *  real OpenStreetMap frame + clustered deal pins + list/directions. */
-interface NearbyMapPin {
-  dealId: string;
-  title: string;
-  vendorName?: string;
-  lat: number;
-  lng: number;
-  distanceKm: number;
-  distanceMiles?: number;
-}
-
+ *  list/directions. Desktop keeps the real OpenStreetMap frame with
+ *  clustered deal pins; mobile shows no map at all (Silver, 1 Jan 2027:
+ *  "deals near you as it is but no need of maps now in mobile version") —
+ *  area/radius/list/cards stay exactly as they are. The deal page
+ *  "Where to redeem" map is separate and stays on every screen. */
 export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void; embedded?: boolean }) {
   const t = useText();
   const [presets, setPresets] = useState<{ id: string; label: string }[]>([]);
@@ -48,7 +39,6 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     catch { /* private mode: selection simply won't persist */ }
   }, [radiusState]);
   const [deals, setDeals] = useState<Deal[] | null>(null);
-  const [pins, setPins] = useState<NearbyMapPin[]>([]);
   const [, setUnlocated] = useState(0);
   const [unlocatedDeals, setUnlocatedDeals] = useState<Deal[]>([]);
   const [msg, setMsg] = useState("");
@@ -60,22 +50,8 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [centre, setCentre] = useState<{ lat: number; lng: number; label?: string } | null>(null);
   const [radiusKm, setRadiusKm] = useState(8.05);
   const [openCluster, setOpenCluster] = useState<string | null>(null);
-  // Pin tap focuses the shop address. The deal opens from this card or the list.
-  const [focusedPin, setFocusedPin] = useState<NearbyMapPin | null>(null);
-  // User zoom from the map buttons. Null means the fitted opening view.
-  // Wheel, pinch, double-tap, and hover never change zoom.
-  const [mapZoom, setMapZoom] = useState<number | null>(null);
-  // User pan from press-and-drag. Null means the fitted opening centre.
-  const [mapPan, setMapPan] = useState<{ lat: number; lng: number } | null>(null);
-  const [dragPx, setDragPx] = useState({ x: 0, y: 0 });
-  const [panning, setPanning] = useState(false);
-  const mapFitKey = useRef("");
-  const skipPinClick = useRef(false);
-  const panDrag = useRef<{
-    pointerId: number; x: number; y: number; t: number; type: string;
-    panning: boolean; scrollIntent: boolean;
-  } | null>(null);
   const dealPageSize = useDealPageSize();
+  const smallScreen = useSmallScreen();
   const prevDealPageSize = useRef(dealPageSize);
   useEffect(() => {
     const from = prevDealPageSize.current;
@@ -124,25 +100,11 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
             ...(rUnit === "mi" ? { radiusMiles: r } : { radiusKm: r }) });
       if (searchSeq.current !== seq) return;
       setDeals(result.deals.slice(0, dealPageSize));
-      setPins((result.pins ?? []).flatMap((pin) => pin.lat == null || pin.lng == null ? [] : [{
-        dealId: pin.dealId, title: pin.title, vendorName: pin.vendorName,
-        lat: pin.lat, lng: pin.lng, distanceKm: pin.distanceKm, distanceMiles: pin.distanceMiles,
-      }]));
       setTotalNearby(result.totalNearby ?? result.deals.length);
       if (result.page && result.page !== page) setNearbyPage(result.page);
       if (result.unlocatedPage && result.unlocatedPage !== unlocated)
         setUnlocatedPage(result.unlocatedPage);
-      const nextCentre = result.centre ?? (useCoords ? { ...useCoords } : null);
-      const nextFitKey = nextCentre
-        ? `${nextCentre.lat},${nextCentre.lng},${result.radiusKm}` : "";
-      if (nextFitKey !== mapFitKey.current) {
-        mapFitKey.current = nextFitKey;
-        setMapZoom(null);
-        setMapPan(null);
-        setDragPx({ x: 0, y: 0 });
-        setFocusedPin(null);
-      }
-      setCentre(nextCentre);
+      setCentre(result.centre ?? (useCoords ? { ...useCoords } : null));
       setRadiusKm(result.radiusKm); setOpenCluster(null);
       setUnlocated(result.unlocatedLiveDeals);
       setUnlocatedCount(result.unlocatedLiveDeals);
@@ -156,7 +118,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       if (!total) setMsg("");
     } catch (e) {
       if (searchSeq.current === seq) {
-        setDeals([]); setPins([]); setMsg(e instanceof Error ? e.message : "Nearby search failed.");
+        setDeals([]); setMsg(e instanceof Error ? e.message : "Nearby search failed.");
       }
     } finally { if (searchSeq.current === seq) setBusy(false); }
   };
@@ -175,109 +137,15 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     );
   };
 
-  const located = useMemo(() => pins.map((pin) => ({ pin, lat: pin.lat, lng: pin.lng })), [pins]);
-  const openPinnedDeal = async (dealId: string) => {
-    const listed = deals?.find((deal) => deal.id === dealId);
-    if (listed) { onOpen(listed); return; }
-    try { onOpen(await fetchDealDetail(dealId)); }
-    catch (e) { setMsg(e instanceof Error ? e.message : "Could not open that deal."); }
-  };
+  const located = useMemo(() => (deals ?? [])
+    .filter((d) => d.latitude != null && d.longitude != null)
+    .map((deal) => ({ deal, lat: deal.latitude!, lng: deal.longitude! })), [deals]);
   const clusters = useMemo(() => clusterNearbyPins(located), [located]);
-  const focusPinAddress = (pin: NearbyMapPin) => {
-    const currentZoom = mapViewRef.current?.zoom ?? 15;
-    const next = focusMapOnPin(pin, currentZoom);
-    setMapPan({ lat: next.lat, lng: next.lng });
-    setMapZoom(next.zoom);
-    setDragPx({ x: 0, y: 0 });
-    setFocusedPin(pin);
-    setOpenCluster(null);
-  };
-  const fittedView = centre && located.length
+  // No map on mobile: not rendered, so no iframe loads either.
+  const mapView = !smallScreen && centre && located.length
     ? fitNearbyMapView(centre, located, radiusKm, mapSize.width, mapSize.height) : null;
-  const mapView = fittedView
-    ? {
-        lat: mapPan?.lat ?? fittedView.lat,
-        lng: mapPan?.lng ?? fittedView.lng,
-        zoom: mapZoom ?? fittedView.zoom,
-      } : null;
-  const mapViewRef = useRef(mapView);
-  mapViewRef.current = mapView;
-  const zoomBy = (delta: number) => {
-    if (!mapView) return;
-    setMapZoom(zoomMapView(mapView, delta).zoom);
-  };
-  useEffect(() => {
-    const el = mapRef.current;
-    if (!el) return;
-    const blockPinchOrPanScroll = (e: TouchEvent) => {
-      if (e.touches.length > 1 || panDrag.current?.panning) e.preventDefault();
-    };
-    el.addEventListener("touchmove", blockPinchOrPanScroll, { passive: false });
-    return () => el.removeEventListener("touchmove", blockPinchOrPanScroll);
-  }, [deals?.length]);
-  const onMapPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(".sg-nearby-map-zoom, .sg-map-pin-card")) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (panDrag.current && panDrag.current.pointerId !== e.pointerId) {
-      panDrag.current = null;
-      setPanning(false);
-      setDragPx({ x: 0, y: 0 });
-      return;
-    }
-    panDrag.current = {
-      pointerId: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(),
-      type: e.pointerType, panning: false, scrollIntent: false,
-    };
-  };
-  const onMapPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = panDrag.current;
-    if (!drag || drag.pointerId !== e.pointerId || drag.scrollIntent) return;
-    if (e.pointerType === "mouse" && e.buttons === 0) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    const dist = Math.hypot(dx, dy);
-    if (!drag.panning) {
-      if (dist < 8) return;
-      if (drag.type === "touch") {
-        const sideways = Math.abs(dx) >= Math.abs(dy);
-        const clearDrag = Date.now() - drag.t >= 160;
-        if (!sideways && !clearDrag) {
-          drag.scrollIntent = true;
-          return;
-        }
-      }
-      drag.panning = true;
-      skipPinClick.current = true;
-      setPanning(true);
-      e.currentTarget.setPointerCapture(e.pointerId);
-    }
-    e.preventDefault();
-    setDragPx({ x: dx, y: dy });
-  };
-  const endMapPan = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = panDrag.current;
-    panDrag.current = null;
-    setPanning(false);
-    setDragPx({ x: 0, y: 0 });
-    if (!drag || drag.pointerId !== e.pointerId || !drag.panning) {
-      window.setTimeout(() => { skipPinClick.current = false; }, 0);
-      return;
-    }
-    const view = mapViewRef.current;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (view && Math.hypot(dx, dy) >= 8) {
-      const next = panMapView(view, dx, dy);
-      setMapPan({ lat: next.lat, lng: next.lng });
-    }
-    window.setTimeout(() => { skipPinClick.current = false; }, 0);
-  };
   const centrePos = mapView && centre
     ? pinPositionInMap(mapView, centre, mapSize.width, mapSize.height) : null;
-  const visibleDealCount = mapView
-    ? clusters.reduce((count, cluster) => pinPositionInMap(mapView, cluster, mapSize.width, mapSize.height)
-      ? count + cluster.items.length : count, 0)
-    : 0;
 
   return (
     <section className={embedded ? "sg-panel sg-nearby-home" : "sg-panel"} id="sg-nearby" aria-label="Nearby deals">
@@ -296,7 +164,6 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
         </label>
         <button className="sg-btn-ghost" disabled={busy} aria-busy={busy}
           onClick={() => { setNearbyPage(1); setUnlocatedPage(1);
-            setMapZoom(null); setMapPan(null); setDragPx({ x: 0, y: 0 }); setFocusedPin(null);
             void search(coords, preset, 1, 1); }}>{coords ? "Search from my GPS" : t("nearby.searchArea")}</button>
       </div>
       <div className="sg-chip-rail" aria-label="Radius">
@@ -326,79 +193,44 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       {deals && deals.length > 0 && (
         <>
           {mapView && (
-            <div className={"sg-nearby-map" + (panning ? " is-panning" : "")} ref={mapRef}
-              onPointerDown={onMapPointerDown} onPointerMove={onMapPointerMove}
-              onPointerUp={endMapPan} onPointerCancel={endMapPan}
-              onDoubleClick={(e) => e.preventDefault()}>
-              <div className="sg-nearby-map-stage"
-                style={{ transform: `translate(${dragPx.x}px, ${dragPx.y}px)` }}>
-                <iframe title="Map of nearby SaveGara deals" loading="lazy" tabIndex={-1}
-                  src={osmEmbedUrl(mapView, mapSize.width, mapSize.height)} />
-                <div className="sg-nearby-map-overlay">
-                  {centrePos && <span className="sg-map-centre" title="Search centre"
-                    style={{ left: `${centrePos.leftPct}%`, top: `${centrePos.topPct}%` }}>◎</span>}
-                  {clusters.map((cluster) => {
-                    const pos = pinPositionInMap(mapView, cluster, mapSize.width, mapSize.height);
-                    if (!pos) return null;
-                    const key = `${cluster.lat.toFixed(5)},${cluster.lng.toFixed(5)}`;
-                    const first = cluster.items[0].pin;
-                    return <button key={key} type="button"
-                      className={"sg-map-pin" + (cluster.items.length > 1 ? " is-cluster" : "")}
-                      style={{ left: `${pos.leftPct}%`, top: `${pos.topPct}%` }}
-                      aria-label={cluster.items.length > 1
-                        ? `${cluster.items.length} deals at ${first.vendorName ?? "this place"}`
-                        : `${first.title}, ${first.distanceKm} kilometres away`}
-                      title={cluster.items.length > 1
-                        ? `${cluster.items.length} deals here — tap to choose`
-                        : `${first.title} · show this address`}
-                      onClick={() => {
-                        if (skipPinClick.current) return;
-                        cluster.items.length > 1
-                          ? setOpenCluster(openCluster === key ? null : key)
-                          : focusPinAddress(first);
-                      }}>
-                      <span aria-hidden>📍</span>
-                      {cluster.items.length > 1 && <b>{cluster.items.length}</b>}
-                    </button>;
-                  })}
-                </div>
+            <div className="sg-nearby-map" ref={mapRef}>
+              <iframe title="Map of nearby SaveGara deals" loading="lazy"
+                src={osmEmbedUrl(mapView, mapSize.width, mapSize.height)} />
+              <div className="sg-nearby-map-overlay">
+                {centrePos && <span className="sg-map-centre" title="Search centre"
+                  style={{ left: `${centrePos.leftPct}%`, top: `${centrePos.topPct}%` }}>◎</span>}
+                {clusters.map((cluster) => {
+                  const pos = pinPositionInMap(mapView, cluster, mapSize.width, mapSize.height);
+                  if (!pos) return null;
+                  const key = `${cluster.lat.toFixed(5)},${cluster.lng.toFixed(5)}`;
+                  const first = cluster.items[0].deal;
+                  return <button key={key} type="button"
+                    className={"sg-map-pin" + (cluster.items.length > 1 ? " is-cluster" : "")}
+                    style={{ left: `${pos.leftPct}%`, top: `${pos.topPct}%` }}
+                    aria-label={cluster.items.length > 1
+                      ? `${cluster.items.length} deals at ${first.vendorName ?? "this place"}`
+                      : `${first.title}, ${first.distanceKm} kilometres away`}
+                    title={cluster.items.length > 1
+                      ? `${cluster.items.length} deals here — tap to choose`
+                      : `${first.title} · ${first.distanceKm} km`}
+                    onClick={() => cluster.items.length > 1
+                      ? setOpenCluster(openCluster === key ? null : key) : onOpen(first)}>
+                    <span aria-hidden>📍</span>
+                    {cluster.items.length > 1 && <b>{cluster.items.length}</b>}
+                  </button>;
+                })}
               </div>
-              {/* Blocks the OpenStreetMap embed from hover, wheel, pinch, and double-tap.
-                  Press and drag pans. A vertical touch swipe can still scroll the page. */}
-              <div className="sg-nearby-map-shield" aria-hidden="true" />
-              <div className="sg-nearby-map-zoom" role="group" aria-label="Map zoom">
-                <button type="button" aria-label="Zoom in"
-                  disabled={mapView.zoom >= NEARBY_MAP_ZOOM_MAX}
-                  onClick={() => zoomBy(1)}>+</button>
-                <button type="button" aria-label="Zoom out"
-                  disabled={mapView.zoom <= NEARBY_MAP_ZOOM_MIN}
-                  onClick={() => zoomBy(-1)}>−</button>
-              </div>
-              {focusedPin && (
-                <div className="sg-map-pin-card" role="group" aria-label="Shop address on the map">
-                  <strong>{focusedPin.vendorName ?? focusedPin.title}</strong>
-                  <span>{focusedPin.title}</span>
-                  <button type="button" onClick={() => void openPinnedDeal(focusedPin.dealId)}>Open deal</button>
-                  <button type="button" className="sg-map-pin-card-close" aria-label="Close shop address"
-                    onClick={() => setFocusedPin(null)}>×</button>
-                </div>
-              )}
+              <small>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>
+                {" "}· ◎ search centre · tap a pin{clusters.some((c) => c.items.length > 1) ? " · numbered pin = several deals at one place" : ""}</small>
             </div>
           )}
-          {mapView && (
-            <p className="sg-nearby-map-note">Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>
-              {" "}· ◎ search centre · drag to look around · tap a pin to see the address{clusters.some((c) => c.items.length > 1) ? " · numbered pin = several deals at one place" : ""}
-              {visibleDealCount === pins.length
-                ? ` · ${pins.length} deal${pins.length === 1 ? "" : "s"} on the map`
-                : ` · ${visibleDealCount} of ${pins.length} deals shown · the rest are in the list below`}</p>
-          )}
-          {openCluster && (() => {
+          {!smallScreen && openCluster && (() => {
             const cluster = clusters.find((c) => `${c.lat.toFixed(5)},${c.lng.toFixed(5)}` === openCluster);
             if (!cluster) return null;
             return <div className="sg-map-cluster-list" role="group" aria-label="Deals at this pin">
-              <strong>{cluster.items.length} deals at {cluster.items[0].pin.vendorName ?? "this place"}</strong>
-              {cluster.items.map(({ pin }) => <button key={pin.dealId} type="button" onClick={() => focusPinAddress(pin)}>
-                {pin.title} · {unit === "mi" ? `${pin.distanceMiles ?? pin.distanceKm} miles` : `${pin.distanceKm} km`} away →
+              <strong>{cluster.items.length} deals at {cluster.items[0].deal.vendorName ?? "this place"}</strong>
+              {cluster.items.map(({ deal }) => <button key={deal.id} type="button" onClick={() => onOpen(deal)}>
+                {deal.title} · {unit === "mi" ? `${deal.distanceMiles} miles` : `${deal.distanceKm} km`} away →
               </button>)}
             </div>;
           })()}

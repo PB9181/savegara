@@ -1,5 +1,5 @@
 import "./app.css";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
   CATEGORIES,
@@ -11,7 +11,6 @@ import {
   requestPasswordReset,
   customerSignup,
   resendEmailVerification,
-  customerPricePaisa,
   discountPct,
   fetchClaims,
   fetchDealDetail,
@@ -41,7 +40,6 @@ import {
   type DealsResult,
 } from "../shared/api";
 import { DealReviews, MyExtras, ReviewClaim } from "./Extras";
-import { ReceiptsSection, ReceiptViewer, WalletReceiptLine } from "./Receipts";
 import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiGet, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
@@ -51,12 +49,10 @@ import { encodePlusCode, shortAreaLabel } from "../shared/address";
 import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
+import { buildLandingBanners, type LandingBanner } from "../shared/banners";
 import { buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions, remapDealPage } from "../shared/layout";
-import { DealPagination, useBestStealsCap, useDealPageSize } from "./Pagination";
-import {
-  focusMapOnPin, NEARBY_MAP_ZOOM_MAX, NEARBY_MAP_ZOOM_MIN, osmEmbedUrl, panMapView,
-  pinPositionInMap, zoomMapView, type MapView,
-} from "../shared/location-input";
+import { DealPagination, useDealPageSize } from "./Pagination";
+import { osmEmbedUrl } from "../shared/location-input";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
 import { getSpeechRecognitionCtor, pickTranscript, recognitionLangFor, speakText,
@@ -167,6 +163,72 @@ function Reveal({ children }: { children: ReactNode }) {
   return <div ref={ref} className={visible ? "sg-reveal is-visible" : "sg-reveal"}>{children}</div>;
 }
 
+/** Landing banners (Silver, 1 Jan 2027): LetsDeal-style attractive
+ *  swipeable banners — one banner plus a peek of the next, snap
+ *  scrolling, dots. Content is real only (see shared/banners.ts):
+ *  biggest saving, popular category, ending soon, Plus, Nearby. */
+function LandingBanners({ banners, onBanner }: {
+  banners: LandingBanner[];
+  onBanner: (banner: LandingBanner) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(0);
+  if (!banners.length) return null;
+  const onScroll = () => {
+    const el = trackRef.current;
+    if (!el || !el.children.length) return;
+    const first = el.children[0] as HTMLElement;
+    const step = first.offsetWidth + 14;
+    setActive(Math.max(0, Math.min(banners.length - 1,
+      Math.round(el.scrollLeft / step))));
+  };
+  const goTo = (index: number) => {
+    const el = trackRef.current;
+    const child = el?.children[index] as HTMLElement | undefined;
+    if (!el || !child) return;
+    el.scrollTo({
+      left: child.offsetLeft - el.offsetLeft,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto" : "smooth",
+    });
+  };
+  return (
+    <section className="sg-banners-wrap" aria-label="Featured on SaveGara">
+      <div ref={trackRef} className="sg-banners" onScroll={onScroll}>
+        {banners.map((banner) => (
+          <button key={banner.id} type="button"
+            className={`sg-landing-banner tone-${banner.tone}`}
+            aria-label={`${banner.kicker}: ${banner.title}. ${banner.cta}`}
+            onClick={() => onBanner(banner)}>
+            {banner.imageUrl
+              ? <img src={banner.imageUrl} alt="" loading="lazy"
+                  width={960} height={540} decoding="async" />
+              : <span className="sg-banner-icon" aria-hidden>{banner.icon}</span>}
+            <span className="sg-banner-shade" aria-hidden />
+            <span className="sg-banner-body">
+              <small>{banner.kicker}</small>
+              <strong>{banner.title}</strong>
+              <span className="sg-banner-text">{banner.text}</span>
+              <span className="sg-banner-cta">{banner.cta} →</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {banners.length > 1 && (
+        <div className="sg-banner-dots" role="group" aria-label="Banner pages">
+          {banners.map((banner, index) => (
+            <button key={banner.id} type="button"
+              className={index === active ? "active" : ""}
+              aria-label={`Show banner ${index + 1}: ${banner.title}`}
+              aria-current={index === active ? "true" : undefined}
+              onClick={() => goTo(index)} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function App() {
   const [site, setSite] = useState<SiteStatus | null>(null);
   useEffect(() => { fetchSiteStatus().then(setSite).catch(() => setSite(null)); }, []);
@@ -229,7 +291,6 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   // 6 deals/page on smaller screens, 12 on desktop; crossing the
   // breakpoint keeps the first visible deal in view.
   const dealPageSize = useDealPageSize();
-  const bestStealsCap = useBestStealsCap();
   const prevDealPageSize = useRef(dealPageSize);
   useEffect(() => {
     const from = prevDealPageSize.current;
@@ -270,7 +331,6 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   const [walletPage, setWalletPage] = useState(1);
   const [claimsError, setClaimsError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [openReceipt, setOpenReceipt] = useState<string | null>(null);
   const [ownerPreview, setOwnerPreview] = useState(false);
   // Footer/old-link Nearby must always land on the visible homepage
   // section: clear filters first (Nearby is hidden while filtering),
@@ -337,26 +397,20 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   }, []);
   const comingSoonGate = site?.comingSoon && !ownerPreview;
 
-  const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
-    sort !== "trending" || Boolean(minRating) ||
-    Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
-    bookableOnly || Boolean(endingHours);
-
   useEffect(() => {
     let live = true;
     setSearching(true);
     fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: debouncedArea || undefined,
       maxPricePaisa: debouncedMaxPrice ? Math.round(parseFloat(debouncedMaxPrice) * 100) : undefined,
       minDiscountPct: debouncedMinDiscount ? parseFloat(debouncedMinDiscount) : undefined,
-      limit: tab === "home" && !filtersActive ? bestStealsCap + 1 : dealPageSize,
-      offset: tab === "home" && !filtersActive ? 0 : (dealPage - 1) * dealPageSize,
+      limit: dealPageSize, offset: (dealPage - 1) * dealPageSize,
       paymentMode: paymentMode || undefined, bookableOnly,
       minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) { setResult(r); setSearching(false); }
     });
     return () => { live = false; };
-  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage, dealPageSize, tab, filtersActive, bestStealsCap]);
+  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage, dealPageSize]);
   // If deals expired/were removed while on a later page, step back to the
   // last real page instead of showing an empty grid.
   useEffect(() => {
@@ -471,9 +525,52 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
     setEndingHours(""); setMinRating(""); setDealPage(1);
   };
-  const homeBestSteals = tab === "home" && !filtersActive;
-  const featured = homeBestSteals && dealPage === 1 && deals.length >= 4
+  const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
+    sort !== "trending" || Boolean(minRating) ||
+    Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
+    bookableOnly || Boolean(endingHours);
+  const featured = tab === "home" && !filtersActive && dealPage === 1 && deals.length >= 4
     ? (biggest[0] ?? deals[0]) : null;
+  // Landing banners from real data only: biggest/ending/category
+  // banners need real deals; Plus/Nearby are always true.
+  const landingBanners = useMemo(() => buildLandingBanners(
+    [...biggest, ...flash, ...railSource, ...deals]
+      .filter((deal, index, all) => all.findIndex((d) => d.id === deal.id) === index),
+    apiCats.filter((c) => !c.parentId).map((c) => ({
+      slug: c.slug, label: c.name, icon: c.icon ?? undefined,
+      dealCount: c.dealCount ?? 0,
+    })),
+    {
+      biggestKicker: t("banner.biggestKicker"),
+      endingKicker: t("banner.endingKicker"),
+      categoryKicker: t("banner.categoryKicker"),
+      plusKicker: t("banner.plusKicker"),
+      plusTitle: t("banner.plusTitle"),
+      plusText: t("banner.plusText"),
+      plusCta: t("banner.plusCta"),
+      nearbyKicker: t("banner.nearbyKicker"),
+      nearbyTitle: t("banner.nearbyTitle"),
+      nearbyText: t("banner.nearbyText"),
+      nearbyCta: t("banner.nearbyCta"),
+      grabCta: t("banner.grabCta"),
+      browseCta: t("banner.browseCta"),
+    },
+  ), [biggest, flash, railSource, deals, apiCats, t]);
+  const onLandingBanner = (banner: LandingBanner) => {
+    if (banner.kind === "deal" && banner.dealId) {
+      const deal = [...biggest, ...flash, ...railSource, ...deals]
+        .find((d) => d.id === banner.dealId);
+      if (deal) void openDeal(deal);
+    } else if (banner.kind === "category" && banner.categorySlug) {
+      setCategory(banner.categorySlug);
+      document.getElementById("sg-deals")
+        ?.scrollIntoView({ behavior: "smooth" });
+    } else if (banner.kind === "plus") {
+      setTab("rewards");
+    } else if (banner.kind === "nearby") {
+      goNearby();
+    }
+  };
   const categoryRails = tab === "home" && !filtersActive
     ? groupCategoryRails(railSource) : [];
   const rails = planRails({
@@ -625,6 +722,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
             </div>
           </section>
 
+          {!filtersActive && (
+            <LandingBanners banners={landingBanners} onBanner={onLandingBanner} />
+          )}
+
           <ScrollRail className="sg-chip-rail" ariaLabel="Quick filters">
             {QUICK_FILTERS.map((f) => (
               <button
@@ -769,7 +870,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   <h3><button type="button" className="sg-deal-title" onClick={() => void openDeal(featured)}>{featured.title}</button></h3>
                   {featured.description && <p className="sg-featured-desc">{featured.description}</p>}
                   <p className="sg-price-row"><s>{formatNpr(featured.normalPricePaisa)}</s>{" "}
-                    <strong>{formatNpr(customerPricePaisa(featured))}</strong></p>
+                    <strong>{formatNpr(featured.dealPricePaisa)}</strong></p>
                   <p className="sg-deal-meta"><span className={featured.quantityLeft <= 5 ? "sg-urgent" : undefined}>{featured.quantityLeft} left</span>
                     {featured.expiresAt ? <> · <Countdown expiresAt={featured.expiresAt} /></> : ""}</p>
                   <button className="sg-btn-grab" onClick={() => void openDeal(featured)}>{t("deal.grabThis")}</button>
@@ -819,7 +920,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               <>
               <div className="sg-deal-grid">
                 {deals.filter((deal) => deal.id !== featured?.id)
-                  .slice(0, homeBestSteals ? bestStealsCap : dealPageSize).map((deal) => (
+                  .slice(0, dealPageSize).map((deal) => (
                   <DealCard
                     key={deal.id}
                     deal={deal}
@@ -829,11 +930,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   />
                 ))}
               </div>
-              {!homeBestSteals && <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
+              <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
                 pageSize={dealPageSize} busy={searching} label="Deal list pages"
                 onPage={(page) => { setDealPage(page);
                   window.setTimeout(() => document.getElementById("sg-deals")
-                    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />}
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />
               </>
             )}
           </section>
@@ -882,11 +983,9 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel="Recommended deals">{rails.recommended.slice(0, 6).map((deal) => (
-                <div key={deal.id} className="sg-recommended-item">
-                  {deal.reason && <p className="sg-deal-reason">{deal.reason}</p>}
+                <div key={deal.id}>{deal.reason && <p className="sg-muted">{deal.reason}</p>}
                   <DealCard deal={deal} saved={saved.has(deal.id)}
-                    onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />
-                </div>))}
+                    onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} /></div>))}
               </ScrollRail>
             </section></Reveal>
           )}
@@ -967,14 +1066,10 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                       {cl.slot ? ` · ${cl.slot.date} ${cl.slot.startsAt}` : ""}
                       {cl.expiresAt ? <> · <Countdown expiresAt={cl.expiresAt} /></> : ""}
                     </p>
-                    {cl.feeStatus && !["none", "paid"].includes(cl.feeStatus) && ["issued", "pending_acceptance"].includes(cl.status) && (
-                      <BookingFeePay claimId={cl.id} onPaid={() => { setRefreshKey((k) => k + 1); void loadClaims(); }} onOpenReceipt={setOpenReceipt} />
-                    )}
-                    {["issued", "pending_acceptance", "checked_in"].includes(cl.status) && cl.claimCode && <>
+                    {["issued", "pending_acceptance", "checked_in"].includes(cl.status) && <>
                       <QrCode value={`SAVEGARA:${cl.claimCode}`} label={`Show QR or code ${cl.claimCode} at venue`} />
                       <p className="sg-claim-code">{cl.claimCode}</p>
                     </>}
-                    <WalletReceiptLine claim={cl} onOpen={setOpenReceipt} />
                     <p>
                       {cl.paymentMode === "pay_at_venue"
                         ? `Pay ${formatNpr(cl.balanceDuePaisa)} at the venue`
@@ -1036,7 +1131,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               </>
             )}
           </section>
-          {user && <><ReceiptsSection onOpen={setOpenReceipt} /><ReferralCard /><MyExtras /></>}
+          {user && <><ReferralCard /><MyExtras /></>}
         </>
       )}
 
@@ -1120,11 +1215,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
           saved={saved}
           onToggleSave={toggleSave}
           onOpenDeal={(d) => void openDeal(d)}
-          onOpenReceipt={setOpenReceipt}
         />
       )}
-
-      {openReceipt && <ReceiptViewer receiptNumber={openReceipt} onClose={() => setOpenReceipt(null)} />}
 
       {!comingSoonGate && !selected && <AskSaveGara user={user} company={site?.company}
         onSignIn={() => setTab("profile")}
@@ -1432,67 +1524,6 @@ function ForgotPassword(props: {
   );
 }
 
-function BookingFeePay({ claimId, onPaid, onOpenReceipt }: { claimId: string; onPaid: (claim: Claim) => void; onOpenReceipt?: (receiptNumber: string) => void }) {
-  const [info, setInfo] = useState<any>(null);
-  const [provider, setProvider] = useState("esewa");
-  const [txn, setTxn] = useState("");
-  const [msg, setMsg] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    try { setInfo(await apiGet<any>(`/claims/${claimId}/booking-fee`)); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not load the booking fee."); }
-  }, [claimId]);
-  useEffect(() => { void load(); }, [load]);
-  const claim = info?.claim;
-  const details = info?.payment?.details ?? {};
-  if (claim?.feeStatus === "paid" && claim.claimCode) {
-    return <div className="sg-form">
-      <p><strong>Deposit confirmed.</strong> Receipt {claim.receiptNumber}.</p>
-      {claim.receiptNumber && onOpenReceipt && (
-        <button className="sg-btn-ghost" onClick={() => onOpenReceipt(claim.receiptNumber!)}>Open receipt</button>
-      )}
-      <p className="sg-muted">Show this code at the venue. Pay {formatNpr(claim.balanceDuePaisa)} to the vendor.</p>
-      <p className="sg-claim-code">{claim.claimCode}</p>
-    </div>;
-  }
-  return <div className="sg-form">
-    <p><strong>Pay the deposit to secure this booking</strong></p>
-    <p>Deposit {formatNpr(claim?.bookingFeePaisa ?? 0)} to SaveGara. Pay {formatNpr(claim?.balanceDuePaisa ?? 0)} at the venue. Your code appears only after this deposit is confirmed.</p>
-    <p className="sg-muted">{info?.payment?.note}</p>
-    <p className="sg-muted">eSewa {details.esewa ?? "—"} · Khalti {details.khalti ?? "—"} · Fonepay/QR {details.fonepay ?? "—"} · Bank {details.bankName ?? "—"} {details.accountNumber ?? ""}</p>
-    {details.instructions && <p className="sg-muted">{details.instructions}</p>}
-    {claim?.feeStatus === "pending_verification" && <p className="sg-banner">Payment submitted. Waiting for confirmation. No code is issued yet.</p>}
-    {error && <p className="sg-error" role="alert">{error}</p>}
-    {msg && <p className="sg-banner">{msg}</p>}
-    {claim?.feeStatus !== "pending_verification" && <>
-      <label>Payment method
-        <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-          <option value="esewa">eSewa</option>
-          <option value="khalti">Khalti</option>
-          <option value="fonepay">Fonepay / NepalQR</option>
-          <option value="bank">Bank transfer</option>
-        </select>
-      </label>
-      <label>Transaction ID<input value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="Wallet or bank reference" /></label>
-      <button className="sg-btn-grab" disabled={busy || txn.trim().length < 4} onClick={async () => {
-        setBusy(true); setError(""); setMsg("");
-        try {
-          const r = await apiPost<any>(`/claims/${claimId}/booking-fee/pay`, { provider, transactionRef: txn.trim() });
-          setMsg(r.message);
-          await load();
-        } catch (e) { setError(e instanceof Error ? e.message : "Payment could not be submitted."); }
-        finally { setBusy(false); }
-      }}>Submit booking-fee payment</button>
-    </>}
-    <button className="sg-btn-ghost" onClick={async () => {
-      await load();
-      const latest = await apiGet<any>(`/claims/${claimId}/booking-fee`).catch(() => null);
-      if (latest?.claim?.feeStatus === "paid") onPaid({ id: claimId, claimCode: latest.claim.claimCode, status: "issued", dealId: "", dealTitle: "", partySize: 1, paymentMode: "pay_at_venue", balanceDuePaisa: latest.claim.balanceDuePaisa, feeStatus: "paid", receiptNumber: latest.claim.receiptNumber, bookingFeePaisa: latest.claim.bookingFeePaisa });
-    }}>Check payment status</button>
-  </div>;
-}
-
 function OtpVerify({
   user, onVerified, actionLabel,
 }: {
@@ -1574,10 +1605,10 @@ function DealMedia({ deal }: { deal: Deal }) {
   useEffect(() => {
     // Share/SEO: title + description follow the open deal.
     const prevTitle = document.title;
-    document.title = `${deal.title} — ${formatNpr(customerPricePaisa(deal))} at ${deal.vendorName} | SaveGara`;
+    document.title = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} | SaveGara`;
     const meta = document.querySelector('meta[name="description"]');
     const prevDesc = meta?.getAttribute("content") ?? "";
-    meta?.setAttribute("content", `${deal.title} at ${deal.vendorName}${deal.area ? `, ${deal.area}` : ""}: ${formatNpr(customerPricePaisa(deal))} instead of ${formatNpr(deal.normalPricePaisa)} on SaveGara.`);
+    meta?.setAttribute("content", `${deal.title} at ${deal.vendorName}${deal.area ? `, ${deal.area}` : ""}: ${formatNpr(deal.dealPricePaisa)} instead of ${formatNpr(deal.normalPricePaisa)} on SaveGara.`);
     return () => { document.title = prevTitle; meta?.setAttribute("content", prevDesc); };
   }, [deal.id]);
   return <>
@@ -1597,7 +1628,7 @@ function DealMedia({ deal }: { deal: Deal }) {
       style={{ width: "100%", maxHeight: 300, borderRadius: 16, marginBottom: 12, background: "#000" }} />}
     <p><button className="sg-btn-ghost" onClick={async () => {
       const url = `${window.location.origin}/?deal=${deal.id}`;
-      const text = `${deal.title} — ${formatNpr(customerPricePaisa(deal))} at ${deal.vendorName} on SaveGara`;
+      const text = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} on SaveGara`;
       if (navigator.share) { try { await navigator.share({ title: deal.title, text, url }); } catch { /* user cancelled */ } }
       else { await navigator.clipboard?.writeText(`${text} ${url}`).catch(() => {}); window.alert("Deal link copied — share it anywhere."); }
     }}>Share this deal</button></p>
@@ -1617,9 +1648,7 @@ function OpeningHours({ deal }: { deal: Deal }) {
 
 /** "Where to redeem" — real map with the shop pin, like Groupon's
  *  (Silver, 28 Dec 2026). OpenStreetMap embed, no API key/billing.
- *  No pin saved yet = no fake map: address + directions search only.
- *  Same interaction as Nearby: hover does not move the map; press and
- *  drag pans; zoom changes only from the Zoom in / Zoom out buttons. */
+ *  No pin saved yet = no fake map: address + directions search only. */
 function WhereToRedeem({ deal }: { deal: Deal }) {
   const t = useText();
   const lat = deal.address?.latitude ?? deal.latitude;
@@ -1628,135 +1657,14 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
   const addressText = deal.address?.formatted || deal.branchAddress || `${deal.area}, ${deal.city}`;
   const directions = deal.address?.directionsUrl
     || (hasPin ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}` : undefined);
-  const shop = hasPin ? { lat: lat!, lng: lng! } : null;
-  const mapRef = useRef<HTMLDivElement>(null);
-  const [mapSize, setMapSize] = useState({ width: 800, height: 300 });
-  const [view, setView] = useState<MapView | null>(shop ? { ...shop, zoom: 16 } : null);
-  const [dragPx, setDragPx] = useState({ x: 0, y: 0 });
-  const [panning, setPanning] = useState(false);
-  const viewRef = useRef(view);
-  viewRef.current = view;
-  const skipPinClick = useRef(false);
-  const panDrag = useRef<{
-    pointerId: number; x: number; y: number; t: number; type: string;
-    panning: boolean; scrollIntent: boolean;
-  } | null>(null);
-  const focusShop = () => {
-    const current = viewRef.current;
-    if (!shop || !current || skipPinClick.current) return;
-    setView(focusMapOnPin(shop, current.zoom));
-    setDragPx({ x: 0, y: 0 });
-  };
-  useEffect(() => {
-    setView(shop ? { lat: shop.lat, lng: shop.lng, zoom: 16 } : null);
-    setDragPx({ x: 0, y: 0 });
-    setPanning(false);
-  }, [shop?.lat, shop?.lng, deal.id]);
-  useEffect(() => {
-    const el = mapRef.current;
-    if (!el) return;
-    const update = () => setMapSize({
-      width: Math.max(240, el.clientWidth),
-      height: Math.max(180, el.clientHeight),
-    });
-    update();
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    const blockPinchOrPanScroll = (e: TouchEvent) => {
-      if (e.touches.length > 1 || panDrag.current?.panning) e.preventDefault();
-    };
-    el.addEventListener("touchmove", blockPinchOrPanScroll, { passive: false });
-    return () => {
-      observer?.disconnect();
-      el.removeEventListener("touchmove", blockPinchOrPanScroll);
-    };
-  }, [hasPin]);
-  const zoomBy = (delta: number) => {
-    setView((current) => current ? zoomMapView(current, delta) : current);
-  };
-  const onMapPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(".sg-redeem-map-zoom, .sg-redeem-map small")) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (panDrag.current && panDrag.current.pointerId !== e.pointerId) {
-      panDrag.current = null;
-      setPanning(false);
-      setDragPx({ x: 0, y: 0 });
-      return;
-    }
-    panDrag.current = {
-      pointerId: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(),
-      type: e.pointerType, panning: false, scrollIntent: false,
-    };
-  };
-  const onMapPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = panDrag.current;
-    if (!drag || drag.pointerId !== e.pointerId || drag.scrollIntent) return;
-    if (e.pointerType === "mouse" && e.buttons === 0) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    const dist = Math.hypot(dx, dy);
-    if (!drag.panning) {
-      if (dist < 8) return;
-      if (drag.type === "touch") {
-        const sideways = Math.abs(dx) >= Math.abs(dy);
-        const clearDrag = Date.now() - drag.t >= 160;
-        if (!sideways && !clearDrag) {
-          drag.scrollIntent = true;
-          return;
-        }
-      }
-      drag.panning = true;
-      skipPinClick.current = true;
-      setPanning(true);
-      e.currentTarget.setPointerCapture(e.pointerId);
-    }
-    e.preventDefault();
-    setDragPx({ x: dx, y: dy });
-  };
-  const endMapPan = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = panDrag.current;
-    panDrag.current = null;
-    setPanning(false);
-    setDragPx({ x: 0, y: 0 });
-    if (!drag || drag.pointerId !== e.pointerId || !drag.panning) {
-      window.setTimeout(() => { skipPinClick.current = false; }, 0);
-      return;
-    }
-    const current = viewRef.current;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (current && Math.hypot(dx, dy) >= 8) setView(panMapView(current, dx, dy));
-    window.setTimeout(() => { skipPinClick.current = false; }, 0);
-  };
-  const pinPos = view && shop
-    ? pinPositionInMap(view, shop, mapSize.width, mapSize.height) : null;
   return (
     <section className="sg-redeem" aria-label={t("deal.whereRedeem")}>
       <h3>{t("deal.whereRedeem")}</h3>
-      {hasPin && view ? (
-        <div className={"sg-redeem-map" + (panning ? " is-panning" : "")} ref={mapRef}
-          onPointerDown={onMapPointerDown} onPointerMove={onMapPointerMove}
-          onPointerUp={endMapPan} onPointerCancel={endMapPan}
-          onDoubleClick={(e) => e.preventDefault()}>
-          <div className="sg-redeem-map-stage"
-            style={{ transform: `translate(${dragPx.x}px, ${dragPx.y}px)` }}>
-            <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy" tabIndex={-1}
-              src={osmEmbedUrl(view, mapSize.width, mapSize.height)} />
-            {pinPos && <button type="button" className="sg-redeem-pin"
-              aria-label={`Show ${deal.vendorName} address on the map`}
-              title={`${deal.vendorName} · show this address`}
-              style={{ left: `${pinPos.leftPct}%`, top: `${pinPos.topPct}%` }}
-              onClick={focusShop}>📍</button>}
-          </div>
-          <div className="sg-redeem-map-shield" aria-hidden="true" />
-          <div className="sg-redeem-map-zoom" role="group" aria-label="Map zoom">
-            <button type="button" aria-label="Zoom in"
-              disabled={view.zoom >= NEARBY_MAP_ZOOM_MAX}
-              onClick={() => zoomBy(1)}>+</button>
-            <button type="button" aria-label="Zoom out"
-              disabled={view.zoom <= NEARBY_MAP_ZOOM_MIN}
-              onClick={() => zoomBy(-1)}>−</button>
-          </div>
+      {hasPin ? (
+        <div className="sg-redeem-map">
+          <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy"
+            src={osmEmbedUrl({ lat, lng, zoom: 16 }, 800, 420)} />
+          <span className="sg-redeem-pin" aria-hidden>📍</span>
           <small>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></small>
         </div>
       ) : (
@@ -1789,7 +1697,7 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
 }
 
 function DealDetail({
-  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal, onOpenReceipt,
+  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal,
 }: {
   deal: Deal;
   user: Customer | null;
@@ -1800,7 +1708,6 @@ function DealDetail({
   saved: Set<string>;
   onToggleSave: (d: Deal) => void;
   onOpenDeal: (d: Deal) => void;
-  onOpenReceipt: (receiptNumber: string) => void;
 }) {
   const t = useText();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -1850,15 +1757,6 @@ function DealDetail({
       .then((r) => setRelated(r.deals.filter((d) => d.id !== deal.id).slice(0, cap)))
       .catch(() => setRelated([]));
   }, [deal.id, dealPageSize]);
-  useEffect(() => {
-    if (!user || deal.feeModel !== "booking_fee") return;
-    fetchClaims().then((rows) => {
-      const open = rows.find((cl) => cl.dealId === deal.id && ["pending_acceptance", "issued"].includes(cl.status));
-      if (!open) return;
-      setClaim(open);
-      setStep("done");
-    }).catch(() => {});
-  }, [user, deal.id, deal.feeModel]);
   const pointsBalance = user?.pointsBalance ?? 0;
   const maxPointsDiscount = Math.floor(deal.dealPricePaisa * 0.2 / 1000) * 1000;
   const pointsDiscount = usePoints
@@ -1866,12 +1764,11 @@ function DealDetail({
 
   const slots = deal.bookableSlots ?? [];
   const needsSlot = slots.length > 0;
-  const bookingFeeDeal = deal.feeModel === "booking_fee";
-  const needsVerified = bookingFeeDeal || deal.paymentMode !== "pay_at_venue";
+  const needsVerified = deal.paymentMode !== "pay_at_venue";
   const inclusions = parseInclusions(deal.terms);
   const faqs = buildDealFaqs({
     paymentMode: deal.paymentMode,
-    priceText: formatNpr(customerPricePaisa(deal)),
+    priceText: formatNpr(deal.dealPricePaisa),
     normalPriceText: formatNpr(deal.normalPricePaisa),
     quantityLeft: deal.quantityLeft,
     expiresText: deal.expiresAt ? `ends ${new Date(deal.expiresAt).toLocaleDateString()}` : undefined,
@@ -1927,9 +1824,7 @@ function DealDetail({
       ? "Grab deal — create free account"
       : needsVerified && !user.mobileVerified
         ? "Grab deal — verify mobile to claim"
-        : bookingFeeDeal
-          ? "Book — verify mobile and pay the deposit"
-          : "Grab deal — get my code";
+        : "Grab deal — get my code";
 
   return (
     <div className="sg-sheet-backdrop" role="dialog" aria-modal="true" aria-label={deal.title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -1996,7 +1891,7 @@ function DealDetail({
           <aside className="sg-buy-box" id="sg-buy-box" aria-label="Buy this deal">
             <p className="sg-price-row">
               <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
-              <strong>{formatNpr(customerPricePaisa(deal))}</strong>{" "}
+              <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
               {discountPct(deal) > 0 && <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>}
             </p>
             {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus member price {formatNpr(deal.memberPricePaisa)}</p> : null}
@@ -2008,20 +1903,14 @@ function DealDetail({
               {deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
             </p>
             <p className="sg-muted">
-              {bookingFeeDeal
-                ? `Total ${formatNpr(customerPricePaisa(deal))}, ${deal.customerDiscountPct ?? discountPct(deal)}% off ${formatNpr(deal.normalPricePaisa)}. Pay a ${formatNpr(deal.bookingFeePaisa ?? 0)} deposit to SaveGara to secure the booking. Pay ${formatNpr(deal.dealPricePaisa)} at the venue.`
-                : deal.paymentMode === "pay_at_venue"
+              {deal.paymentMode === "pay_at_venue"
                 ? "Pay at venue — claim with your free account, no subscription needed"
                 : "Money passes through SaveGara first; vendor is paid after redemption"}
             </p>
 
-            {step === "done" && claim && claim.feeStatus && claim.feeStatus !== "none" && claim.feeStatus !== "paid" ? (
-              <BookingFeePay claimId={claim.id} onPaid={(paid) => setClaim(paid)} onOpenReceipt={onOpenReceipt} />
-            ) : step === "done" && claim ? (
+            {step === "done" && claim ? (
               <div className="sg-form">
                 <p><strong>🎉 Offer accepted — you're entitled.</strong></p>
-                {claim.receiptNumber && <p className="sg-muted">Receipt {claim.receiptNumber}. Pay {formatNpr(claim.balanceDuePaisa)} at the venue.{" "}
-                  <button className="sg-btn-ghost" onClick={() => onOpenReceipt(claim.receiptNumber!)}>Open receipt</button></p>}
                 <p className="sg-muted">Show this code at {deal.vendorName}:</p>
                 <p className="sg-claim-code">{claim.claimCode}</p>
                 <p>
@@ -2137,7 +2026,7 @@ function DealDetail({
         </div>
         {step === "detail" && (
           <div className="sg-mobile-buybar">
-            <div><strong>{formatNpr(customerPricePaisa(deal))}</strong>{" "}
+            <div><strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
               <s>{formatNpr(deal.normalPricePaisa)}</s>
               <small>{discountPct(deal) > 0 ? `${discountPct(deal)}% off · ` : ""}{deal.quantityLeft} left</small></div>
             <button className="sg-btn-grab" disabled={busy || ended} onClick={() => grab(user)}>{ended ? "Sold out" : t("deal.grab")}</button>
@@ -2627,7 +2516,7 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
             <p style={{ whiteSpace: "pre-wrap" }}>{m.text}</p>
             {m.deals?.slice(0, dealPageSize).map((d) => (
               <button key={d.id} className="sg-chat-deal" onClick={() => onOpenDeal(d)}>
-                <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(customerPricePaisa(d))}{" "}
+                <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(d.dealPricePaisa)}{" "}
                 <s>{formatNpr(d.normalPricePaisa)}</s> · {d.quantityLeft} left — View &amp; claim
               </button>
             ))}
