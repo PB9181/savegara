@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { post } from "../shared/portal-api";
 import { encodePlusCode, isOutsideNepalPin } from "../shared/address";
 import {
-  isGoogleShortMapLink, nominatimSearchUrl, osmEmbedUrl, panMapView,
-  parseLocationInput, parseNominatimResults, pinPositionInMap,
-  pointFromMapClick, searchVendorMapPlaces,
+  isGoogleShortMapLink, nominatimSearchUrl,
+  parseLocationInput, parseNominatimResults, searchVendorMapPlaces,
   type MapPlace, type MapView, type PinPoint,
 } from "../shared/location-input";
+import { OsmMap } from "../shared/OsmMap";
 
 /**
  * Laptop pin picker: search an area (e.g. Balaju), click the exact shop on
@@ -30,20 +30,7 @@ export function PinPicker({ value, onChange, initialArea }: {
   const [paste, setPaste] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const [size, setSize] = useState({ width: 800, height: 420 });
-  const frameRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ x: number; y: number } | null>(null);
   const queryTouchedRef = useRef(false);
-
-  useEffect(() => {
-    const el = frameRef.current;
-    if (!el) return;
-    const update = () => setSize({ width: Math.max(280, el.clientWidth), height: Math.max(240, el.clientHeight || 360) });
-    update();
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    return () => observer?.disconnect();
-  }, []);
 
   // Typing the branch Area (e.g. Balaju) pre-fills map search until the
   // vendor edits the search box themselves.
@@ -129,7 +116,14 @@ export function PinPicker({ value, onChange, initialArea }: {
     setMsg(`Pin set ✓ ${parsed.plusCode}${parsed.note ? ` — ${parsed.note}` : ""}`);
   };
 
-  const pinPos = value ? pinPositionInMap(view, value, size.width, size.height) : null;
+  const dropPin = (pin: PinPoint) => {
+    if (isOutsideNepalPin(pin.lat, pin.lng)) {
+      setMsg("Pin must be in Nepal — search your shop area above and click the shop instead.");
+      return;
+    }
+    onChange(pin);
+    setMsg(`Pin dropped ✓ ${encodePlusCode(pin.lat, pin.lng)} — zoom in and click again if it is not exactly on your shop.`);
+  };
   return <div className="pt-pin-picker">
     <div className="pt-pin-search">
       <label>Search area / landmark
@@ -144,51 +138,17 @@ export function PinPicker({ value, onChange, initialArea }: {
       {results.slice(0, 6).map((place) => <button type="button" key={place.id}
         className="pt-pin-result" onClick={() => centreOn(place)}>📍 {place.label}</button>)}
     </div>}
-    <div className="pt-pin-map" ref={frameRef}>
-      <iframe title="Shop location map — click your exact shop" loading="lazy"
-        src={osmEmbedUrl(view, size.width, size.height)} />
-      <div className="pt-pin-overlay" role="button" tabIndex={0}
-        aria-label="Map. Click your exact shop to drop the pin. Drag to move the map."
-        onPointerDown={(e) => { dragRef.current = { x: e.clientX, y: e.clientY }; }}
-        onPointerUp={(e) => {
-          const start = dragRef.current; dragRef.current = null;
-          if (!start) return;
-          const dx = e.clientX - start.x, dy = e.clientY - start.y;
-          if (Math.hypot(dx, dy) > 6) { setView((v) => panMapView(v, dx, dy)); return; }
-          const rect = frameRef.current!.getBoundingClientRect();
-          const pin = pointFromMapClick(view, rect.width, rect.height,
-            e.clientX - rect.left, e.clientY - rect.top);
-          if (isOutsideNepalPin(pin.lat, pin.lng)) {
-            setMsg(`That pin (${encodePlusCode(pin.lat, pin.lng)}) is outside Nepal — search your shop area and click the shop instead.`);
-            return;
-          }
-          onChange(pin);
-          setMsg(`Pin dropped ✓ ${encodePlusCode(pin.lat, pin.lng)} — zoom in and click again if it is not exactly on your shop.`);
-        }}
-        onKeyDown={(e) => {
-          const step = 60;
-          if (e.key === "ArrowLeft") setView((v) => panMapView(v, step, 0));
-          else if (e.key === "ArrowRight") setView((v) => panMapView(v, -step, 0));
-          else if (e.key === "ArrowUp") setView((v) => panMapView(v, 0, step));
-          else if (e.key === "ArrowDown") setView((v) => panMapView(v, 0, -step));
-          else if (e.key === "Enter") {
-            if (isOutsideNepalPin(view.lat, view.lng)) {
-              setMsg("Map centre is outside Nepal — search your shop area first.");
-              e.preventDefault(); return;
-            }
-            onChange({ lat: view.lat, lng: view.lng });
-            setMsg(`Pin set at map centre ✓ ${encodePlusCode(view.lat, view.lng)}`);
-          } else return;
-          e.preventDefault();
-        }}>
-        {pinPos && <span className="pt-pin-marker" style={{ left: `${pinPos.leftPct}%`, top: `${pinPos.topPct}%` }}>📍</span>}
-      </div>
-      <div className="pt-pin-zoom">
-        <button type="button" aria-label="Zoom in" onClick={() => setView((v) => ({ ...v, zoom: Math.min(19, v.zoom + 1) }))}>+</button>
-        <button type="button" aria-label="Zoom out" onClick={() => setView((v) => ({ ...v, zoom: Math.max(11, v.zoom - 1) }))}>−</button>
-      </div>
+    <div className="pt-pin-map">
+      <OsmMap view={view} onViewChange={setView} initialView={view}
+        ariaLabel="Map of Nepal. Drag to move the map, scroll or pinch to zoom, click your exact shop to drop the pin."
+        onMapClick={dropPin}
+        markers={value && !isOutsideNepalPin(value.lat, value.lng) ? [{
+          id: "shop-pin", lat: value.lat, lng: value.lng,
+          label: `Shop pin ${encodePlusCode(value.lat, value.lng)}`,
+          className: "pt-pin-marker", content: "📍",
+        }] : []} />
     </div>
-    <p className="pt-muted pt-pin-help">Click your exact shop to drop the pin · drag to move map · +/− to zoom.
+    <p className="pt-muted pt-pin-help">Drag to move the map · scroll/pinch or +/− to zoom · click your exact shop to drop the pin. The pin stays where you drop it, inside Nepal.
       Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> — no API key, no billing.</p>
     <div className="pt-pin-paste">
       <label>Or paste Google Maps link / Plus Code / coordinates
