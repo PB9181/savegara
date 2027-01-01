@@ -11,6 +11,7 @@ import { QrCode, downloadPoster } from "../shared/QrCode";
 import { Copywriter, PriceProof, BusinessDetails } from "./Batch2";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
+import { parseVoucherCode, cameraErrorMessage, chooseQrDecoder } from "../shared/voucher-scan";
 
 type Tab = "bookings" | "offers" | "sales" | "business";
 
@@ -52,17 +53,6 @@ function VendorApp() {
         </div>
       </header>
       {me.vendor.emailVerified === false && <VendorEmailVerifyBanner email={me.vendor.email} />}
-      <section className="pt-card" aria-label="Onboarding checklist">
-        <h2>Onboarding checklist</h2>
-        <ul className="pt-muted">
-          <li>Contract signed: {me.vendor.contractSigned ? "yes" : "not yet — sign in Business"}</li>
-          <li>Email verified: {me.vendor.emailVerified === false ? "not yet" : "yes"}</li>
-          <li>Current fee pair accepted: {(me.vendor as any).feeAgreementAccepted ? "yes" : "not yet — accept in Sales"}</li>
-          <li>Booking-fee deal: {((me.vendor as any).bookingFeeDealCount ?? 0) > 0
-            ? `yes (${(me.vendor as any).bookingFeeDealCount})`
-            : "none yet"}</li>
-        </ul>
-      </section>
       {!(me.vendor as any).publishGate?.canPublish && <p className="pt-alert" role="status">
         <strong>Drafts only for now — customers cannot see your offers yet.</strong>{" "}
         To publish you need: Nexus approval {(me.vendor as any).publishGate?.approved ? "✓" : "— waiting"} ·
@@ -79,7 +69,7 @@ function VendorApp() {
       </nav>
       {tab === "bookings" && <Bookings />}
       {tab === "offers" && <Offers me={me} />}
-      {tab === "sales" && <><Analytics /><BookingFeeSales /><Payouts /></>}
+      {tab === "sales" && <><Analytics /><Payouts /></>}
       {tab === "business" && <div className="pt-business">
         <p className="pt-muted pt-business-intro">Essentials first. Open a section only when you need it.</p>
         {company && (company.vendorEmail || company.vendorPhone || company.supportEmail || company.supportPhone) &&
@@ -270,6 +260,12 @@ function Bookings() {
   const [code, setCode] = useState(""); const [msg, setMsg] = useState(""); const [error, setError] = useState("");
   const [scanMode, setScanMode] = useState<"redeem" | "check-in">("redeem");
   const [scanning, setScanning] = useState(false);
+  const [scannedCode, setScannedCode] = useState("");
+  const [torchOn, setTorchOn] = useState(false);
+  const [torchAvailable, setTorchAvailable] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanStopRef = useRef(false);
 
   const ordersSeq = useRef(0); const pagedRef = useRef(false);
   const [acting, setActing] = useState(false);
@@ -293,7 +289,7 @@ function Bookings() {
   useEffect(() => { setLoading(true); loadOrders(); }, [loadOrders]);
   // Quiet auto-refresh so a busy counter sees new claims without tapping.
   useEffect(() => {
-    const t = setInterval(() => { if (!document.hidden && !pagedRef.current) { loadOrders(); notes.reload(); } }, 10000);
+    const t = setInterval(() => { if (!document.hidden && !pagedRef.current) { loadOrders(); notes.reload(); } }, 30000);
     return () => clearInterval(t);
   }, [loadOrders]);
 
@@ -303,7 +299,10 @@ function Bookings() {
     catch (e: any) { setNoteError(e.message); }
   }
   async function submitCode(raw: string, mode: "redeem" | "check-in" = scanMode) {
-    setMsg(""); setError("");
+    const parsed = parseVoucherCode(raw);
+    if (!parsed) { setMsg(""); setError("That is not a SaveGara code. It looks like SG-123456 — check the customer's Wallet."); return; }
+    raw = parsed;
+    setMsg(""); setError(""); setScannedCode("");
     try {
       if (mode === "check-in") {
         const r = await post<any>("/vendor/orders/check-in", { claimCode: raw.trim() });
@@ -315,29 +314,81 @@ function Bookings() {
       setCode(""); loadOrders(); notes.reload();
     } catch (err: any) { setError(err.message); }
   }
+  function stopCamera() {
+    scanStopRef.current = true;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setScanning(false); setTorchOn(false); setTorchAvailable(false);
+  }
+  useEffect(() => () => { scanStopRef.current = true; streamRef.current?.getTracks().forEach((t) => t.stop()); }, []);
+  async function toggleTorch() {
+    const track = streamRef.current?.getVideoTracks()[0] as any;
+    if (!track?.applyConstraints) return;
+    try { await track.applyConstraints({ advanced: [{ torch: !torchOn }] }); setTorchOn(!torchOn); } catch { /* torch unsupported */ }
+  }
   async function scanWithCamera() {
-    // Real QR scanning where the browser supports it; typed code always works.
-    const BD = (window as any).BarcodeDetector;
-    if (!BD || !navigator.mediaDevices?.getUserMedia) {
-      setError("Camera QR scanning is not supported in this browser — type the SG code instead."); return;
+    setMsg(""); setError(""); setScannedCode("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("This browser cannot open the camera here. Open app.savegara.com/vendor in Chrome, or type the SG code below."); return;
     }
-    setScanning(true); setError("");
-    let stream: MediaStream | null = null;
+    scanStopRef.current = false;
+    setScanning(true);
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-      const video = document.createElement("video");
-      video.srcObject = stream; video.setAttribute("playsinline", "true");
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      if (scanStopRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
+      streamRef.current = stream;
+      const track = stream.getVideoTracks()[0] as any;
+      setTorchAvailable(Boolean(track?.getCapabilities?.().torch));
+      // Wait for the viewfinder <video> to mount, then show the camera in it.
+      // (Old bug: video was created detached and never shown — nothing to aim with.)
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const video = videoRef.current;
+      if (!video) throw new Error("viewfinder missing");
+      video.srcObject = stream;
+      video.muted = true;
       await video.play();
-      const detector = new BD({ formats: ["qr_code"] });
-      const deadline = Date.now() + 30000;
-      while (Date.now() < deadline) {
-        const codes = await detector.detect(video).catch(() => []);
-        if (codes?.[0]?.rawValue) { await submitCode(String(codes[0].rawValue)); return; }
-        await new Promise((r) => setTimeout(r, 250));
+      const BD = (window as any).BarcodeDetector;
+      const kind = chooseQrDecoder(Boolean(BD));
+      const detector = kind === "barcode-detector" ? new BD({ formats: ["qr_code"] }) : null;
+      const jsQR = kind === "jsqr" ? (await import("jsqr")).default : null;
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const deadline = Date.now() + 60000;
+      while (!scanStopRef.current && Date.now() < deadline) {
+        let rawValue = "";
+        try {
+          if (detector) {
+            const codes = await detector.detect(video);
+            rawValue = codes?.[0]?.rawValue ?? "";
+          } else if (jsQR && ctx && video.videoWidth > 0) {
+            const scale = Math.min(1, 800 / video.videoWidth);
+            canvas.width = Math.round(video.videoWidth * scale);
+            canvas.height = Math.round(video.videoHeight * scale);
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            rawValue = jsQR(img.data, img.width, img.height, { inversionAttempts: "attemptBoth" })?.data ?? "";
+          }
+        } catch { /* one bad frame — keep scanning */ }
+        const parsed = parseVoucherCode(rawValue);
+        if (parsed) {
+          stopCamera();
+          setCode(parsed); setScannedCode(parsed);
+          setMsg(`Scanned ${parsed} ✓ Check it is this customer, then tap ${scanMode === "redeem" ? "“Redeem now”" : "“Check in now”"} below.`);
+          return;
+        }
+        if (rawValue) setError("That QR is not a SaveGara voucher — point at the QR in the customer's SaveGara Wallet.");
+        await new Promise((r) => setTimeout(r, 200));
       }
-      setError("No QR seen in 30 seconds — try again or type the SG code.");
-    } catch { setError("Camera permission denied — type the SG code instead."); }
-    finally { stream?.getTracks().forEach((t) => t.stop()); setScanning(false); }
+      if (!scanStopRef.current) setError("No SaveGara QR seen. Move closer, avoid glare, or type the SG code below.");
+    } catch (err) {
+      if (!scanStopRef.current) setError(cameraErrorMessage(err));
+    } finally {
+      if (streamRef.current) stopCamera(); else setScanning(false);
+    }
   }
   async function act(path: string, body: unknown, okMsg: string) {
     if (acting) return;
@@ -359,12 +410,26 @@ function Bookings() {
           aria-pressed={scanMode === "check-in"} onClick={() => setScanMode("check-in")}>Check in (arrived)</button>
       </div>
       {msg && <p className="pt-ok">{msg}</p>}{error && <p className="pt-error" role="alert">{error}</p>}
+      {!scanning && <button type="button" className="pt-btn-accent pt-scan-btn" onClick={scanWithCamera}>
+        📷 Scan customer QR</button>}
+      {scanning && <div className="pt-scan-box">
+        <video ref={videoRef} className="pt-scan-video" playsInline muted autoPlay aria-label="Camera viewfinder — point at the customer QR code" />
+        <p className="pt-muted" role="status">Point the camera at the QR in the customer's Wallet. Keep it inside the frame.</p>
+        <div className="pt-flex">
+          {torchAvailable && <button type="button" className="pt-btn-ghost" onClick={toggleTorch}>{torchOn ? "Torch off" : "🔦 Torch on"}</button>}
+          <button type="button" className="pt-btn-ghost" onClick={stopCamera}>Cancel scan</button>
+        </div>
+      </div>}
+      {scannedCode && !scanning && <div className="pt-scan-confirm">
+        <strong>{scannedCode}</strong>
+        <button type="button" className="pt-btn-accent" onClick={() => submitCode(scannedCode)}>
+          {scanMode === "redeem" ? "Redeem now" : "Check in now"}</button>
+        <button type="button" className="pt-btn-ghost" onClick={() => { setScannedCode(""); setCode(""); setMsg(""); }}>Not this customer</button>
+      </div>}
       <form className="pt-form" onSubmit={(e) => { e.preventDefault(); submitCode(code); }}>
-        <label>Claim code<input required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="SG-XXXXXX" autoComplete="off" /></label>
+        <label>Or type the code<input required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="SG-123456" autoComplete="off" inputMode="text" /></label>
         <div className="pt-flex">
           <button className="pt-btn-accent">{scanMode === "redeem" ? "Verify & redeem" : "Check in"}</button>
-          <button type="button" className="pt-btn-ghost" disabled={scanning} onClick={scanWithCamera}>
-            {scanning ? "Scanning… point at QR" : "📷 Scan QR with camera"}</button>
         </div>
       </form>
     </section>
@@ -372,7 +437,7 @@ function Bookings() {
       <div className="pt-section-head"><h2>Bookings</h2>
         <button type="button" className="pt-btn-ghost" onClick={() => loadOrders()}>↻ Refresh</button></div>
       <p className="pt-muted">All bookings live here — today, tomorrow and past. Filter by date,
-        offering/package or stage. Action first, then by slot time. Auto-refreshes every 10 seconds. Unpaid booking-fee holds stay hidden until the fee is confirmed.</p>
+        offering/package or stage. Action first, then by slot time. Auto-refreshes every 30 seconds.</p>
       <div className="pt-stage-tabs" role="tablist" aria-label="Booking date">
         {WHEN_TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={whenFilter === key}
           className={`pt-stage-tab ${whenFilter === key ? "active" : ""}`}
@@ -591,20 +656,14 @@ function Offers({ me }: { me: VendorMe }) {
   async function save(publish: boolean) {
     setError(""); setMsg("");
     if (f.title.trim().length < 3) { setError("Title needs at least 3 characters."); return; }
-    const feeAccepted = !!(me.vendor as any).feeAgreementAccepted;
-    const agreedBps = (me.vendor as any).agreedDiscountBps ?? 0;
-    const computedDeal = feeAccepted && parseFloat(f.normal) > 0
-      ? Math.round(parseFloat(f.normal) * (10000 - agreedBps) / 100) / 100
-      : parseFloat(f.deal);
-    if (!(parseFloat(f.normal) > 0) || !(computedDeal > 0) || !(parseFloat(f.normal) > computedDeal)) {
+    if (!(parseFloat(f.deal) > 0) || !(parseFloat(f.normal) > parseFloat(f.deal))) {
       setError("Deal price must be below normal price."); return;
     }
     const body = { title: f.title, categorySlug: f.categorySlug,
       categorySlugs: [f.categorySlug, ...f.extraCategories.split(",").map((x) => x.trim()).filter(Boolean)],
       dealType: f.dealType, description: f.description,
-      normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(String(computedDeal)),
-      quantityTotal: parseInt(f.quantity) || 0, paymentMode: feeAccepted ? "pay_at_venue" : f.paymentMode,
-      feeModel: feeAccepted ? "booking_fee" : "legacy",
+      normalPricePaisa: toPaisa(f.normal), dealPricePaisa: toPaisa(f.deal),
+      quantityTotal: parseInt(f.quantity) || 0, paymentMode: f.paymentMode,
       tokenAmountPaisa: f.paymentMode === "token" ? toPaisa(f.token) : null,
       termsInclusions: f.terms, redemptionMethod: f.redemption,
       expiresAt: f.expires ? new Date(f.expires).toISOString() : null,
@@ -680,19 +739,8 @@ function Offers({ me }: { me: VendorMe }) {
           <input value={f.extraCategories} onChange={set("extraCategories")} placeholder="beauty, lifestyle" /></label>
         <div className="pt-row">
           <label>Normal price (NPR)<input required type="number" min="1" value={f.normal} onChange={set("normal")} /></label>
-          {(me.vendor as any).feeAgreementAccepted
-            ? <label>Venue price (NPR)<input readOnly type="number" value={parseFloat(f.normal) > 0
-              ? String(Math.round(parseFloat(f.normal) * (10000 - ((me.vendor as any).agreedDiscountBps ?? 0)) / 100) / 100)
-              : ""} /></label>
-            : <label>Deal price (NPR)<input required type="number" min="1" value={f.deal} onChange={set("deal")} /></label>}
+          <label>Deal price (NPR)<input required type="number" min="1" value={f.deal} onChange={set("deal")} /></label>
         </div>
-        {(me.vendor as any).feeAgreementAccepted ? <p className="pt-muted" role="status">
-          Agreed discount {((me.vendor as any).agreedDiscountBps ?? 0) / 100}%.
-          SaveGara commission locked at {((me.vendor as any).commissionRateBps ?? 0) / 100}% of the normal price.
-          Customer discount {Math.max(0, ((me.vendor as any).agreedDiscountBps ?? 0) - ((me.vendor as any).commissionRateBps ?? 0)) / 100}%.
-          {parseFloat(f.normal) > 0 ? ` On NPR ${parseFloat(f.normal).toLocaleString("en-IN")}, the customer pays about NPR ${Math.round(parseFloat(f.normal) * ((me.vendor as any).commissionRateBps ?? 0) / 10000).toLocaleString("en-IN")} to SaveGara and NPR ${(Math.round(parseFloat(f.normal) * (10000 - ((me.vendor as any).agreedDiscountBps ?? 0)) / 100) / 100).toLocaleString("en-IN")} to you at the venue.` : ""}
-          You cannot edit these rates. The customer gets a code only after the fee is confirmed.
-        </p> : <>
         <div className="pt-row">
           <label>Payment mode<select value={f.paymentMode} onChange={set("paymentMode")}>
             <option value="pay_at_venue">Pay at venue — no commission</option>
@@ -704,7 +752,6 @@ function Offers({ me }: { me: VendorMe }) {
           Commission shown before publishing: 10% of the deal price
           {parseFloat(f.deal) > 0 ? ` (about NPR ${Math.round(parseFloat(f.deal) * 0.1).toLocaleString("en-IN")} on NPR ${parseFloat(f.deal).toLocaleString("en-IN")})` : ""},
           deducted only from money paid through SaveGara. Pay-at-venue = no commission.</p>}
-        </>}
         <div className="pt-gallery-box">
           <strong>Offer photos <span className="pt-muted">({totalPhotos}/8 — first photo is the cover customers see)</span></strong>
           <p className="pt-muted">📸 Use a real, bright, landscape photo of this exact offer or venue.
@@ -842,13 +889,6 @@ function Offers({ me }: { me: VendorMe }) {
               : o.status === "paused"
               ? <button className="pt-btn-ghost" onClick={async () => { await patch(`/vendor/offers/${o.id}`, { status: "live", publish: true }); offers.reload(); }}>Resume / go live</button>
               : null}
-            <button className="pt-btn-ghost" onClick={async () => {
-              if (!window.confirm(`Delete “${o.title}”? This hides the offer. Offers with claims cannot be deleted — pause those instead so booking history stays.`)) return;
-              try {
-                await api(`/vendor/offers/${o.id}`, { method: "DELETE" });
-                setMsg("Offer deleted ✓"); setError(""); offers.reload();
-              } catch (e: any) { setError(e.message); }
-            }}>Delete offer</button>
           </div>
           <div className="pt-offer-tools">
             <PriceProof offer={o} reload={offers.reload} />
@@ -923,36 +963,6 @@ function Poster({ offer }: { offer: Offer }) {
   </div>;
 }
 
-function BookingFeeSales() {
-  const { data, error } = useLoad<any>("/vendor/booking-fees");
-  const [signer, setSigner] = useState("");
-  const [msg, setMsg] = useState("");
-  return <section className="pt-card"><h2>Booking fees</h2>
-    {error && <p className="pt-error">{error}</p>}
-    {msg && <p className="pt-ok">{msg}</p>}
-    {data && <>
-      <p>Agreed discount: <strong>{data.agreedDiscountBps == null ? "not set" : `${data.agreedDiscountBps / 100}%`}</strong>
-        {" · "}SaveGara commission: <strong>{data.commissionRateBps == null ? "not set" : `${data.commissionRateBps / 100}%`}</strong>
-        {data.customerDiscountBps != null ? <> · Customer keeps <strong>{data.customerDiscountBps / 100}%</strong></> : null}
-        {" · "}{data.agreementAccepted ? "accepted" : "not accepted yet"}</p>
-      <p className="pt-muted">{data.note} You can see these rates. You cannot edit them.</p>
-      {!data.agreementAccepted && data.commissionRateBps != null && data.agreedDiscountBps != null && <form className="pt-form" onSubmit={async (e) => {
-        e.preventDefault();
-        try { await post("/vendor/fee-agreement/accept", { signerName: signer }); setMsg("Booking-fee split accepted ✓"); }
-        catch (err: any) { setMsg(err.message); }
-      }}>
-        <label>Signer name<input required value={signer} onChange={(e) => setSigner(e.target.value)} /></label>
-        <button className="pt-btn">Accept this agreed discount and commission</button>
-      </form>}
-      {data.sales?.length ? <div className="pt-table-wrap"><table className="pt-table"><thead><tr>
-        <th>Deal</th><th>Code</th><th>Fee to SaveGara</th><th>Collect at venue</th><th>Status</th></tr></thead>
-        <tbody>{data.sales.map((s: any) => <tr key={s.id}><td>{s.dealTitle}</td><td>{s.claimCode}</td>
-          <td>{npr(s.bookingFeePaisa)}</td><td>{npr(s.venueDuePaisa)}</td><td>{s.status}</td></tr>)}</tbody></table></div>
-        : <p className="pt-empty">No paid booking-fee sales yet.</p>}
-    </>}
-  </section>;
-}
-
 function Payouts() {
   const { data, error } = useLoad<any>("/vendor/money");
   const sum = data?.summary;
@@ -963,7 +973,7 @@ function Payouts() {
         <div className="pt-kpi"><b>{npr(sum.readyToPayOutPaisa)}</b><span>To be paid · {sum.readyCount}</span></div>
         <div className="pt-kpi"><b>{npr(sum.heldPaisa)}</b><span>Held · {sum.heldCount} not redeemed yet</span></div>
         <div className="pt-kpi"><b>{npr(sum.paidOutPaisa)}</b><span>Paid to you · {sum.paidOutCount}</span></div>
-        <div className="pt-kpi"><b>{npr(sum.commissionPaisa ?? 0)}</b><span>SaveGara fee on token, prepay, and booking-fee deals</span></div>
+        <div className="pt-kpi"><b>{npr(sum.commissionPaisa ?? 0)}</b><span>SaveGara commission (token/prepay only)</span></div>
         <div className="pt-kpi"><b>{npr(sum.refundedPaisa)}</b><span>Refunded · {sum.refundedCount}{sum.refundDueCount ? ` · ${npr(sum.refundDuePaisa)} queued` : ""}</span></div>
       </div>
       {!data.payoutDestination.configured
