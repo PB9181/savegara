@@ -94,7 +94,7 @@ export function DealCard({
         <p className="sg-deal-meta">
           <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{t("deal.left", { count: deal.quantityLeft })}</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
           {deal.feeModel === "booking_fee"
-            ? " · Deposit to book"
+            ? null
             : deal.paymentMode === "pay_at_venue"
             ? ` · ${t("deal.payAtVenue")}`
             : deal.paymentMode === "token"

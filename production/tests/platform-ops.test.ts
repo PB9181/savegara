@@ -164,7 +164,7 @@ describe("platform ops", () => {
   it("shows booking-fee amounts on customer deal cards and keeps Nexus buttons", () => {
     const card = read("src/customer/DealCard.tsx");
     expect(card).toContain("customerPricePaisa");
-    expect(card).toContain("Deposit to book");
+    expect(card).not.toContain("Deposit to book");
     expect(card).not.toContain("off the normal price");
     expect(card).toContain('deal.feeModel === "booking_fee"');
     const nexus = read("src/nexus/App.tsx");

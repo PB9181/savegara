@@ -27,7 +27,7 @@ describe("landing You may like cards", () => {
     expect(card).not.toContain("off the normal price");
     expect(card).not.toContain("Book with a");
     expect(card).not.toContain("sg-deal-fee");
-    expect(card).toContain("Deposit to book");
+    expect(card).not.toContain("Deposit to book");
   });
 
   it("deal page still explains the deposit and venue amount", () => {
