@@ -154,7 +154,7 @@ describe("booking journey + Money", () => {
 
   it("UI + migration guards: scan, queue tabs, journey, Payouts in Sales", () => {
     const vendorApp = read("src/vendor/App.tsx");
-    for (const needle of ["Scan QR with camera", "BarcodeDetector", "All bookings live here",
+    for (const needle of ["Scan customer QR", "BarcodeDetector", "All bookings live here",
       "Accept all", "JourneyDots", "BookingTimeline", "<Payouts />",
       "To be paid", "Paid to you", "Ledger ("])
       expect(vendorApp).toContain(needle);
