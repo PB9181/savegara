@@ -325,27 +325,51 @@ export function clusterNearbyPins<T extends PinPoint>(items: T[], thresholdKm = 
   return clusters;
 }
 
-/** Fit the search centre + every deal pin inside the real map frame.
- *  Zoom is capped by the chosen radius so a 10-mile search does not open
- *  at street level just because all current deals share one shop. */
+/** Opening view for Nearby: area/street level around the search centre,
+ *  never a whole-valley/country view just because pins are spread out.
+ *
+ *  Why: fitting EVERY pin in a 5-mile Kathmandu search into a short, wide
+ *  frame forced zoom 12 (the north–south pin span is the constraint), so
+ *  the map opened zoomed out with pins clustered in the middle. Now zoom
+ *  is capped above (no closer than 15) AND floored below by radius
+ *  (13 for a normal ≤10 km search): if every pin fits at or above the
+ *  floor we fit them all with padding; if not, we stay at the floor
+ *  centred on the median pin/centre so the nearest deals open at a
+ *  readable area level and far pins simply sit off-frame (they are still
+ *  in the list below, and the strict radius is unchanged). Pins beyond
+ *  the search radius never drag the view. */
 export function fitNearbyMapView(centre: PinPoint, pins: PinPoint[], radiusKm: number,
-  width = 1000, height = 320): MapView {
-  const points = [centre, ...pins];
-  const viewCentre = {
+  width = 1000, height = 420): MapView {
+  const kmFromCentre = (p: PinPoint) => Math.hypot(
+    (p.lat - centre.lat) * 111.32,
+    (p.lng - centre.lng) * 111.32 * Math.cos(centre.lat * Math.PI / 180));
+  const inRadius = pins.filter((p) => kmFromCentre(p) <= radiusKm * 1.05);
+  const points = [centre, ...(inRadius.length ? inRadius : pins)];
+  const bboxCentre = {
     lat: (Math.min(...points.map((p) => p.lat)) + Math.max(...points.map((p) => p.lat))) / 2,
     lng: (Math.min(...points.map((p) => p.lng)) + Math.max(...points.map((p) => p.lng))) / 2,
   };
-  const radiusCap = radiusKm <= 2 ? 16 : radiusKm <= 5 ? 15 : radiusKm <= 10 ? 14
-    : radiusKm <= 20 ? 13 : radiusKm <= 45 ? 12 : 11;
-  for (let zoom = radiusCap; zoom >= 10; zoom--) {
-    const view = { ...viewCentre, zoom };
+  const median = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+  const medianCentre = {
+    lat: median(points.map((p) => p.lat)),
+    lng: median(points.map((p) => p.lng)),
+  };
+  // Cap: never open closer than street/area level. Floor: never open
+  // wider than the radius needs — this is the actual zoom-out fix.
+  const zoomCap = radiusKm <= 5 ? 15 : 14;
+  const zoomFloor = radiusKm <= 10 ? 13 : radiusKm <= 20 ? 12 : 11;
+  for (let zoom = zoomCap; zoom >= zoomFloor; zoom--) {
+    const view = { ...bboxCentre, zoom };
     const fits = points.every((point) => {
       const pos = pinPositionInMap(view, point, width, height);
-      return pos && pos.leftPct >= 6 && pos.leftPct <= 94 && pos.topPct >= 10 && pos.topPct <= 90;
+      return pos && pos.leftPct >= 8 && pos.leftPct <= 92 && pos.topPct >= 10 && pos.topPct <= 90;
     });
     if (fits) return view;
   }
-  return { ...viewCentre, zoom: 10 };
+  return { ...medianCentre, zoom: zoomFloor };
 }
 
 /** Pan the view by screen pixels (dragging the map). */
