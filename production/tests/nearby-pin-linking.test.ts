@@ -47,6 +47,16 @@ describe("Nearby pin linking (27 Dec 2026: Plus Code 9FFW822P+JR)", () => {
     expect(isOutsideNepalPin(27.7154, 85.3123)).toBe(false); // Thamel
   });
 
+  it("map pins include every nearby deal, not only the current list page", async () => {
+    const db = makeD1();
+    db.raw.exec(readFileSync(join(process.cwd(), "database/seed-booking-fee-trials.sql"), "utf8"));
+    const near = await req(db, "/api/v1/deals/nearby?preset=thamel&radius_miles=5&limit=1&page=1");
+    expect(near.json.deals).toHaveLength(1);
+    expect(near.json.totalNearby).toBeGreaterThan(1);
+    expect(near.json.pins).toHaveLength(near.json.totalNearby);
+    expect(near.json.pins.every((pin: any) => pin.lat != null && pin.lng != null && pin.dealId)).toBe(true);
+  });
+
   it("pin saved on a non-primary branch makes the deal findable in Nearby", async () => {
     const db = makeD1();
     db.raw.prepare("UPDATE vendor_branches SET lat=NULL, lng=NULL WHERE id='demo_branch'").run();

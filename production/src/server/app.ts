@@ -1188,8 +1188,9 @@ app.get("/api/v1/deals/nearby", async (c) => {
     Math.max(1, parseInt(q.unlocated_page ?? "1") || 1));
   return c.json({ deals, totalNearby: allNearby.length, page, pageSize, totalPages,
     radiusKm, centre: { lat, lng, label: preset?.label },
-    pins: deals.map((d) => ({ dealId: d.id, title: d.title, lat: d.latitude, lng: d.longitude,
-      distanceKm: d.distanceKm })),
+    // Map pins cover every deal in the radius. The list below stays paged.
+    pins: allNearby.map((d) => ({ dealId: d.id, title: d.title, vendorName: d.vendorName,
+      lat: d.latitude, lng: d.longitude, distanceKm: d.distanceKm, distanceMiles: d.distanceMiles })),
     strictRadius: true,
     unlocatedDeals: includeUnlocated
       ? unlocatedDeals.slice((unlocatedPage - 1) * pageSize, unlocatedPage * pageSize) : [],

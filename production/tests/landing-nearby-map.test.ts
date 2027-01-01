@@ -90,6 +90,10 @@ describe("Nearby real map", () => {
     expect(nearby).toContain("OpenStreetMap contributors");
     expect(nearby).toContain("is-cluster");
     expect(nearby).toContain("Deals at this pin");
+    expect(nearby).toContain("result.pins");
+    expect(nearby).toContain("sg-nearby-map-note");
+    expect(nearby).toContain("deals shown");
+    expect(css).not.toContain(".sg-nearby-map small { position: absolute");
     expect(nearby).not.toContain("Schematic pin map");
     expect(css).toContain(".sg-nearby-map iframe");
     expect(css).toContain("min-width: 44px; min-height: 44px");

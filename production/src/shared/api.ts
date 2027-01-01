@@ -473,7 +473,8 @@ export interface NearbyResult {
   totalNearby?: number; page?: number; pageSize?: number; totalPages?: number;
   unlocatedPage?: number; unlocatedTotalPages?: number;
   centre?: { lat: number; lng: number; label?: string };
-  pins: { dealId: string; title: string; lat?: number; lng?: number; distanceKm: number }[];
+  pins: { dealId: string; title: string; vendorName?: string; lat?: number; lng?: number;
+    distanceKm: number; distanceMiles?: number }[];
 }
 export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
   radiusKm?: number; radiusMiles?: number; includeUnlocated?: boolean;
