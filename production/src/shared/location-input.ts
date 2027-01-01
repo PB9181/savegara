@@ -372,16 +372,27 @@ export function fitNearbyMapView(centre: PinPoint, pins: PinPoint[], radiusKm: n
   return { ...medianCentre, zoom: zoomFloor };
 }
 
-/** Nearby map zoom buttons stay between street and area level. Opening
- *  zoom still comes from fitNearbyMapView; these only clamp the buttons. */
+/** Nearby and deal-page zoom buttons. Opening zoom still comes from
+ *  fitNearbyMapView. Max 19 is the closest OpenStreetMap standard tiles
+ *  go — street and building level, same cap the vendor pin picker uses. */
 export const NEARBY_MAP_ZOOM_MIN = 11;
-export const NEARBY_MAP_ZOOM_MAX = 18;
+export const NEARBY_MAP_ZOOM_MAX = 19;
+/** Comfortable close view when a pin is tapped, like focusing a place. */
+export const MAP_PIN_FOCUS_ZOOM = 17;
 
 /** Change zoom and keep the same centre so pins stay aligned with the frame. */
 export function zoomMapView(view: MapView, delta: number,
   minZoom = NEARBY_MAP_ZOOM_MIN, maxZoom = NEARBY_MAP_ZOOM_MAX): MapView {
   const zoom = Math.min(maxZoom, Math.max(minZoom, view.zoom + delta));
   return { lat: view.lat, lng: view.lng, zoom };
+}
+
+/** Centre the map on a shop pin. Zoom in to a close street view, and keep
+ *  a closer zoom if the user already zoomed in further. */
+export function focusMapOnPin(pin: PinPoint, currentZoom: number,
+  focusZoom = MAP_PIN_FOCUS_ZOOM, maxZoom = NEARBY_MAP_ZOOM_MAX): MapView {
+  const zoom = Math.min(maxZoom, Math.max(currentZoom, focusZoom));
+  return { lat: pin.lat, lng: pin.lng, zoom };
 }
 
 /** Pan the view by screen pixels (dragging the map). */

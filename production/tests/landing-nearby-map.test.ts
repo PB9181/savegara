@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, panMapView, pinPositionInMap, zoomMapView,
+  clusterNearbyPins, fitNearbyMapView, focusMapOnPin, osmEmbedUrl, panMapView, pinPositionInMap, zoomMapView,
 } from "../src/shared/location-input";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -137,13 +137,28 @@ describe("Nearby real map", () => {
     const zoomedOut = zoomMapView(view, -1);
     expect(zoomedIn).toEqual({ lat: view.lat, lng: view.lng, zoom: 15 });
     expect(zoomedOut).toEqual({ lat: view.lat, lng: view.lng, zoom: 13 });
-    expect(zoomMapView({ ...view, zoom: 18 }, 1).zoom).toBe(18);
+    expect(zoomMapView({ ...view, zoom: 18 }, 1).zoom).toBe(19);
+    expect(zoomMapView({ ...view, zoom: 19 }, 1).zoom).toBe(19);
     expect(zoomMapView({ ...view, zoom: 11 }, -1).zoom).toBe(11);
     const before = pinPositionInMap(view, pin, 1100, 420)!;
     const after = pinPositionInMap(zoomedIn, pin, 1100, 420)!;
     expect(before).not.toEqual(after);
     expect(pinPositionInMap(zoomedIn, pin, 1100, 420)).toEqual(after);
     expect(osmEmbedUrl(zoomedIn, 1100, 420)).not.toBe(osmEmbedUrl(view, 1100, 420));
+  });
+
+  it("focuses a tapped pin on a close street view and keeps a closer zoom", () => {
+    const pin = { lat: 27.716664, lng: 85.311767 };
+    const focused = focusMapOnPin(pin, 14);
+    expect(focused).toEqual({ lat: pin.lat, lng: pin.lng, zoom: 17 });
+    expect(focusMapOnPin(pin, 19).zoom).toBe(19);
+    const pos = pinPositionInMap(focused, pin, 1100, 420)!;
+    expect(pos.leftPct).toBeCloseTo(50, 5);
+    expect(pos.topPct).toBeCloseTo(50, 5);
+    expect(nearby).toContain("focusMapOnPin(pin, currentZoom)");
+    expect(nearby).toContain("Open deal");
+    expect(nearby).toContain("tap a pin to see the address");
+    expect(nearby).not.toContain(": void openPinnedDeal(first.dealId)");
   });
 });
 
