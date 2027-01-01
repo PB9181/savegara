@@ -1389,12 +1389,26 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-deal-media-open img { width: 100%; height: 100%; object-fit: cover; }
 .sg-featured-media { position: relative; }
 .sg-featured-media .sg-deal-media-open { position: relative; }
-/* Where to redeem: real map, pin centred, address under it. */
+/* Where to redeem: real map, pin aligned to the shop, address under it. */
 .sg-redeem { margin: 18px 0; }
 .sg-redeem-map { position: relative; height: 300px; border-radius: 16px; overflow: hidden;
-  border: 1px solid var(--sg-border, #E3DEF0); background: #EEF3F0; }
-.sg-redeem-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-.sg-redeem-pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%);
+  border: 1px solid var(--sg-border, #E3DEF0); background: #EEF3F0;
+  touch-action: pan-y; cursor: grab; }
+.sg-redeem-map.is-panning { cursor: grabbing; }
+.sg-redeem-map-stage { position: absolute; inset: 0; z-index: 2; }
+.sg-redeem-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+  pointer-events: none; }
+.sg-redeem-map-shield { position: absolute; inset: 0; z-index: 1; touch-action: pan-y; cursor: grab; }
+.sg-redeem-map.is-panning .sg-redeem-map-shield { cursor: grabbing; }
+.sg-redeem-map-zoom { position: absolute; top: 10px; right: 10px; z-index: 5;
+  display: flex; flex-direction: column; gap: 6px; }
+.sg-redeem-map-zoom button { width: 44px; height: 44px; border-radius: 12px;
+  border: 1px solid var(--sg-border, #E3DEF0); background: rgba(255,255,255,.96);
+  color: var(--sg-brand, #443B78); font: inherit; font-size: 22px; font-weight: 700;
+  line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(41,40,58,.18); }
+.sg-redeem-map-zoom button:disabled { opacity: .45; cursor: default; }
+.sg-redeem-map-zoom button:focus-visible { outline: 3px solid var(--sg-brand, #443B78); outline-offset: 1px; }
+.sg-redeem-pin { position: absolute; transform: translate(-50%, -100%);
   font-size: 34px; line-height: 1; pointer-events: none;
   filter: drop-shadow(0 3px 5px rgba(41,40,58,.45)); }
 .sg-redeem-map small { position: absolute; left: 10px; bottom: 8px; z-index: 3;

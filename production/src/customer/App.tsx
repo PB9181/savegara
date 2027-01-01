@@ -1,5 +1,5 @@
 import "./app.css";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   ApiError,
   CATEGORIES,
@@ -53,7 +53,10 @@ import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsA
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions, remapDealPage } from "../shared/layout";
 import { DealPagination, useBestStealsCap, useDealPageSize } from "./Pagination";
-import { osmEmbedUrl } from "../shared/location-input";
+import {
+  NEARBY_MAP_ZOOM_MAX, NEARBY_MAP_ZOOM_MIN, osmEmbedUrl, panMapView,
+  pinPositionInMap, zoomMapView, type MapView,
+} from "../shared/location-input";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
 import { getSpeechRecognitionCtor, pickTranscript, recognitionLangFor, speakText,
@@ -1612,7 +1615,9 @@ function OpeningHours({ deal }: { deal: Deal }) {
 
 /** "Where to redeem" — real map with the shop pin, like Groupon's
  *  (Silver, 28 Dec 2026). OpenStreetMap embed, no API key/billing.
- *  No pin saved yet = no fake map: address + directions search only. */
+ *  No pin saved yet = no fake map: address + directions search only.
+ *  Same interaction as Nearby: hover does not move the map; press and
+ *  drag pans; zoom changes only from the Zoom in / Zoom out buttons. */
 function WhereToRedeem({ deal }: { deal: Deal }) {
   const t = useText();
   const lat = deal.address?.latitude ?? deal.latitude;
@@ -1621,14 +1626,120 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
   const addressText = deal.address?.formatted || deal.branchAddress || `${deal.area}, ${deal.city}`;
   const directions = deal.address?.directionsUrl
     || (hasPin ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}` : undefined);
+  const shop = hasPin ? { lat: lat!, lng: lng! } : null;
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [mapSize, setMapSize] = useState({ width: 800, height: 300 });
+  const [view, setView] = useState<MapView | null>(shop ? { ...shop, zoom: 16 } : null);
+  const [dragPx, setDragPx] = useState({ x: 0, y: 0 });
+  const [panning, setPanning] = useState(false);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const panDrag = useRef<{
+    pointerId: number; x: number; y: number; t: number; type: string;
+    panning: boolean; scrollIntent: boolean;
+  } | null>(null);
+  useEffect(() => {
+    setView(shop ? { lat: shop.lat, lng: shop.lng, zoom: 16 } : null);
+    setDragPx({ x: 0, y: 0 });
+    setPanning(false);
+  }, [shop?.lat, shop?.lng, deal.id]);
+  useEffect(() => {
+    const el = mapRef.current;
+    if (!el) return;
+    const update = () => setMapSize({
+      width: Math.max(240, el.clientWidth),
+      height: Math.max(180, el.clientHeight),
+    });
+    update();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    const blockPinchOrPanScroll = (e: TouchEvent) => {
+      if (e.touches.length > 1 || panDrag.current?.panning) e.preventDefault();
+    };
+    el.addEventListener("touchmove", blockPinchOrPanScroll, { passive: false });
+    return () => {
+      observer?.disconnect();
+      el.removeEventListener("touchmove", blockPinchOrPanScroll);
+    };
+  }, [hasPin]);
+  const zoomBy = (delta: number) => {
+    setView((current) => current ? zoomMapView(current, delta) : current);
+  };
+  const onMapPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest(".sg-redeem-map-zoom, .sg-redeem-map small")) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (panDrag.current && panDrag.current.pointerId !== e.pointerId) {
+      panDrag.current = null;
+      setPanning(false);
+      setDragPx({ x: 0, y: 0 });
+      return;
+    }
+    panDrag.current = {
+      pointerId: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(),
+      type: e.pointerType, panning: false, scrollIntent: false,
+    };
+  };
+  const onMapPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = panDrag.current;
+    if (!drag || drag.pointerId !== e.pointerId || drag.scrollIntent) return;
+    if (e.pointerType === "mouse" && e.buttons === 0) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    const dist = Math.hypot(dx, dy);
+    if (!drag.panning) {
+      if (dist < 8) return;
+      if (drag.type === "touch") {
+        const sideways = Math.abs(dx) >= Math.abs(dy);
+        const clearDrag = Date.now() - drag.t >= 160;
+        if (!sideways && !clearDrag) {
+          drag.scrollIntent = true;
+          return;
+        }
+      }
+      drag.panning = true;
+      setPanning(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    e.preventDefault();
+    setDragPx({ x: dx, y: dy });
+  };
+  const endMapPan = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = panDrag.current;
+    panDrag.current = null;
+    setPanning(false);
+    setDragPx({ x: 0, y: 0 });
+    if (!drag || drag.pointerId !== e.pointerId || !drag.panning) return;
+    const current = viewRef.current;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (current && Math.hypot(dx, dy) >= 8) setView(panMapView(current, dx, dy));
+  };
+  const pinPos = view && shop
+    ? pinPositionInMap(view, shop, mapSize.width, mapSize.height) : null;
   return (
     <section className="sg-redeem" aria-label={t("deal.whereRedeem")}>
       <h3>{t("deal.whereRedeem")}</h3>
-      {hasPin ? (
-        <div className="sg-redeem-map">
-          <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy"
-            src={osmEmbedUrl({ lat, lng, zoom: 16 }, 800, 420)} />
-          <span className="sg-redeem-pin" aria-hidden>📍</span>
+      {hasPin && view ? (
+        <div className={"sg-redeem-map" + (panning ? " is-panning" : "")} ref={mapRef}
+          onPointerDown={onMapPointerDown} onPointerMove={onMapPointerMove}
+          onPointerUp={endMapPan} onPointerCancel={endMapPan}
+          onDoubleClick={(e) => e.preventDefault()}>
+          <div className="sg-redeem-map-stage"
+            style={{ transform: `translate(${dragPx.x}px, ${dragPx.y}px)` }}>
+            <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy" tabIndex={-1}
+              src={osmEmbedUrl(view, mapSize.width, mapSize.height)} />
+            {pinPos && <span className="sg-redeem-pin" aria-hidden
+              style={{ left: `${pinPos.leftPct}%`, top: `${pinPos.topPct}%` }}>📍</span>}
+          </div>
+          <div className="sg-redeem-map-shield" aria-hidden="true" />
+          <div className="sg-redeem-map-zoom" role="group" aria-label="Map zoom">
+            <button type="button" aria-label="Zoom in"
+              disabled={view.zoom >= NEARBY_MAP_ZOOM_MAX}
+              onClick={() => zoomBy(1)}>+</button>
+            <button type="button" aria-label="Zoom out"
+              disabled={view.zoom <= NEARBY_MAP_ZOOM_MIN}
+              onClick={() => zoomBy(-1)}>−</button>
+          </div>
           <small>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></small>
         </div>
       ) : (
