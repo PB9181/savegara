@@ -163,46 +163,28 @@ function Reveal({ children }: { children: ReactNode }) {
   return <div ref={ref} className={visible ? "sg-reveal is-visible" : "sg-reveal"}>{children}</div>;
 }
 
-/** Landing banners (Silver, 1 Jan 2027): LetsDeal-style attractive
- *  swipeable banners — one banner plus a peek of the next, snap
- *  scrolling, dots. Content is real only (see shared/banners.ts):
- *  biggest saving, popular category, ending soon, Plus, Nearby. */
+/** Landing banner mosaic (Silver, 1 Jan 2027): LetsDeal-style
+ *  layout — one big main banner left, four smaller tiles right in a
+ *  2x2 grid (mobile: big banner full width, 2x2 tiles below).
+ *  Content is real only (see shared/banners.ts): biggest-saving deal
+ *  as the main banner, top categories as tiles, ending/Plus/Nearby
+ *  only filling empty slots. */
 function LandingBanners({ banners, onBanner }: {
   banners: LandingBanner[];
   onBanner: (banner: LandingBanner) => void;
 }) {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(0);
   if (!banners.length) return null;
-  const onScroll = () => {
-    const el = trackRef.current;
-    if (!el || !el.children.length) return;
-    const first = el.children[0] as HTMLElement;
-    const step = first.offsetWidth + 14;
-    setActive(Math.max(0, Math.min(banners.length - 1,
-      Math.round(el.scrollLeft / step))));
-  };
-  const goTo = (index: number) => {
-    const el = trackRef.current;
-    const child = el?.children[index] as HTMLElement | undefined;
-    if (!el || !child) return;
-    el.scrollTo({
-      left: child.offsetLeft - el.offsetLeft,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto" : "smooth",
-    });
-  };
   return (
     <section className="sg-banners-wrap" aria-label="Featured on SaveGara">
-      <div ref={trackRef} className="sg-banners" onScroll={onScroll}>
-        {banners.map((banner) => (
+      <div className={`sg-banners sg-banners-count-${banners.length}`}>
+        {banners.map((banner, index) => (
           <button key={banner.id} type="button"
-            className={`sg-landing-banner tone-${banner.tone}`}
+            className={`sg-landing-banner tone-${banner.tone} ${index === 0 ? "is-main" : "is-tile"}`}
             aria-label={`${banner.kicker}: ${banner.title}. ${banner.cta}`}
             onClick={() => onBanner(banner)}>
             {banner.imageUrl
               ? <img src={banner.imageUrl} alt="" loading="lazy"
-                  width={960} height={540} decoding="async" />
+                  width={960} height={720} decoding="async" />
               : <span className="sg-banner-icon" aria-hidden>{banner.icon}</span>}
             <span className="sg-banner-shade" aria-hidden />
             <span className="sg-banner-body">
@@ -214,17 +196,6 @@ function LandingBanners({ banners, onBanner }: {
           </button>
         ))}
       </div>
-      {banners.length > 1 && (
-        <div className="sg-banner-dots" role="group" aria-label="Banner pages">
-          {banners.map((banner, index) => (
-            <button key={banner.id} type="button"
-              className={index === active ? "active" : ""}
-              aria-label={`Show banner ${index + 1}: ${banner.title}`}
-              aria-current={index === active ? "true" : undefined}
-              onClick={() => goTo(index)} />
-          ))}
-        </div>
-      )}
     </section>
   );
 }
@@ -531,8 +502,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     bookableOnly || Boolean(endingHours);
   const featured = tab === "home" && !filtersActive && dealPage === 1 && deals.length >= 4
     ? (biggest[0] ?? deals[0]) : null;
-  // Landing banners from real data only: biggest/ending/category
-  // banners need real deals; Plus/Nearby are always true.
+  // Landing mosaic from real data only: biggest deal main banner,
+  // top categories as tiles; Plus/Nearby only fill empty slots.
   const landingBanners = useMemo(() => buildLandingBanners(
     [...biggest, ...flash, ...railSource, ...deals]
       .filter((deal, index, all) => all.findIndex((d) => d.id === deal.id) === index),

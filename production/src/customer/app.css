@@ -1809,28 +1809,28 @@ img,video,iframe{max-width:100%}
 }
 
 /* ---------- landing banners + no mobile map (1 Jan 2027, Silver) ----------
-   LetsDeal principle, SaveGara look: attractive swipeable banners on
-   the landing page (one banner + peek of the next, snap, dots), real
-   deal/category photos where they exist, indigo/lavender designed
-   banners where they do not. And: Deals near you stays on mobile,
-   but with no map — the Nearby map is desktop-only now. The deal
-   page "Where to redeem" map (.sg-redeem-map) is untouched. */
+   LetsDeal-style mosaic, SaveGara look: one BIG main banner left
+   (~50%, tall), four smaller photo tiles right in a 2x2 grid, each
+   with headline + pill CTA. Real deal/category photos where they
+   exist, indigo/lavender designed banners where they do not.
+   Mobile: big banner full width, then 2x2 tiles below. And: Deals
+   near you stays on mobile, but with no map — the Nearby map is
+   desktop-only. Deal page "Where to redeem" map is untouched. */
 .sg-banners-wrap { margin: 18px 0 4px; }
 .sg-banners {
-  display: grid; grid-auto-flow: column; grid-auto-columns: 68%;
-  gap: 14px; overflow-x: auto; overflow-y: hidden;
-  padding: 4px 2px 10px; scrollbar-width: none;
-  scroll-snap-type: x mandatory; scroll-padding-inline: 2px;
-  -webkit-overflow-scrolling: touch; max-width: 100%;
+  display: grid; gap: 14px; max-width: 100%;
+  grid-template-columns: 2fr 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  height: clamp(430px, 40vw, 540px);
 }
-.sg-banners::-webkit-scrollbar { display: none; }
 .sg-landing-banner {
-  position: relative; overflow: hidden; scroll-snap-align: start;
-  min-height: 248px; border: 0; border-radius: 24px; padding: 0;
+  position: relative; overflow: hidden; min-height: 0; min-width: 0;
+  border: 0; border-radius: 22px; padding: 0;
   text-align: left; color: #fff; cursor: pointer; font: inherit;
   background: linear-gradient(125deg, #332C5C, #443B78 58%, #5A4E96);
   box-shadow: var(--sg-shadow-raised);
 }
+.sg-landing-banner.is-main { grid-row: 1 / span 2; }
 .sg-landing-banner.tone-violet {
   background: linear-gradient(125deg, #443B78, #5A4E96 60%, #8B7FC0);
 }
@@ -1840,61 +1840,71 @@ img,video,iframe{max-width:100%}
 .sg-landing-banner.tone-lavender {
   background: linear-gradient(125deg, #443B78, #6B5CA8 62%, #8B7FC0);
 }
+/* Fewer than five real banners: keep the mosaic balanced, no holes. */
+.sg-banners-count-1 { grid-template-columns: 1fr; }
+.sg-banners-count-2 { grid-template-columns: 2fr 1fr; }
+.sg-banners-count-2 .is-tile { grid-row: 1 / span 2; }
+.sg-banners-count-3 { grid-template-columns: 2fr 1fr; }
+.sg-banners-count-4 .sg-landing-banner:last-child { grid-column: 2 / span 2; }
 .sg-landing-banner > img {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover;
 }
 .sg-banner-icon {
-  position: absolute; right: 22px; top: 14px; font-size: 92px;
+  position: absolute; right: 20px; top: 12px; font-size: 84px;
   line-height: 1; opacity: .34; transform: rotate(8deg);
 }
+.sg-landing-banner.is-tile .sg-banner-icon { font-size: 56px; right: 12px; top: 8px; }
 .sg-banner-shade {
   position: absolute; inset: 0;
-  background: linear-gradient(100deg, rgba(41,40,58,.82) 0%,
-    rgba(68,59,120,.55) 52%, rgba(68,59,120,.08) 100%);
+  background: linear-gradient(180deg, rgba(41,40,58,.06) 30%,
+    rgba(41,40,58,.55) 62%, rgba(41,40,58,.88) 100%);
 }
 .sg-banner-body {
   position: relative; z-index: 1; display: grid; gap: 7px;
-  align-content: end; min-height: 248px; padding: 24px;
-  max-width: 640px;
+  align-content: end; height: 100%; box-sizing: border-box;
+  padding: 24px; max-width: 640px;
 }
+.sg-landing-banner.is-tile .sg-banner-body { padding: 16px; gap: 5px; }
 .sg-banner-body small {
   justify-self: start; padding: 6px 11px; border-radius: 999px;
   background: rgba(184,174,216,.92); color: #332C5C;
   font-size: 11.5px; font-weight: 850; letter-spacing: .09em;
-  text-transform: uppercase;
+  text-transform: uppercase; overflow-wrap: break-word;
+}
+.sg-landing-banner.is-tile .sg-banner-body small {
+  padding: 4px 9px; font-size: 10.5px;
 }
 .sg-banner-body strong {
-  font-size: clamp(24px, 3.4vw, 36px); line-height: 1.12;
+  font-size: clamp(28px, 3.6vw, 42px); line-height: 1.1;
   letter-spacing: -.025em; font-weight: 800; overflow-wrap: break-word;
 }
+.sg-landing-banner.is-tile .sg-banner-body strong {
+  font-size: clamp(18px, 1.9vw, 23px); line-height: 1.15;
+}
 .sg-banner-text {
-  font-size: 15px; line-height: 1.45; color: #E9E5F5;
+  font-size: 15.5px; line-height: 1.45; color: #E9E5F5;
   overflow-wrap: break-word;
 }
+.sg-landing-banner.is-tile .sg-banner-text { font-size: 13.5px; }
 .sg-banner-cta {
   justify-self: start; display: inline-flex; align-items: center;
-  min-height: 44px; margin-top: 5px; padding: 11px 19px;
+  min-height: 46px; margin-top: 5px; padding: 11px 20px;
   border-radius: 999px; background: #fff; color: #443B78;
-  font-weight: 800; font-size: 15px;
+  font-weight: 800; font-size: 15px; white-space: nowrap;
+}
+.sg-landing-banner.is-tile .sg-banner-cta {
+  min-height: 44px; margin-top: 3px; padding: 9px 15px; font-size: 13.5px;
 }
 .sg-landing-banner:focus-visible {
   outline: 3px solid #443B78; outline-offset: 3px;
 }
-.sg-banner-dots {
-  display: flex; justify-content: center; gap: 4px; padding: 2px 0 6px;
-}
-.sg-banner-dots button {
-  width: 26px; height: 26px; border: 0; background: none; cursor: pointer;
-  display: grid; place-items: center; padding: 0;
-}
-.sg-banner-dots button::before {
-  content: ""; width: 8px; height: 8px; border-radius: 999px;
-  background: #C9BFE3; transition: width .18s, background .18s;
-}
-.sg-banner-dots button.active::before { width: 24px; background: #443B78; }
-.sg-banner-dots button:focus-visible {
-  outline: 3px solid #443B78; outline-offset: 1px; border-radius: 999px;
+
+@media (max-width: 1024px) and (min-width: 761px) {
+  .sg-banners { height: 460px; gap: 12px; }
+  .sg-banner-body { padding: 20px; }
+  .sg-landing-banner.is-tile .sg-banner-body { padding: 14px; }
+  .sg-landing-banner.is-tile .sg-banner-body strong { font-size: 18px; }
 }
 
 @media (max-width: 760px) {
@@ -1903,20 +1913,46 @@ img,video,iframe{max-width:100%}
      also skips rendering it on small screens, so no iframe loads. */
   .sg-nearby-map, .sg-map-cluster-list { display: none; }
 
-  /* Banners: one full banner + peek of the next, easy swipe. */
+  /* Mosaic stacks: big banner full width, 2x2 tiles below. */
   .sg-banners-wrap { margin: 14px 0 2px; }
-  .sg-banners {
-    grid-auto-columns: 88%; gap: 12px; padding: 4px 2px 8px;
+  .sg-banners, .sg-banners-count-1, .sg-banners-count-2,
+  .sg-banners-count-3, .sg-banners-count-4 {
+    grid-template-columns: 1fr 1fr; grid-template-rows: none;
+    height: auto; gap: 10px;
   }
-  .sg-landing-banner { min-height: 196px; border-radius: 20px; }
-  .sg-banner-body { min-height: 196px; padding: 18px; gap: 6px; }
-  .sg-banner-body strong { font-size: clamp(21px, 6vw, 26px); }
+  .sg-landing-banner { border-radius: 18px; }
+  .sg-landing-banner.is-main {
+    grid-column: 1 / -1; grid-row: auto; min-height: 232px;
+  }
+  .sg-landing-banner.is-tile { grid-row: auto; min-height: 172px; }
+  .sg-banners-count-2 .is-tile,
+  .sg-banners-count-4 .sg-landing-banner:last-child { grid-column: auto; }
+  /* Odd last tile (2 or 4 banners total) spans full width, no hole. */
+  .sg-landing-banner.is-tile:last-child:nth-child(even) {
+    grid-column: 1 / -1; min-height: 150px;
+  }
+  .sg-banner-body { padding: 18px; gap: 6px; }
+  .sg-landing-banner.is-tile .sg-banner-body { padding: 13px; gap: 4px; }
+  .sg-banner-body strong { font-size: clamp(23px, 6.4vw, 29px); }
+  .sg-landing-banner.is-tile .sg-banner-body strong {
+    font-size: clamp(16px, 4.6vw, 19px);
+  }
   .sg-banner-text { font-size: 13.5px; }
+  .sg-landing-banner.is-tile .sg-banner-text { font-size: 12.5px; line-height: 1.35; }
+  .sg-landing-banner.is-tile .sg-banner-body small {
+    padding: 3px 8px; font-size: 9.5px; letter-spacing: .06em;
+  }
   .sg-banner-icon { font-size: 68px; right: 14px; top: 10px; }
+  .sg-landing-banner.is-tile .sg-banner-icon { font-size: 42px; right: 8px; top: 6px; }
   .sg-banner-cta { min-height: 44px; padding: 10px 17px; font-size: 14.5px; }
+  .sg-landing-banner.is-tile .sg-banner-cta {
+    padding: 9px 13px; font-size: 12.5px;
+  }
 }
 @media (max-width: 380px) {
-  .sg-banners { grid-auto-columns: 89%; }
-  .sg-landing-banner, .sg-banner-body { min-height: 184px; }
+  .sg-banners { gap: 9px; }
+  .sg-landing-banner.is-main { min-height: 214px; }
+  .sg-landing-banner.is-tile { min-height: 160px; }
   .sg-banner-body { padding: 16px; }
+  .sg-landing-banner.is-tile .sg-banner-body { padding: 12px; }
 }
