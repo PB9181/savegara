@@ -41,6 +41,21 @@ export const SITE_TEXT_DEFS: SiteTextDef[] = [
   t("hero.plusTitle", "Hero card — Plus title", "Homepage hero", "Deals sabai bhanda agadi ⭐"),
   t("hero.plusText", "Hero card — Plus text", "Homepage hero", "Members claim early. Normal deals never need a subscription.", true),
 
+  // ---- Landing banners (real deals/categories only) ----
+  t("banner.biggestKicker", "Banner — Biggest saving kicker", "Landing banners", "Biggest saving"),
+  t("banner.endingKicker", "Banner — Ending soon kicker", "Landing banners", "Ending soon"),
+  t("banner.categoryKicker", "Banner — Popular category kicker", "Landing banners", "Popular right now"),
+  t("banner.plusKicker", "Banner — Plus kicker", "Landing banners", "Members first"),
+  t("banner.plusTitle", "Banner — Plus title", "Landing banners", "Plus early access"),
+  t("banner.plusText", "Banner — Plus text", "Landing banners", "Members claim early. Normal deals never need a subscription.", true),
+  t("banner.plusCta", "Banner — Plus button", "Landing banners", "See Plus"),
+  t("banner.nearbyKicker", "Banner — Nearby kicker", "Landing banners", "Deals near you"),
+  t("banner.nearbyTitle", "Banner — Nearby title", "Landing banners", "What's close today?"),
+  t("banner.nearbyText", "Banner — Nearby text", "Landing banners", "Pick your area or use GPS — only deals inside your distance.", true),
+  t("banner.nearbyCta", "Banner — Nearby button", "Landing banners", "Find nearby deals"),
+  t("banner.grabCta", "Banner — Deal button", "Landing banners", "Grab deal"),
+  t("banner.browseCta", "Banner — Category button", "Landing banners", "Browse deals"),
+
   // ---- Homepage sections ----
   t("home.categoriesTitle", "Categories heading", "Homepage sections", "Browse categories"),
   t("home.categoriesSub", "Categories sub-line", "Homepage sections", "Grocery, food, beauty, travel and more — tap to filter."),
