@@ -54,7 +54,7 @@ import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "
 import { buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions, remapDealPage } from "../shared/layout";
 import { DealPagination, useBestStealsCap, useDealPageSize } from "./Pagination";
 import {
-  NEARBY_MAP_ZOOM_MAX, NEARBY_MAP_ZOOM_MIN, osmEmbedUrl, panMapView,
+  focusMapOnPin, NEARBY_MAP_ZOOM_MAX, NEARBY_MAP_ZOOM_MIN, osmEmbedUrl, panMapView,
   pinPositionInMap, zoomMapView, type MapView,
 } from "../shared/location-input";
 import { SiteTextProvider, useText } from "../shared/SiteText";
@@ -1634,10 +1634,17 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
   const [panning, setPanning] = useState(false);
   const viewRef = useRef(view);
   viewRef.current = view;
+  const skipPinClick = useRef(false);
   const panDrag = useRef<{
     pointerId: number; x: number; y: number; t: number; type: string;
     panning: boolean; scrollIntent: boolean;
   } | null>(null);
+  const focusShop = () => {
+    const current = viewRef.current;
+    if (!shop || !current || skipPinClick.current) return;
+    setView(focusMapOnPin(shop, current.zoom));
+    setDragPx({ x: 0, y: 0 });
+  };
   useEffect(() => {
     setView(shop ? { lat: shop.lat, lng: shop.lng, zoom: 16 } : null);
     setDragPx({ x: 0, y: 0 });
@@ -1697,6 +1704,7 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
         }
       }
       drag.panning = true;
+      skipPinClick.current = true;
       setPanning(true);
       e.currentTarget.setPointerCapture(e.pointerId);
     }
@@ -1708,11 +1716,15 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
     panDrag.current = null;
     setPanning(false);
     setDragPx({ x: 0, y: 0 });
-    if (!drag || drag.pointerId !== e.pointerId || !drag.panning) return;
+    if (!drag || drag.pointerId !== e.pointerId || !drag.panning) {
+      window.setTimeout(() => { skipPinClick.current = false; }, 0);
+      return;
+    }
     const current = viewRef.current;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     if (current && Math.hypot(dx, dy) >= 8) setView(panMapView(current, dx, dy));
+    window.setTimeout(() => { skipPinClick.current = false; }, 0);
   };
   const pinPos = view && shop
     ? pinPositionInMap(view, shop, mapSize.width, mapSize.height) : null;
@@ -1728,8 +1740,11 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
             style={{ transform: `translate(${dragPx.x}px, ${dragPx.y}px)` }}>
             <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy" tabIndex={-1}
               src={osmEmbedUrl(view, mapSize.width, mapSize.height)} />
-            {pinPos && <span className="sg-redeem-pin" aria-hidden
-              style={{ left: `${pinPos.leftPct}%`, top: `${pinPos.topPct}%` }}>📍</span>}
+            {pinPos && <button type="button" className="sg-redeem-pin"
+              aria-label={`Show ${deal.vendorName} address on the map`}
+              title={`${deal.vendorName} · show this address`}
+              style={{ left: `${pinPos.leftPct}%`, top: `${pinPos.topPct}%` }}
+              onClick={focusShop}>📍</button>}
           </div>
           <div className="sg-redeem-map-shield" aria-hidden="true" />
           <div className="sg-redeem-map-zoom" role="group" aria-label="Map zoom">

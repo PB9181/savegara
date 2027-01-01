@@ -69,4 +69,14 @@ describe("Deal card CTA cleanup + Where to redeem map (28 Dec 2026, Silver)", ()
     expect(app).toContain("e.touches.length > 1 || panDrag.current?.panning");
     expect(app).not.toContain("onWheel");
   });
+
+  it("pin tap focuses the shop address, and zoom can reach street level", () => {
+    const app = read("src/customer/App.tsx");
+    const location = read("src/shared/location-input.ts");
+    expect(app).toContain("focusMapOnPin(shop, current.zoom)");
+    expect(app).toContain('className="sg-redeem-pin"');
+    expect(app).toContain("onClick={focusShop}");
+    expect(location).toContain("NEARBY_MAP_ZOOM_MAX = 19");
+    expect(location).toContain("MAP_PIN_FOCUS_ZOOM = 17");
+  });
 });
