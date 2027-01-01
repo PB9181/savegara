@@ -274,7 +274,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-price-row strong { font-size: 25px; letter-spacing: -.03em; color: var(--sg-primary-dark); }
 .sg-save-amt { color: var(--sg-primary-dark); background: var(--sg-primary-soft);
   font-weight: 850; font-size: 12.5px; padding: 4px 9px; border-radius: var(--sg-radius-pill); }
-.sg-deal-fee { margin: 4px 0 0; color: var(--sg-text-muted); font-size: 13px; font-weight: 650; }
 .sg-deal-meta { margin: 0; color: var(--sg-text-muted); font-size: 13.5px; font-weight: 600; }
 .sg-deal-meta .sg-urgent { color: var(--sg-accent-dark); font-weight: 850; }
 .sg-btn-primary, .sg-btn-grab {
@@ -473,7 +472,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 
 /* Upgrade: nearby real map + categories grid */
-.sg-nearby-map { position: relative; height: 320px; margin: 16px 0; border-radius: 18px;
+.sg-nearby-map { position: relative; height: 420px; margin: 16px 0; border-radius: 18px;
   background: #EEF3F0; border: 1px solid var(--sg-border, #E3DEF0); overflow: hidden; }
 .sg-nearby-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .sg-nearby-map-overlay { position: absolute; inset: 0; pointer-events: none; }
@@ -1182,7 +1181,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-form input, .sg-form select { min-height: 50px; font-size: 16px; }
   .sg-claim-card { padding: 16px; border-radius: 16px; }
   .sg-claim-code { font-size: 26px; letter-spacing: 2px; overflow-wrap: anywhere; }
-  .sg-nearby-map { height: 240px; border-radius: 14px; }
+  .sg-nearby-map { height: 340px; border-radius: 14px; }
   .sg-nearby-controls { display: grid; grid-template-columns: 1fr; gap: 10px; }
   .sg-nearby-controls .sg-btn-primary, .sg-nearby-controls .sg-btn-ghost { width: 100%; }
   .sg-nearby-area { justify-content: space-between; }
@@ -1715,46 +1714,4 @@ img,video,iframe{max-width:100%}
 @media (max-width: 380px) {
   .sg-deal-body { padding: 10px; }
   .sg-deal-grid { gap: 9px; }
-}
-
-/* Profile receipts + printable booking-fee receipt */
-.sg-receipts-card { margin-top: 16px; }
-.sg-receipt-list { display: grid; gap: 10px; margin-top: 14px; }
-.sg-receipt-row {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
-  padding: 12px 14px; border: 1px solid var(--sg-border, #e3def0); border-radius: 14px; background: #fff;
-}
-.sg-receipt-row small { display: block; margin-top: 3px; color: var(--sg-muted, #6b6880); }
-.sg-refund-pill {
-  display: inline-block; margin-top: 8px; padding: 4px 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 800;
-}
-.sg-refund-pill.refund_due { background: #fff4d6; color: #7a4b00; }
-.sg-refund-pill.refunded { background: var(--sg-primary-soft, #eeeafd); color: var(--sg-brand); }
-.sg-receipt-overlay {
-  position: fixed; inset: 0; z-index: 80; background: rgba(41,40,58,.45);
-  display: grid; place-items: center; padding: 16px; overflow: auto;
-}
-.sg-receipt-sheet {
-  width: min(560px, 100%); background: #fff; border-radius: 20px; padding: 22px;
-  box-shadow: 0 18px 40px rgba(41,40,58,.18);
-}
-.sg-receipt-toolbar { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.sg-receipt-number { font-size: clamp(20px, 5vw, 28px); letter-spacing: 1px; }
-.sg-receipt-dl { display: grid; gap: 10px; margin: 16px 0; }
-.sg-receipt-dl div { display: grid; grid-template-columns: 140px 1fr; gap: 8px; }
-.sg-receipt-dl dt { color: var(--sg-muted, #6b6880); font-weight: 700; }
-.sg-receipt-dl dd { margin: 0; overflow-wrap: anywhere; }
-@media (max-width: 620px) {
-  .sg-receipt-row { flex-direction: column; }
-  .sg-receipt-row .sg-btn-ghost { width: 100%; }
-  .sg-receipt-dl div { grid-template-columns: 1fr; gap: 2px; }
-  .sg-receipt-sheet { padding: 16px; border-radius: 16px; }
-}
-@media print {
-  body * { visibility: hidden; }
-  .sg-receipt-overlay, .sg-receipt-overlay * { visibility: visible; }
-  .sg-receipt-overlay { position: static; background: none; padding: 0; }
-  .sg-receipt-toolbar { display: none; }
-  .sg-receipt-sheet { box-shadow: none; width: 100%; }
 }

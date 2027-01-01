@@ -60,7 +60,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [unlocatedPage, setUnlocatedPage] = useState(1);
   const mapRef = useRef<HTMLDivElement>(null);
   const searchSeq = useRef(0);
-  const [mapSize, setMapSize] = useState({ width: 1000, height: 320 });
+  const [mapSize, setMapSize] = useState({ width: 1000, height: 420 });
   useEffect(() => {
     const el = mapRef.current;
     if (!el) return;
