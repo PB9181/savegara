@@ -8,7 +8,10 @@ import { useText } from "../shared/SiteText";
 import { DealCard } from "./DealCard";
 import { DealPagination, useDealPageSize } from "./Pagination";
 import { remapDealPage } from "../shared/layout";
-import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
+import {
+  clusterNearbyPins, fitNearbyMapView, NEARBY_MAP_ZOOM_MAX, NEARBY_MAP_ZOOM_MIN,
+  osmEmbedUrl, pinPositionInMap, zoomMapView,
+} from "../shared/location-input";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
   parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
@@ -57,6 +60,10 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [centre, setCentre] = useState<{ lat: number; lng: number; label?: string } | null>(null);
   const [radiusKm, setRadiusKm] = useState(8.05);
   const [openCluster, setOpenCluster] = useState<string | null>(null);
+  // User zoom from the map buttons. Null means the fitted opening view.
+  // Pointer, wheel, and drag never change this — only Zoom in / Zoom out.
+  const [mapZoom, setMapZoom] = useState<number | null>(null);
+  const mapFitKey = useRef("");
   const dealPageSize = useDealPageSize();
   const prevDealPageSize = useRef(dealPageSize);
   useEffect(() => {
@@ -114,7 +121,14 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       if (result.page && result.page !== page) setNearbyPage(result.page);
       if (result.unlocatedPage && result.unlocatedPage !== unlocated)
         setUnlocatedPage(result.unlocatedPage);
-      setCentre(result.centre ?? (useCoords ? { ...useCoords } : null));
+      const nextCentre = result.centre ?? (useCoords ? { ...useCoords } : null);
+      const nextFitKey = nextCentre
+        ? `${nextCentre.lat},${nextCentre.lng},${result.radiusKm}` : "";
+      if (nextFitKey !== mapFitKey.current) {
+        mapFitKey.current = nextFitKey;
+        setMapZoom(null);
+      }
+      setCentre(nextCentre);
       setRadiusKm(result.radiusKm); setOpenCluster(null);
       setUnlocated(result.unlocatedLiveDeals);
       setUnlocatedCount(result.unlocatedLiveDeals);
@@ -155,8 +169,14 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     catch (e) { setMsg(e instanceof Error ? e.message : "Could not open that deal."); }
   };
   const clusters = useMemo(() => clusterNearbyPins(located), [located]);
-  const mapView = centre && located.length
+  const fittedView = centre && located.length
     ? fitNearbyMapView(centre, located, radiusKm, mapSize.width, mapSize.height) : null;
+  const mapView = fittedView
+    ? { ...fittedView, zoom: mapZoom ?? fittedView.zoom } : null;
+  const zoomBy = (delta: number) => {
+    if (!mapView) return;
+    setMapZoom(zoomMapView(mapView, delta).zoom);
+  };
   const centrePos = mapView && centre
     ? pinPositionInMap(mapView, centre, mapSize.width, mapSize.height) : null;
   const visibleDealCount = mapView
@@ -211,8 +231,19 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
         <>
           {mapView && (
             <div className="sg-nearby-map" ref={mapRef}>
-              <iframe title="Map of nearby SaveGara deals" loading="lazy"
+              <iframe title="Map of nearby SaveGara deals" loading="lazy" tabIndex={-1}
                 src={osmEmbedUrl(mapView, mapSize.width, mapSize.height)} />
+              {/* Blocks the OpenStreetMap embed from hover, wheel, and drag.
+                  Page scroll over the map still scrolls the page. */}
+              <div className="sg-nearby-map-shield" aria-hidden="true" />
+              <div className="sg-nearby-map-zoom" role="group" aria-label="Map zoom">
+                <button type="button" aria-label="Zoom in"
+                  disabled={mapView.zoom >= NEARBY_MAP_ZOOM_MAX}
+                  onClick={() => zoomBy(1)}>+</button>
+                <button type="button" aria-label="Zoom out"
+                  disabled={mapView.zoom <= NEARBY_MAP_ZOOM_MIN}
+                  onClick={() => zoomBy(-1)}>−</button>
+              </div>
               <div className="sg-nearby-map-overlay">
                 {centrePos && <span className="sg-map-centre" title="Search centre"
                   style={{ left: `${centrePos.leftPct}%`, top: `${centrePos.topPct}%` }}>◎</span>}

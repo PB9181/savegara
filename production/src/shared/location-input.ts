@@ -372,6 +372,18 @@ export function fitNearbyMapView(centre: PinPoint, pins: PinPoint[], radiusKm: n
   return { ...medianCentre, zoom: zoomFloor };
 }
 
+/** Nearby map zoom buttons stay between street and area level. Opening
+ *  zoom still comes from fitNearbyMapView; these only clamp the buttons. */
+export const NEARBY_MAP_ZOOM_MIN = 11;
+export const NEARBY_MAP_ZOOM_MAX = 18;
+
+/** Change zoom and keep the same centre so pins stay aligned with the frame. */
+export function zoomMapView(view: MapView, delta: number,
+  minZoom = NEARBY_MAP_ZOOM_MIN, maxZoom = NEARBY_MAP_ZOOM_MAX): MapView {
+  const zoom = Math.min(maxZoom, Math.max(minZoom, view.zoom + delta));
+  return { lat: view.lat, lng: view.lng, zoom };
+}
+
 /** Pan the view by screen pixels (dragging the map). */
 export function panMapView(view: MapView, dxPx: number, dyPx: number): MapView {
   const world = 256 * 2 ** view.zoom;

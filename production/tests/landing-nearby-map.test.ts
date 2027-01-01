@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap,
+  clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap, zoomMapView,
 } from "../src/shared/location-input";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -97,6 +97,36 @@ describe("Nearby real map", () => {
     expect(nearby).not.toContain("Schematic pin map");
     expect(css).toContain(".sg-nearby-map iframe");
     expect(css).toContain("min-width: 44px; min-height: 44px");
+  });
+
+  it("keeps the nearby map fixed on pointer, wheel, and drag, with zoom buttons and Search", () => {
+    expect(css).toContain(".sg-nearby-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;\n  pointer-events: none; }");
+    expect(css).toContain(".sg-nearby-map-shield");
+    expect(css).toContain("touch-action: pan-y");
+    expect(nearby).toContain("sg-nearby-map-shield");
+    expect(nearby).toContain('aria-label="Zoom in"');
+    expect(nearby).toContain('aria-label="Zoom out"');
+    expect(nearby).toContain("zoomMapView(mapView, delta)");
+    expect(nearby).toContain('t("nearby.searchArea")');
+    expect(nearby).not.toContain("panMapView");
+    expect(nearby).not.toContain("onPointerDown");
+    expect(nearby).not.toContain("onWheel");
+  });
+
+  it("zooms around the same centre so a pin stays on the same map math", () => {
+    const view = { lat: 27.7154, lng: 85.3123, zoom: 14 };
+    const pin = { lat: 27.716664, lng: 85.311767 };
+    const zoomedIn = zoomMapView(view, 1);
+    const zoomedOut = zoomMapView(view, -1);
+    expect(zoomedIn).toEqual({ lat: view.lat, lng: view.lng, zoom: 15 });
+    expect(zoomedOut).toEqual({ lat: view.lat, lng: view.lng, zoom: 13 });
+    expect(zoomMapView({ ...view, zoom: 18 }, 1).zoom).toBe(18);
+    expect(zoomMapView({ ...view, zoom: 11 }, -1).zoom).toBe(11);
+    const before = pinPositionInMap(view, pin, 1100, 420)!;
+    const after = pinPositionInMap(zoomedIn, pin, 1100, 420)!;
+    expect(before).not.toEqual(after);
+    expect(pinPositionInMap(zoomedIn, pin, 1100, 420)).toEqual(after);
+    expect(osmEmbedUrl(zoomedIn, 1100, 420)).not.toBe(osmEmbedUrl(view, 1100, 420));
   });
 });
 
