@@ -16,7 +16,7 @@ const deal = (over: Partial<Deal>): Deal => ({
   ...over,
 });
 
-describe("landing banners (1 Jan 2027, Silver)", () => {
+describe("landing banner mosaic (1 Jan 2027, Silver)", () => {
   it("banners come from real deals/categories, biggest saving first", () => {
     const banners = buildLandingBanners(
       [deal({ id: "small" }),
@@ -25,16 +25,23 @@ describe("landing banners (1 Jan 2027, Silver)", () => {
        deal({ id: "ending", title: "Dinner", category: "food",
          expiresAt: new Date(Date.now() + 3_600_000).toISOString() })],
       [{ slug: "food", label: "Food & Drink", icon: "🍽️", dealCount: 9 },
-       { slug: "spa", label: "Spa & Wellness", dealCount: 2 }],
+       { slug: "spa", label: "Spa & Wellness", dealCount: 2 },
+       { slug: "dental", label: "Dental", dealCount: 5 },
+       { slug: "stays", label: "Stays", dealCount: 1 }],
     );
+    // Mosaic: biggest-saving deal is the big main banner, the top
+    // four categories are the 2x2 tiles — no fillers needed.
+    expect(banners).toHaveLength(5);
     expect(banners.map((b) => b.kind))
-      .toEqual(["deal", "category", "deal", "plus", "nearby"]);
+      .toEqual(["deal", "category", "category", "category", "category"]);
     expect(banners[0].dealId).toBe("big");
     expect(banners[0].text).toContain("60% off");
     expect(banners[0].text).toContain("NPR 4,000");
-    expect(banners[1].categorySlug).toBe("food");
+    expect(banners.slice(1).map((b) => b.categorySlug))
+      .toEqual(["food", "dental", "spa", "stays"]);
     expect(banners[1].text).toContain("9 live deals");
-    expect(banners[2].dealId).toBe("ending");
+    // Tile photo comes from a real deal in that category.
+    expect(banners[1].imageUrl).toBe("https://img.example/spa.jpg");
   });
 
   it("no invented offers: empty deals -> only Plus and Nearby banners", () => {
@@ -53,25 +60,40 @@ describe("landing banners (1 Jan 2027, Silver)", () => {
     expect(banners.some((b) => b.id === "banner-ending")).toBe(false);
   });
 
-  it("carousel is one banner + peek, snap, dots, real actions", () => {
-    expect(layer).toMatch(/\.sg-banners \{[^}]*grid-auto-columns: 68%;/s);
-    expect(layer).toMatch(/scroll-snap-type: x mandatory/);
-    expect(app).toContain('className="sg-banners"');
-    expect(app).toContain("sg-banner-dots");
+  it("fillers only fill empty mosaic slots", () => {
+    const banners = buildLandingBanners(
+      [deal({ id: "big", normalPricePaisa: 1_000_000, dealPricePaisa: 400_000 }),
+       deal({ id: "ending", category: "food",
+         expiresAt: new Date(Date.now() + 3_600_000).toISOString() })],
+      [{ slug: "food", label: "Food & Drink", dealCount: 3 }],
+    );
+    expect(banners.map((b) => b.kind))
+      .toEqual(["deal", "category", "deal", "plus", "nearby"]);
+    expect(banners[2].dealId).toBe("ending");
+  });
+
+  it("mosaic: big main left, 2x2 tiles right, no carousel/dots", () => {
+    expect(layer).toMatch(
+      /\.sg-banners \{[^}]*grid-template-columns: 2fr 1fr 1fr;[^}]*grid-template-rows: 1fr 1fr;/s);
+    expect(layer).toMatch(/\.sg-landing-banner\.is-main \{ grid-row: 1 \/ span 2; \}/);
+    expect(app).toContain("sg-banners-count-${banners.length}");
+    expect(app).toContain('index === 0 ? "is-main" : "is-tile"');
+    expect(app).not.toContain("sg-banner-dots");
+    expect(layer).not.toContain("scroll-snap");
     expect(app).toContain("buildLandingBanners(");
     expect(app).toContain('banner.kind === "nearby"');
     expect(app).toContain("goNearby()");
   });
 
-  it.each([320, 360, 390, 430])("mobile banner + peek fit at %ipx", (vw) => {
-    const gutter = vw <= 430 ? Math.min(16, Math.max(10, 0.038 * vw)) : 16;
-    const content = vw - 2 * gutter;
-    const pct = vw <= 380 ? 0.89 : 0.88;
-    const banner = content * pct;
-    const peek = content - banner - 12;
-    expect(banner).toBeGreaterThan(240);
-    expect(peek).toBeGreaterThan(8);
-    expect(peek).toBeLessThan(60);
+  it.each([320, 360, 390, 430])("mobile mosaic fits at %ipx", (vw) => {
+    // Shell padding 14px each side on small screens, 10px gap.
+    const content = vw - 28;
+    const tile = (content - 10) / 2;
+    expect(content).toBeGreaterThan(280); // big banner full width
+    expect(tile).toBeGreaterThan(135); // readable 2x2 tile
+    expect(layer).toMatch(
+      /@media \(max-width: 760px\)[\s\S]*?\.sg-landing-banner\.is-main \{[^}]*grid-column: 1 \/ -1;/);
+    expect(layer).toMatch(/grid-template-columns: 1fr 1fr;/);
   });
 });
 
