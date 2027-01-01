@@ -7,7 +7,7 @@ import app from "../src/server/app";
 import { encodePlusCode } from "../src/shared/address";
 import {
   decodePlusCode, isGoogleShortMapLink, mapBbox, nominatimSearchUrl,
-  osmEmbedUrl, panMapView, parseLocationInput, parseNominatimResults,
+  mapTiles, panMapView, parseLocationInput, parseNominatimResults,
   pinPositionInMap, pointFromMapClick, recoverShortPlusCode,
   searchVendorMapPlaces,
 } from "../src/shared/location-input";
@@ -71,8 +71,8 @@ describe("Vendor laptop pin picker (27 Dec 2026)", () => {
     const bbox = mapBbox(view, 800, 420);
     expect(bbox.west).toBeLessThan(view.lng); expect(bbox.east).toBeGreaterThan(view.lng);
     expect(bbox.south).toBeLessThan(view.lat); expect(bbox.north).toBeGreaterThan(view.lat);
-    expect(osmEmbedUrl(view)).toContain("openstreetmap.org/export/embed.html?bbox=");
-    expect(osmEmbedUrl(view)).not.toContain("key=");
+    expect(mapTiles(view, 800, 420)[0].url).toContain("tile.openstreetmap.org/");
+    expect(mapTiles(view, 800, 420)[0].url).not.toContain("key=");
     const panned = panMapView(view, 100, 0); // drag right -> map moves east view west
     expect(panned.lng).toBeLessThan(view.lng);
   });
@@ -191,7 +191,7 @@ describe("Vendor laptop pin picker (27 Dec 2026)", () => {
     expect(picker).toContain("Balaju, Thamel, Patan");
     expect(picker).toContain("click your exact shop");
     expect(picker).toContain("paste Google Maps link / Plus Code / coordinates");
-    expect(picker).toContain("OpenStreetMap contributors");
+    expect(read("src/shared/OsmMap.tsx")).toContain("OpenStreetMap contributors");
     expect(picker).toContain("/vendor/location/resolve-link");
     expect(picker).not.toContain("GOOGLE_MAPS_API_KEY");
     expect(picker).not.toContain("maps.googleapis.com");

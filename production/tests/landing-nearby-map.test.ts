@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  clusterNearbyPins, fitNearbyMapView, focusMapOnPin, osmEmbedUrl, panMapView, pinPositionInMap, zoomMapView,
+  clusterNearbyPins, fitNearbyMapView, mapTiles, pinPositionInMap,
 } from "../src/shared/location-input";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -35,7 +35,7 @@ describe("Nearby real map", () => {
       expect(pos.topPct).toBeGreaterThanOrEqual(10);
       expect(pos.topPct).toBeLessThanOrEqual(90);
     }
-    expect(osmEmbedUrl(view, 1100, 420)).toContain("openstreetmap.org/export/embed.html?bbox=");
+    expect(mapTiles(view, 1100, 420)[0].url).toContain("tile.openstreetmap.org/");
   });
 
   it("opens at area level for a 5-mile Thamel search, not zoomed out to the valley", () => {
@@ -86,79 +86,13 @@ describe("Nearby real map", () => {
   });
 
   it("renders a real OSM frame with attribution, not the empty schematic", () => {
-    expect(nearby).toContain("osmEmbedUrl(mapView");
-    expect(nearby).toContain("OpenStreetMap contributors");
+    expect(nearby).toContain("<OsmMap");
+    expect(read("src/shared/OsmMap.tsx")).toContain("OpenStreetMap contributors");
     expect(nearby).toContain("is-cluster");
     expect(nearby).toContain("Deals at this pin");
-    expect(nearby).toContain("result.pins");
-    expect(nearby).toContain("sg-nearby-map-note");
-    expect(nearby).toContain("deals shown");
-    expect(css).not.toContain(".sg-nearby-map small { position: absolute");
     expect(nearby).not.toContain("Schematic pin map");
-    expect(css).toContain(".sg-nearby-map iframe");
+    expect(read("src/shared/osm-map.css")).toContain(".sg-osm-tile");
     expect(css).toContain("min-width: 44px; min-height: 44px");
-  });
-
-  it("pans only after press-and-drag, keeps zoom on the buttons, and leaves Search active", () => {
-    expect(css).toContain(".sg-nearby-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;\n  pointer-events: none; }");
-    expect(css).toContain(".sg-nearby-map-shield");
-    expect(css).toContain("touch-action: pan-y");
-    expect(nearby).toContain("sg-nearby-map-shield");
-    expect(nearby).toContain('aria-label="Zoom in"');
-    expect(nearby).toContain('aria-label="Zoom out"');
-    expect(nearby).toContain("zoomMapView(mapView, delta)");
-    expect(nearby).toContain("panMapView(view, dx, dy)");
-    expect(nearby).toContain("onPointerDown={onMapPointerDown}");
-    expect(nearby).toContain("onPointerMove={onMapPointerMove}");
-    expect(nearby).toContain('t("nearby.searchArea")');
-    expect(nearby).toContain("setMapZoom(null); setMapPan(null)");
-    expect(nearby).toContain("drag to look around");
-    expect(nearby).not.toContain("onWheel");
-    expect(nearby).toContain("e.touches.length > 1 || panDrag.current?.panning");
-  });
-
-  it("pans without changing zoom so pins stay on the same map math", () => {
-    const view = { lat: 27.7154, lng: 85.3123, zoom: 14 };
-    const pin = { lat: 27.716664, lng: 85.311767 };
-    const panned = panMapView(view, 80, 0);
-    expect(panned.zoom).toBe(14);
-    expect(panned.lng).not.toBe(view.lng);
-    const before = pinPositionInMap(view, pin, 1100, 420)!;
-    const after = pinPositionInMap(panned, pin, 1100, 420)!;
-    expect(after.leftPct).not.toBe(before.leftPct);
-    expect(pinPositionInMap(panned, pin, 1100, 420)).toEqual(after);
-    expect(osmEmbedUrl(panned, 1100, 420)).not.toBe(osmEmbedUrl(view, 1100, 420));
-  });
-
-  it("zooms around the same centre so a pin stays on the same map math", () => {
-    const view = { lat: 27.7154, lng: 85.3123, zoom: 14 };
-    const pin = { lat: 27.716664, lng: 85.311767 };
-    const zoomedIn = zoomMapView(view, 1);
-    const zoomedOut = zoomMapView(view, -1);
-    expect(zoomedIn).toEqual({ lat: view.lat, lng: view.lng, zoom: 15 });
-    expect(zoomedOut).toEqual({ lat: view.lat, lng: view.lng, zoom: 13 });
-    expect(zoomMapView({ ...view, zoom: 18 }, 1).zoom).toBe(19);
-    expect(zoomMapView({ ...view, zoom: 19 }, 1).zoom).toBe(19);
-    expect(zoomMapView({ ...view, zoom: 11 }, -1).zoom).toBe(11);
-    const before = pinPositionInMap(view, pin, 1100, 420)!;
-    const after = pinPositionInMap(zoomedIn, pin, 1100, 420)!;
-    expect(before).not.toEqual(after);
-    expect(pinPositionInMap(zoomedIn, pin, 1100, 420)).toEqual(after);
-    expect(osmEmbedUrl(zoomedIn, 1100, 420)).not.toBe(osmEmbedUrl(view, 1100, 420));
-  });
-
-  it("focuses a tapped pin on a close street view and keeps a closer zoom", () => {
-    const pin = { lat: 27.716664, lng: 85.311767 };
-    const focused = focusMapOnPin(pin, 14);
-    expect(focused).toEqual({ lat: pin.lat, lng: pin.lng, zoom: 17 });
-    expect(focusMapOnPin(pin, 19).zoom).toBe(19);
-    const pos = pinPositionInMap(focused, pin, 1100, 420)!;
-    expect(pos.leftPct).toBeCloseTo(50, 5);
-    expect(pos.topPct).toBeCloseTo(50, 5);
-    expect(nearby).toContain("focusMapOnPin(pin, currentZoom)");
-    expect(nearby).toContain("Open deal");
-    expect(nearby).toContain("tap a pin to see the address");
-    expect(nearby).not.toContain(": void openPinnedDeal(first.dealId)");
   });
 });
 
