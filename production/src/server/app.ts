@@ -1971,8 +1971,8 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
   if (slot) await run(c.env.DB, "UPDATE deal_slots SET booked = booked + ?, updated_at = ? WHERE id = ?",
     partySize, now, slot.id);
   if (bookingFeeDeal) {
-    await notify(c.env.DB, "customer", userId, "booking_fee_due", "Pay the booking fee to get your code",
-      `${deal.title} · booking fee NPR ${Math.round((lockedFee?.fee ?? 0) / 100)} · pay the venue NPR ${Math.round(balanceDuePaisa / 100)} when you visit.`, "claim", id);
+    await notify(c.env.DB, "customer", userId, "booking_fee_due", "Pay the deposit to secure your booking",
+      `${deal.title} · deposit NPR ${Math.round((lockedFee?.fee ?? 0) / 100)} · pay the venue NPR ${Math.round(balanceDuePaisa / 100)} when you visit.`, "claim", id);
   } else {
   await notify(c.env.DB, "vendor", deal.vendor_id, "claim_new",
     `New claim: ${deal.title}`, `${user.name} claimed for ${partySize}. Code ${code}.`, "claim", id);
@@ -5526,7 +5526,8 @@ function chatDealCard(r: any) {
     normalPricePaisa: d.normalPricePaisa, dealPricePaisa: d.dealPricePaisa,
     discountPct: d.discountPct, category: d.category, categoryName: d.categoryName,
     quantityLeft: d.quantityLeft, paymentMode: d.paymentMode, photoUrl: d.photoUrl,
-    bookable: d.bookable, expiresAt: d.expiresAt };
+    bookable: d.bookable, expiresAt: d.expiresAt,
+    feeModel: d.feeModel, bookingFeePaisa: d.bookingFeePaisa };
 }
 async function liveDeals(db: D1Database, where = "", params: unknown[] = [], order = "d.quantity_claimed DESC, d.created_at DESC", limit = 3) {
   return all<any>(db,
@@ -5737,8 +5738,9 @@ app.post("/api/v1/chat", async (c) => {
               "30% off deals", "Talk to a person"] });
       const lines = rows.map((r: any) => {
         const d = mapDeal(r);
+        const shown = d.feeModel === "booking_fee" ? d.dealPricePaisa + (d.bookingFeePaisa ?? 0) : d.dealPricePaisa;
         return `• ${d.title} (${d.vendorName}${d.area ? `, ${d.area}` : ""}) — ` +
-          `${npr(d.dealPricePaisa)}${d.discountPct ? ` (${d.discountPct}% off, was ${npr(d.normalPricePaisa)})` : ""}` +
+          `${npr(shown)}${d.discountPct ? ` (${d.discountPct}% off, was ${npr(d.normalPricePaisa)})` : ""}` +
           `, ${d.quantityLeft} left`;
       });
       const head = fillTemplate(texts["chat.matchCount"],

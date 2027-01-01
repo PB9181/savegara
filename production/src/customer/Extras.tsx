@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CATEGORIES, apiDelete, apiGet, apiPost, formatNpr, type Claim, type Customer } from "../shared/api";
+import { CATEGORIES, apiDelete, apiGet, apiPost, customerPricePaisa, formatNpr, type Claim, type Customer } from "../shared/api";
 import { useText } from "../shared/SiteText";
 import { DealPagination, useDealPageSize } from "./Pagination";
 import { paginateDeals, remapDealPage } from "../shared/layout";
@@ -150,7 +150,7 @@ export function MyExtras() {
         {saved.length === 0 ? <p className="sg-muted">Tap ♡ on any deal.</p> :
           <div className="sg-saved-list">{saved.slice(0, dealPageSize).map((s) => (
             <article key={s.id}>
-              <div><strong>{s.title}</strong><small>{formatNpr(s.dealPricePaisa)}
+              <div><strong>{s.title}</strong><small>{formatNpr(customerPricePaisa(s))}
                 {s.priceWatchHit ? " · 🎯 target hit" : ""}</small></div>
               <button className="sg-btn-ghost" aria-label={`Remove ${s.title}`}
                 onClick={async () => { await apiDelete(`/saved/${s.id}`);

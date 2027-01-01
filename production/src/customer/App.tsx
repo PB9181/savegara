@@ -11,6 +11,7 @@ import {
   requestPasswordReset,
   customerSignup,
   resendEmailVerification,
+  customerPricePaisa,
   discountPct,
   fetchClaims,
   fetchDealDetail,
@@ -761,7 +762,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   <h3><button type="button" className="sg-deal-title" onClick={() => void openDeal(featured)}>{featured.title}</button></h3>
                   {featured.description && <p className="sg-featured-desc">{featured.description}</p>}
                   <p className="sg-price-row"><s>{formatNpr(featured.normalPricePaisa)}</s>{" "}
-                    <strong>{formatNpr(featured.dealPricePaisa)}</strong></p>
+                    <strong>{formatNpr(customerPricePaisa(featured))}</strong></p>
                   <p className="sg-deal-meta"><span className={featured.quantityLeft <= 5 ? "sg-urgent" : undefined}>{featured.quantityLeft} left</span>
                     {featured.expiresAt ? <> · <Countdown expiresAt={featured.expiresAt} /></> : ""}</p>
                   <button className="sg-btn-grab" onClick={() => void openDeal(featured)}>{t("deal.grabThis")}</button>
@@ -1438,7 +1439,7 @@ function BookingFeePay({ claimId, onPaid, onOpenReceipt }: { claimId: string; on
   const details = info?.payment?.details ?? {};
   if (claim?.feeStatus === "paid" && claim.claimCode) {
     return <div className="sg-form">
-      <p><strong>Booking fee confirmed.</strong> Receipt {claim.receiptNumber}.</p>
+      <p><strong>Deposit confirmed.</strong> Receipt {claim.receiptNumber}.</p>
       {claim.receiptNumber && onOpenReceipt && (
         <button className="sg-btn-ghost" onClick={() => onOpenReceipt(claim.receiptNumber!)}>Open receipt</button>
       )}
@@ -1447,8 +1448,8 @@ function BookingFeePay({ claimId, onPaid, onOpenReceipt }: { claimId: string; on
     </div>;
   }
   return <div className="sg-form">
-    <p><strong>Pay the SaveGara booking fee</strong></p>
-    <p>Booking fee {formatNpr(claim?.bookingFeePaisa ?? 0)}. Pay {formatNpr(claim?.balanceDuePaisa ?? 0)} at the venue. Your code appears only after this fee is confirmed.</p>
+    <p><strong>Pay the deposit to secure this booking</strong></p>
+    <p>Deposit {formatNpr(claim?.bookingFeePaisa ?? 0)} to SaveGara. Pay {formatNpr(claim?.balanceDuePaisa ?? 0)} at the venue. Your code appears only after this deposit is confirmed.</p>
     <p className="sg-muted">{info?.payment?.note}</p>
     <p className="sg-muted">eSewa {details.esewa ?? "—"} · Khalti {details.khalti ?? "—"} · Fonepay/QR {details.fonepay ?? "—"} · Bank {details.bankName ?? "—"} {details.accountNumber ?? ""}</p>
     {details.instructions && <p className="sg-muted">{details.instructions}</p>}
@@ -1564,10 +1565,10 @@ function DealMedia({ deal }: { deal: Deal }) {
   useEffect(() => {
     // Share/SEO: title + description follow the open deal.
     const prevTitle = document.title;
-    document.title = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} | SaveGara`;
+    document.title = `${deal.title} — ${formatNpr(customerPricePaisa(deal))} at ${deal.vendorName} | SaveGara`;
     const meta = document.querySelector('meta[name="description"]');
     const prevDesc = meta?.getAttribute("content") ?? "";
-    meta?.setAttribute("content", `${deal.title} at ${deal.vendorName}${deal.area ? `, ${deal.area}` : ""}: ${formatNpr(deal.dealPricePaisa)} instead of ${formatNpr(deal.normalPricePaisa)} on SaveGara.`);
+    meta?.setAttribute("content", `${deal.title} at ${deal.vendorName}${deal.area ? `, ${deal.area}` : ""}: ${formatNpr(customerPricePaisa(deal))} instead of ${formatNpr(deal.normalPricePaisa)} on SaveGara.`);
     return () => { document.title = prevTitle; meta?.setAttribute("content", prevDesc); };
   }, [deal.id]);
   return <>
@@ -1587,7 +1588,7 @@ function DealMedia({ deal }: { deal: Deal }) {
       style={{ width: "100%", maxHeight: 300, borderRadius: 16, marginBottom: 12, background: "#000" }} />}
     <p><button className="sg-btn-ghost" onClick={async () => {
       const url = `${window.location.origin}/?deal=${deal.id}`;
-      const text = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} on SaveGara`;
+      const text = `${deal.title} — ${formatNpr(customerPricePaisa(deal))} at ${deal.vendorName} on SaveGara`;
       if (navigator.share) { try { await navigator.share({ title: deal.title, text, url }); } catch { /* user cancelled */ } }
       else { await navigator.clipboard?.writeText(`${text} ${url}`).catch(() => {}); window.alert("Deal link copied — share it anywhere."); }
     }}>Share this deal</button></p>
@@ -1738,7 +1739,7 @@ function DealDetail({
   const inclusions = parseInclusions(deal.terms);
   const faqs = buildDealFaqs({
     paymentMode: deal.paymentMode,
-    priceText: formatNpr(deal.dealPricePaisa),
+    priceText: formatNpr(customerPricePaisa(deal)),
     normalPriceText: formatNpr(deal.normalPricePaisa),
     quantityLeft: deal.quantityLeft,
     expiresText: deal.expiresAt ? `ends ${new Date(deal.expiresAt).toLocaleDateString()}` : undefined,
@@ -1795,7 +1796,7 @@ function DealDetail({
       : needsVerified && !user.mobileVerified
         ? "Grab deal — verify mobile to claim"
         : bookingFeeDeal
-          ? "Book — verify mobile and pay the booking fee"
+          ? "Book — verify mobile and pay the deposit"
           : "Grab deal — get my code";
 
   return (
@@ -1863,7 +1864,7 @@ function DealDetail({
           <aside className="sg-buy-box" id="sg-buy-box" aria-label="Buy this deal">
             <p className="sg-price-row">
               <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
-              <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
+              <strong>{formatNpr(customerPricePaisa(deal))}</strong>{" "}
               {discountPct(deal) > 0 && <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>}
             </p>
             {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus member price {formatNpr(deal.memberPricePaisa)}</p> : null}
@@ -1876,7 +1877,7 @@ function DealDetail({
             </p>
             <p className="sg-muted">
               {bookingFeeDeal
-                ? `Pay SaveGara ${formatNpr(deal.bookingFeePaisa ?? 0)} to book. Pay ${formatNpr(deal.dealPricePaisa)} at the venue. Customer discount ${deal.customerDiscountPct ?? discountPct(deal)}% versus the normal price.`
+                ? `Total ${formatNpr(customerPricePaisa(deal))}, ${deal.customerDiscountPct ?? discountPct(deal)}% off ${formatNpr(deal.normalPricePaisa)}. Pay a ${formatNpr(deal.bookingFeePaisa ?? 0)} deposit to SaveGara to secure the booking. Pay ${formatNpr(deal.dealPricePaisa)} at the venue.`
                 : deal.paymentMode === "pay_at_venue"
                 ? "Pay at venue — claim with your free account, no subscription needed"
                 : "Money passes through SaveGara first; vendor is paid after redemption"}
@@ -2004,7 +2005,7 @@ function DealDetail({
         </div>
         {step === "detail" && (
           <div className="sg-mobile-buybar">
-            <div><strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
+            <div><strong>{formatNpr(customerPricePaisa(deal))}</strong>{" "}
               <s>{formatNpr(deal.normalPricePaisa)}</s>
               <small>{discountPct(deal) > 0 ? `${discountPct(deal)}% off · ` : ""}{deal.quantityLeft} left</small></div>
             <button className="sg-btn-grab" disabled={busy || ended} onClick={() => grab(user)}>{ended ? "Sold out" : t("deal.grab")}</button>
@@ -2494,7 +2495,7 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
             <p style={{ whiteSpace: "pre-wrap" }}>{m.text}</p>
             {m.deals?.slice(0, dealPageSize).map((d) => (
               <button key={d.id} className="sg-chat-deal" onClick={() => onOpenDeal(d)}>
-                <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(d.dealPricePaisa)}{" "}
+                <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(customerPricePaisa(d))}{" "}
                 <s>{formatNpr(d.normalPricePaisa)}</s> · {d.quantityLeft} left — View &amp; claim
               </button>
             ))}
