@@ -471,33 +471,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
-/* Upgrade: nearby real map + categories grid */
-.sg-nearby-map { position: relative; height: 420px; margin: 16px 0; border-radius: 18px;
-  background: #EEF3F0; border: 1px solid var(--sg-border, #E3DEF0); overflow: hidden; }
-.sg-nearby-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-.sg-nearby-map-overlay { position: absolute; inset: 0; pointer-events: none; }
-.sg-nearby-map small { position: absolute; left: 10px; bottom: 8px; z-index: 3; max-width: calc(100% - 20px);
-  padding: 4px 8px; border-radius: 999px; background: rgba(255,255,255,.92); color: #5F5B73; }
-.sg-nearby-map small a { color: inherit; }
-.sg-osm-marker.sg-map-centre { transform: translate(-50%,-50%); z-index: 2;
-  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  background: rgba(255,255,255,.94); border: 2px solid var(--sg-brand, #443B78);
-  font-size: 20px; line-height: 1; color: var(--sg-brand, #443B78);
-  box-shadow: 0 2px 8px rgba(41,40,58,.25); }
-.sg-map-pin { position: absolute; z-index: 4; transform: translate(-50%,-100%); pointer-events: auto;
-  display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px;
-  padding: 2px; background: none; border: 0; font-size: 30px; cursor: pointer;
-  filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
-.sg-map-pin:focus-visible { outline: 3px solid var(--sg-brand, #443B78); outline-offset: 1px; border-radius: 999px; }
-.sg-map-pin b { margin-left: -12px; display: grid; place-items: center; min-width: 22px; height: 22px;
-  padding: 0 5px; border-radius: 999px; background: var(--sg-brand, #443B78); color: #fff;
-  border: 2px solid #fff; font-size: 12px; line-height: 1; }
-.sg-map-cluster-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  margin: -4px 0 16px; padding: 12px; border-radius: 14px; background: #F5F3FA;
-  border: 1px solid var(--sg-border, #E3DEF0); }
-.sg-map-cluster-list button { min-height: 40px; padding: 8px 12px; border-radius: 999px;
-  border: 1px solid var(--sg-border, #E3DEF0); background: #fff; color: var(--sg-brand, #443B78);
-  font: inherit; font-weight: 650; cursor: pointer; text-align: left; }
+/* Upgrade: nearby list (no landing map) + categories grid */
 .sg-cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; margin-top: 16px; }
 .sg-cat-card { border: 1px solid var(--sg-border, #E3DEF0); border-radius: 16px; padding: 14px; background: #fff; }
 .sg-cat-main { display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
@@ -654,8 +628,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-claim-card { border-color: var(--sg-teal); background: #fff; }
 .sg-claim-code { color: var(--sg-teal-dark); }
 .sg-sheet-backdrop { background: rgba(68,59,120,.52); }
-.sg-nearby-map { background: #EEF3F0; }
-.sg-nearby-map small { color: var(--sg-text-muted); }
 .sg-skeleton { background: linear-gradient(100deg, #ECEAE2 40%, #F8F7F2 50%, #ECEAE2 60%); background-size: 200% 100%; }
 .sg-scratch-prize { background: var(--sg-bg); border-color: var(--sg-lavender); }
 .sg-scratch-prize strong { color: var(--sg-brand); }
@@ -1181,8 +1153,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .sg-form input, .sg-form select { min-height: 50px; font-size: 16px; }
   .sg-claim-card { padding: 16px; border-radius: 16px; }
   .sg-claim-code { font-size: 26px; letter-spacing: 2px; overflow-wrap: anywhere; }
-  .sg-nearby-map { height: 340px; border-radius: 14px; }
-  .sg-nearby-controls { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .sg-nearby-controls { display: grid; grid-template-columns: 1fr; gap: 10px; }
   .sg-nearby-controls .sg-btn-primary, .sg-nearby-controls .sg-btn-ghost { width: 100%; }
   .sg-nearby-area { justify-content: space-between; }
   .sg-cat-grid { gap: 10px; margin-top: 12px; }
@@ -1380,13 +1351,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-redeem { margin: 18px 0; }
 .sg-redeem-map { position: relative; height: 300px; border-radius: 16px; overflow: hidden;
   border: 1px solid var(--sg-border, #E3DEF0); background: #EEF3F0; }
-.sg-redeem-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .sg-redeem-pin { font-size: 34px; line-height: 1; pointer-events: none;
   filter: drop-shadow(0 3px 5px rgba(41,40,58,.45)); }
 .sg-redeem-map small { position: absolute; left: 10px; bottom: 8px; z-index: 3;
   background: rgba(255,255,255,.88); padding: 2px 8px; border-radius: 999px;
   font-size: 11.5px; color: var(--sg-text-muted, #5F5B73); }
 .sg-redeem-map small a { color: inherit; }
+.sg-redeem-branch-picker { margin: 0 0 12px; }
 .sg-redeem-where { margin: 12px 0 4px; line-height: 1.55; }
 .sg-redeem-branches { margin: 8px 0; padding-left: 18px; line-height: 1.6; }
 .sg-redeem-directions { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
@@ -1807,7 +1778,7 @@ img,video,iframe{max-width:100%}
   .sg-skeleton { min-height: 330px; }
 }
 
-/* ---------- landing banners + no mobile map (1 Jan 2027, Silver) ----------
+/* ---------- landing banners + no landing map (1 Jan 2027, Silver) ----------
    LetsDeal-style mosaic, SaveGara look: one BIG main banner left
    (~50%, tall), four smaller photo tiles right in a 2x2 grid, each
    with headline + pill CTA. Real deal/category photos where they
@@ -1907,10 +1878,9 @@ img,video,iframe{max-width:100%}
 }
 
 @media (max-width: 760px) {
-  /* No map in the mobile version: Nearby area/radius/list/cards stay,
-     the map (and its pin cluster list) do not show. The component
-     also skips rendering it on small screens, so no iframe loads. */
-  .sg-nearby-map, .sg-map-cluster-list { display: none; }
+  /* No map on the landing page at any width (Silver, 1 Jan 2027):
+     Nearby area/radius/list/cards stay; the only customer map is
+     inside the deal page Where to redeem. */
 
   /* Mosaic stacks: big banner full width, 2x2 tiles below. */
   .sg-banners-wrap { margin: 14px 0 2px; }

@@ -25,27 +25,6 @@ export function useDealPageSize(): number {
   return pageSize;
 }
 
-/** True on small screens (<= 760px), live across rotation/resize.
- *  Used to not render the Nearby map at all on mobile (Silver,
- *  1 Jan 2027: no map in the mobile version) instead of hiding a
- *  loaded iframe with CSS. */
-export function useSmallScreen(): boolean {
-  const [small, setSmall] = useState(() => typeof window !== "undefined"
-    && window.innerWidth <= DEAL_SMALL_SCREEN_MAX_WIDTH);
-  useEffect(() => {
-    const query = window.matchMedia(`(max-width: ${DEAL_SMALL_SCREEN_MAX_WIDTH}px)`);
-    const update = () => setSmall(query.matches);
-    update();
-    query.addEventListener?.("change", update);
-    window.addEventListener("resize", update);
-    return () => {
-      query.removeEventListener?.("change", update);
-      window.removeEventListener("resize", update);
-    };
-  }, []);
-  return small;
-}
-
 /** Numbered pagination for every deal list: max 6 deals/page on smaller
  *  screens, max 12 on desktop. Previous / page numbers / Next.
  *  No Load more, no infinite append. */

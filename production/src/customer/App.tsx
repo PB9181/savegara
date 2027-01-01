@@ -45,7 +45,7 @@ import { apiDelete, apiGet, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
-import { encodePlusCode, shortAreaLabel } from "../shared/address";
+import { encodePlusCode, isOutsideNepalPin, shortAreaLabel } from "../shared/address";
 import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
@@ -1623,42 +1623,56 @@ function OpeningHours({ deal }: { deal: Deal }) {
  *  No pin saved yet = no fake map: address + directions search only. */
 function WhereToRedeem({ deal }: { deal: Deal }) {
   const t = useText();
-  const lat = deal.address?.latitude ?? deal.latitude;
-  const lng = deal.address?.longitude ?? deal.longitude;
-  const hasPin = lat != null && lng != null;
-  const addressText = deal.address?.formatted || deal.branchAddress || `${deal.area}, ${deal.city}`;
-  const directions = deal.address?.directionsUrl
-    || (hasPin ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}` : undefined);
+  const branches = deal.branches ?? [];
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const branch = branches.find((b) => b.id === branchId) ?? branches[0];
+  // Selected branch drives map/address/directions; with no branch rows
+  // the deal's own address does. A pin outside Nepal (e.g. an old GPS
+  // pin saved abroad) is not a shop pin: show the honest no-pin state
+  // instead of a clamped empty map with the pin off-screen.
+  const rawLat = branch?.latitude ?? deal.address?.latitude ?? deal.latitude;
+  const rawLng = branch?.longitude ?? deal.address?.longitude ?? deal.longitude;
+  const hasPin = rawLat != null && rawLng != null && !isOutsideNepalPin(rawLat, rawLng);
+  const lat = hasPin ? rawLat! : undefined;
+  const lng = hasPin ? rawLng! : undefined;
+  const addressText = branch?.formatted || deal.address?.formatted || deal.branchAddress
+    || `${deal.area}, ${deal.city}`;
+  const landmark = branch?.landmark ?? deal.address?.landmark;
+  const directionsNote = branch?.directionsNote ?? deal.address?.directionsNote;
+  const plusCode = branch?.plusCode ?? deal.address?.plusCode;
+  const directions = hasPin
+    ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
+    : branch?.directionsUrl || deal.address?.directionsUrl;
   return (
     <section className="sg-redeem" aria-label={t("deal.whereRedeem")}>
       <h3>{t("deal.whereRedeem")}</h3>
+      {branches.length > 1 && (
+        <div className="sg-chip-rail sg-redeem-branch-picker" role="group" aria-label="Choose a branch">
+          {branches.map((b) => (
+            <button key={b.id} type="button" aria-pressed={branch?.id === b.id}
+              className={branch?.id === b.id ? "sg-chip active" : "sg-chip"}
+              onClick={() => setBranchId(b.id)}>{b.name}</button>
+          ))}
+        </div>
+      )}
       {hasPin ? (
         <div className="sg-redeem-map">
-          <OsmMap initialView={{ lat, lng, zoom: 16 }}
+          <OsmMap key={`${deal.id}-${branch?.id ?? "main"}-${lat},${lng}`}
+            initialView={{ lat: lat!, lng: lng!, zoom: 16 }}
             ariaLabel={`Map — ${deal.vendorName}, ${addressText}. Drag to move, scroll or pinch to zoom; the pin stays on the shop.`}
-            markers={[{ id: "shop", lat, lng, label: deal.vendorName ?? "Shop",
+            markers={[{ id: "shop", lat: lat!, lng: lng!, label: deal.vendorName ?? "Shop",
               className: "sg-redeem-pin", content: "📍" }]} />
         </div>
       ) : (
         <p className="sg-muted">📍 Map pin not set by the vendor yet — use the address and directions below.</p>
       )}
       <p className="sg-redeem-where">
-        <strong>{deal.vendorName}</strong><br />
+        <strong>{deal.vendorName}{branches.length > 1 && branch ? ` — ${branch.name}` : ""}</strong><br />
         {addressText}
-        {deal.address?.landmark ? <><br />Near {deal.address.landmark}</> : null}
-        {deal.address?.directionsNote ? <><br />{deal.address.directionsNote}</> : null}
-        {deal.address?.plusCode ? <><br />Plus Code {deal.address.plusCode}</> : null}
+        {landmark ? <><br />Near {landmark}</> : null}
+        {directionsNote ? <><br />{directionsNote}</> : null}
+        {plusCode ? <><br />Plus Code {plusCode}</> : null}
       </p>
-      {(deal.branches?.length ?? 0) > 1 && (
-        <ul className="sg-redeem-branches">
-          {deal.branches!.map((b) => (
-            <li key={b.id}><strong>{b.name}</strong> · {b.formatted}
-              {b.landmark ? ` · near ${b.landmark}` : ""}
-              {b.plusCode ? ` · ${b.plusCode}` : ""}{" "}
-              <a href={b.directionsUrl} target="_blank" rel="noreferrer">Directions ↗</a></li>
-          ))}
-        </ul>
-      )}
       {directions && (
         <p><a className="sg-btn-ghost sg-redeem-directions" href={directions}
           target="_blank" rel="noreferrer">{t("deal.getDirections")}</a></p>

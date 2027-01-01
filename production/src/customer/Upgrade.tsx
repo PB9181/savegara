@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   fetchCategories, fetchLocationPresets, fetchNearby, fetchReferralMe,
   type ApiCategory, type Deal,
@@ -6,10 +6,8 @@ import {
 import { CATEGORIES } from "../shared/api";
 import { useText } from "../shared/SiteText";
 import { DealCard } from "./DealCard";
-import { DealPagination, useDealPageSize, useSmallScreen } from "./Pagination";
+import { DealPagination, useDealPageSize } from "./Pagination";
 import { remapDealPage } from "../shared/layout";
-import { clusterNearbyPins, fitNearbyMapView } from "../shared/location-input";
-import { OsmMap } from "../shared/OsmMap";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
   parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
@@ -18,11 +16,10 @@ import {
 
 /** Nearby deals: GPS (permission-first, coordinates never stored by the
  *  server), preset areas for searching elsewhere, radius in miles or km,
- *  list/directions. Desktop keeps the real OpenStreetMap frame with
- *  clustered deal pins; mobile shows no map at all (Silver, 1 Jan 2027:
- *  "deals near you as it is but no need of maps now in mobile version") —
- *  area/radius/list/cards stay exactly as they are. The deal page
- *  "Where to redeem" map is separate and stays on every screen. */
+ *  list/cards/pagination. NO map on the landing page on any screen
+ *  (Silver, 1 Jan 2027: landing sells deals fast; the map lives only
+ *  inside the deal page "Where to redeem", where the customer needs to
+ *  find the shop). Vendor pin picker keeps its map as a vendor tool. */
 export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void; embedded?: boolean }) {
   const t = useText();
   const [presets, setPresets] = useState<{ id: string; label: string }[]>([]);
@@ -48,11 +45,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   // Unpinned deals are hidden by default: radius results are strict.
   const [showUnlocated, setShowUnlocated] = useState(false);
   const [unlocatedCount, setUnlocatedCount] = useState(0);
-  const [centre, setCentre] = useState<{ lat: number; lng: number; label?: string } | null>(null);
-  const [radiusKm, setRadiusKm] = useState(8.05);
-  const [openCluster, setOpenCluster] = useState<string | null>(null);
   const dealPageSize = useDealPageSize();
-  const smallScreen = useSmallScreen();
   const prevDealPageSize = useRef(dealPageSize);
   useEffect(() => {
     const from = prevDealPageSize.current;
@@ -94,8 +87,6 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       if (result.page && result.page !== page) setNearbyPage(result.page);
       if (result.unlocatedPage && result.unlocatedPage !== unlocated)
         setUnlocatedPage(result.unlocatedPage);
-      setCentre(result.centre ?? (useCoords ? { ...useCoords } : null));
-      setRadiusKm(result.radiusKm); setOpenCluster(null);
       setUnlocated(result.unlocatedLiveDeals);
       setUnlocatedCount(result.unlocatedLiveDeals);
       setUnlocatedDeals(showUnlocated
@@ -127,13 +118,6 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     );
   };
 
-  const located = useMemo(() => (deals ?? [])
-    .filter((d) => d.latitude != null && d.longitude != null)
-    .map((deal) => ({ deal, lat: deal.latitude!, lng: deal.longitude! })), [deals]);
-  const clusters = useMemo(() => clusterNearbyPins(located), [located]);
-  // No map on mobile: not rendered, so no tiles load either.
-  const mapView = !smallScreen && centre && located.length
-    ? fitNearbyMapView(centre, located, radiusKm, 1000, 420) : null;
 
   return (
     <section className={embedded ? "sg-panel sg-nearby-home" : "sg-panel"} id="sg-nearby" aria-label="Nearby deals">
@@ -180,45 +164,6 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       {msg && <p className="sg-muted" role="status">{msg}</p>}
       {deals && deals.length > 0 && (
         <>
-          {mapView && centre && (
-            <div className="sg-nearby-map">
-              <OsmMap key={`${centre.lat.toFixed(4)},${centre.lng.toFixed(4)},${radiusKm},${located.length}`}
-                initialView={mapView}
-                ariaLabel="Map of nearby SaveGara deals. Drag to move, scroll to zoom, tap a pin."
-                markers={[
-                  { id: "search-centre", lat: centre.lat, lng: centre.lng,
-                    label: "Search centre", className: "sg-map-centre", content: "◎" },
-                  ...clusters.map((cluster) => {
-                    const key = `${cluster.lat.toFixed(5)},${cluster.lng.toFixed(5)}`;
-                    const first = cluster.items[0].deal;
-                    return {
-                      id: key, lat: cluster.lat, lng: cluster.lng,
-                      className: "sg-map-pin" + (cluster.items.length > 1 ? " is-cluster" : ""),
-                      label: cluster.items.length > 1
-                        ? `${cluster.items.length} deals at ${first.vendorName ?? "this place"}`
-                        : `${first.title}, ${first.distanceKm} kilometres away`,
-                      title: cluster.items.length > 1
-                        ? `${cluster.items.length} deals here — tap to choose`
-                        : `${first.title} · ${first.distanceKm} km`,
-                      content: <><span aria-hidden>📍</span>
-                        {cluster.items.length > 1 && <b>{cluster.items.length}</b>}</>,
-                      onClick: () => cluster.items.length > 1
-                        ? setOpenCluster(openCluster === key ? null : key) : onOpen(first),
-                    };
-                  }),
-                ]} />
-            </div>
-          )}
-          {!smallScreen && openCluster && (() => {
-            const cluster = clusters.find((c) => `${c.lat.toFixed(5)},${c.lng.toFixed(5)}` === openCluster);
-            if (!cluster) return null;
-            return <div className="sg-map-cluster-list" role="group" aria-label="Deals at this pin">
-              <strong>{cluster.items.length} deals at {cluster.items[0].deal.vendorName ?? "this place"}</strong>
-              {cluster.items.map(({ deal }) => <button key={deal.id} type="button" onClick={() => onOpen(deal)}>
-                {deal.title} · {unit === "mi" ? `${deal.distanceMiles} miles` : `${deal.distanceKm} km`} away →
-              </button>)}
-            </div>;
-          })()}
           <div className="sg-deal-grid" id="sg-nearby-list">
             {deals.slice(0, dealPageSize).map((d) => (
               <DealCard key={d.id} deal={d} onOpen={() => onOpen(d)}
