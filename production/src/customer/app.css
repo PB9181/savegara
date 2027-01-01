@@ -473,25 +473,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 
 /* Upgrade: nearby real map + categories grid */
 .sg-nearby-map { position: relative; height: 420px; margin: 16px 0; border-radius: 18px;
-  background: #EEF3F0; border: 1px solid var(--sg-border, #E3DEF0); overflow: hidden;
-  touch-action: pan-y; cursor: grab; }
-.sg-nearby-map.is-panning { cursor: grabbing; }
-.sg-nearby-map-stage { position: absolute; inset: 0; z-index: 2; }
-.sg-nearby-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
-  pointer-events: none; }
-.sg-nearby-map-shield { position: absolute; inset: 0; z-index: 1; touch-action: pan-y; cursor: grab; }
-.sg-nearby-map.is-panning .sg-nearby-map-shield { cursor: grabbing; }
-.sg-nearby-map-zoom { position: absolute; top: 10px; right: 10px; z-index: 5;
-  display: flex; flex-direction: column; gap: 6px; }
-.sg-nearby-map-zoom button { width: 44px; height: 44px; border-radius: 12px;
-  border: 1px solid var(--sg-border, #E3DEF0); background: rgba(255,255,255,.96);
-  color: var(--sg-brand, #443B78); font: inherit; font-size: 22px; font-weight: 700;
-  line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(41,40,58,.18); }
-.sg-nearby-map-zoom button:disabled { opacity: .45; cursor: default; }
-.sg-nearby-map-zoom button:focus-visible { outline: 3px solid var(--sg-brand, #443B78); outline-offset: 1px; }
-.sg-nearby-map-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.sg-nearby-map-note { margin: -8px 0 12px; color: var(--sg-text-muted, #5F5B73); font-size: 13px; }
-.sg-nearby-map-note a { color: inherit; }
+  background: #EEF3F0; border: 1px solid var(--sg-border, #E3DEF0); overflow: hidden; }
+.sg-nearby-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.sg-nearby-map-overlay { position: absolute; inset: 0; pointer-events: none; }
+.sg-nearby-map small { position: absolute; left: 10px; bottom: 8px; z-index: 3; max-width: calc(100% - 20px);
+  padding: 4px 8px; border-radius: 999px; background: rgba(255,255,255,.92); color: #5F5B73; }
+.sg-nearby-map small a { color: inherit; }
 .sg-map-centre { position: absolute; transform: translate(-50%,-50%); z-index: 2;
   display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
   background: rgba(255,255,255,.94); border: 2px solid var(--sg-brand, #443B78);
@@ -505,20 +492,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-map-pin b { margin-left: -12px; display: grid; place-items: center; min-width: 22px; height: 22px;
   padding: 0 5px; border-radius: 999px; background: var(--sg-brand, #443B78); color: #fff;
   border: 2px solid #fff; font-size: 12px; line-height: 1; }
-.sg-map-pin-card { position: absolute; left: 10px; bottom: 10px; z-index: 6;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-  max-width: min(280px, calc(100% - 70px));
-  padding: 10px 36px 10px 12px; border-radius: 14px; background: rgba(255,255,255,.96);
-  border: 1px solid var(--sg-border, #E3DEF0); box-shadow: 0 4px 14px rgba(41,40,58,.2); }
-.sg-map-pin-card strong { font-size: 14px; }
-.sg-map-pin-card span { color: var(--sg-text-muted, #5F5B73); font-size: 12.5px; }
-.sg-map-pin-card button { min-height: 36px; margin-top: 6px;
-  padding: 6px 12px; border-radius: 999px; border: 0; background: var(--sg-brand, #443B78);
-  color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
-.sg-map-pin-card-close { position: absolute; top: 6px; right: 6px;
-  min-width: 32px; min-height: 32px; margin-top: 0 !important; padding: 0 !important;
-  border-radius: 999px !important; background: #F5F3FA !important; color: var(--sg-brand, #443B78) !important;
-  font-size: 18px; line-height: 1; }
 .sg-map-cluster-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   margin: -4px 0 16px; padding: 12px; border-radius: 14px; background: #F5F3FA;
   border: 1px solid var(--sg-border, #E3DEF0); }
@@ -682,7 +655,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-claim-code { color: var(--sg-teal-dark); }
 .sg-sheet-backdrop { background: rgba(68,59,120,.52); }
 .sg-nearby-map { background: #EEF3F0; }
-.sg-nearby-map-note { color: var(--sg-text-muted); }
+.sg-nearby-map small { color: var(--sg-text-muted); }
 .sg-skeleton { background: linear-gradient(100deg, #ECEAE2 40%, #F8F7F2 50%, #ECEAE2 60%); background-size: 200% 100%; }
 .sg-scratch-prize { background: var(--sg-bg); border-color: var(--sg-lavender); }
 .sg-scratch-prize strong { color: var(--sg-brand); }
@@ -1403,30 +1376,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-deal-media-open img { width: 100%; height: 100%; object-fit: cover; }
 .sg-featured-media { position: relative; }
 .sg-featured-media .sg-deal-media-open { position: relative; }
-/* Where to redeem: real map, pin aligned to the shop, address under it. */
+/* Where to redeem: real map, pin centred, address under it. */
 .sg-redeem { margin: 18px 0; }
 .sg-redeem-map { position: relative; height: 300px; border-radius: 16px; overflow: hidden;
-  border: 1px solid var(--sg-border, #E3DEF0); background: #EEF3F0;
-  touch-action: pan-y; cursor: grab; }
-.sg-redeem-map.is-panning { cursor: grabbing; }
-.sg-redeem-map-stage { position: absolute; inset: 0; z-index: 2; }
-.sg-redeem-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
-  pointer-events: none; }
-.sg-redeem-map-shield { position: absolute; inset: 0; z-index: 1; touch-action: pan-y; cursor: grab; }
-.sg-redeem-map.is-panning .sg-redeem-map-shield { cursor: grabbing; }
-.sg-redeem-map-zoom { position: absolute; top: 10px; right: 10px; z-index: 5;
-  display: flex; flex-direction: column; gap: 6px; }
-.sg-redeem-map-zoom button { width: 44px; height: 44px; border-radius: 12px;
-  border: 1px solid var(--sg-border, #E3DEF0); background: rgba(255,255,255,.96);
-  color: var(--sg-brand, #443B78); font: inherit; font-size: 22px; font-weight: 700;
-  line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(41,40,58,.18); }
-.sg-redeem-map-zoom button:disabled { opacity: .45; cursor: default; }
-.sg-redeem-map-zoom button:focus-visible { outline: 3px solid var(--sg-brand, #443B78); outline-offset: 1px; }
-.sg-redeem-pin { position: absolute; transform: translate(-50%, -100%);
-  min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none;
-  font-size: 34px; line-height: 1; cursor: pointer; pointer-events: auto;
+  border: 1px solid var(--sg-border, #E3DEF0); background: #EEF3F0; }
+.sg-redeem-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.sg-redeem-pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%);
+  font-size: 34px; line-height: 1; pointer-events: none;
   filter: drop-shadow(0 3px 5px rgba(41,40,58,.45)); }
-.sg-redeem-pin:focus-visible { outline: 3px solid var(--sg-brand, #443B78); outline-offset: 1px; border-radius: 999px; }
 .sg-redeem-map small { position: absolute; left: 10px; bottom: 8px; z-index: 3;
   background: rgba(255,255,255,.88); padding: 2px 8px; border-radius: 999px;
   font-size: 11.5px; color: var(--sg-text-muted, #5F5B73); }
@@ -1759,30 +1716,94 @@ img,video,iframe{max-width:100%}
   .sg-deal-grid { gap: 9px; }
 }
 
-/* You may like rail (1 Jan 2027): each card sits under a reason line.
-   The rail clips overflow-y, and height:100% on the card made the Grab
-   deal button hang below the rail on desktop and mobile. The wrapper is
-   a column so the reason stays above the card, the card fills the rest,
-   and extra padding keeps the button clear of the rail edge, progress
-   bar, and mobile bottom nav. */
-.sg-deal-rail { padding-bottom: 22px; }
-.sg-rail-wrap { padding-bottom: 22px; }
-.sg-recommended-item {
-  display: flex; flex-direction: column; align-items: stretch;
-  min-width: 0; height: 100%;
-}
-.sg-deal-reason {
-  margin: 0 0 8px; flex: 0 0 auto;
-  color: var(--sg-text-muted); font-size: 13px; font-weight: 650;
-  line-height: 1.35;
-}
-.sg-deal-rail .sg-recommended-item .sg-deal-card {
-  height: auto; flex: 1 1 auto; min-height: 0;
-}
-.sg-deal-body { padding-bottom: 16px; }
+/* ---------- mobile one-deal-per-row (1 Jan 2027, Silver) ----------
+   Groupon/LetsDeal mobile principle, SaveGara look: main lists are one
+   full-width deal per row (photo first, easy to read), rails show one
+   card plus a peek of the next so sideways scrolling is obvious.
+   Two-per-row was too tight. Desktop/tablet above 760px untouched;
+   pagination stays 6/page on small screens (now 6 rows). */
 @media (max-width: 760px) {
-  .sg-deal-rail { padding: 8px 2px 24px; }
-  .sg-rail-wrap { padding-bottom: 20px; }
-  .sg-deal-reason { font-size: 12.5px; margin-bottom: 6px; }
-  .sg-deal-body { padding-bottom: 14px; }
+  /* Main lists: home grid, Deals/search/category/filter, Nearby,
+     Saved, loading skeletons — one deal per row, full width. */
+  .sg-deal-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px; margin-top: 14px;
+  }
+  .sg-deal-grid .sg-deal-card { max-width: none; width: 100%; }
+  .sg-skeleton { min-height: 360px; border-radius: 18px; }
+
+  /* Card hierarchy: large photo, then title/vendor/area/rating,
+     prominent price, meta, full-width Grab. Nothing clipped. */
+  .sg-deal-card { border-radius: 18px; }
+  .sg-deal-media { aspect-ratio: 16/9; }
+  .sg-deal-body { padding: 16px; gap: 7px; }
+  .sg-deal-body h3 {
+    font-size: clamp(17px, 4.8vw, 19px); line-height: 1.32;
+    min-height: 0;
+  }
+  .sg-deal-vendor {
+    font-size: clamp(13.5px, 3.9vw, 14.5px); line-height: 1.45;
+    min-height: 0;
+  }
+  .sg-deal-distance {
+    font-size: clamp(12.5px, 3.6vw, 13.5px); line-height: 1.45;
+    min-height: 0;
+  }
+  /* No reserved blank distance row on a one-per-row card. */
+  .sg-deal-distance.is-empty { display: none; }
+  .sg-price-row { margin-top: 4px; column-gap: 10px; min-height: 0; }
+  .sg-price-row strong {
+    font-size: clamp(22px, 6.4vw, 25px); letter-spacing: -.02em;
+  }
+  .sg-price-row s { font-size: clamp(14px, 4vw, 15.5px); }
+  .sg-member-price { font-size: clamp(13px, 3.8vw, 14px); line-height: 1.4; }
+  .sg-deal-meta {
+    font-size: clamp(12.5px, 3.6vw, 13.5px); line-height: 1.5;
+    min-height: 0;
+  }
+  .sg-off-badge {
+    font-size: 12.5px; padding: 7px 10px; left: 14px; top: 14px;
+    max-width: calc(100% - 76px);
+  }
+  .sg-save-btn { width: 44px; height: 44px; right: 10px; top: 10px; font-size: 21px; }
+  .sg-deal-body .sg-btn-grab {
+    width: 100%; min-height: 50px; margin-top: 10px;
+    padding: 13px 18px; font-size: 16px;
+  }
+
+  /* Rails/carousels: one card + peek of the next (86% card, 14px gap
+     leaves the next card visibly waiting), snap left/right. */
+  .sg-deal-rail {
+    grid-auto-columns: 86%;
+    gap: 14px; padding: 8px 2px 12px;
+    scroll-snap-type: x mandatory; scroll-padding-inline: 2px;
+  }
+  .sg-deal-rail > * { scroll-snap-align: start; min-width: 0; }
+  .sg-deal-rail .sg-deal-card { height: 100%; }
+
+  /* Featured deal: same one-per-row language, photo first. */
+  .sg-featured { grid-template-columns: minmax(0, 1fr); border-radius: 18px; }
+  .sg-featured-media { aspect-ratio: 16/9; min-height: 0; }
+  .sg-featured-body { padding: 16px; gap: 8px; }
+  .sg-featured-body h3 { font-size: clamp(20px, 5.8vw, 23px); line-height: 1.25; }
+  .sg-featured-desc {
+    display: block; -webkit-line-clamp: unset; overflow: visible;
+    font-size: 14.5px; line-height: 1.55;
+  }
+  .sg-featured .sg-btn-grab { min-height: 50px; font-size: 16px; }
+
+  /* Wallet / My Deals claim cards: full width, one per row. */
+  .sg-claim-card { width: 100%; padding: 18px 16px; border-radius: 18px; }
+  .sg-claim-card h3 { font-size: 17px; line-height: 1.35; overflow-wrap: break-word; }
+  .sg-claim-card .sg-btn-ghost { min-height: 48px; width: 100%; }
+
+  /* Section headings stay clean above the wider cards. */
+  .sg-section-head { margin: 28px 0 8px; }
+  .sg-view-all { min-height: 44px; }
+}
+@media (max-width: 380px) {
+  .sg-deal-grid { gap: 16px; }
+  .sg-deal-body { padding: 14px; }
+  .sg-deal-rail { grid-auto-columns: 87%; gap: 12px; }
+  .sg-skeleton { min-height: 330px; }
 }

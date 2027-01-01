@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { shortAreaLabel } from "../shared/address";
-import { customerPricePaisa, discountPct, formatNpr, type Deal } from "../shared/api";
+import { discountPct, formatNpr, type Deal } from "../shared/api";
 import { useText } from "../shared/SiteText";
 
 // One shared ticker for every countdown on the page (was one interval per
@@ -83,19 +83,17 @@ export function DealCard({
         </p>
         {/* Distance row is always reserved so every card lines up,
           with or without a distance label. */}
-        <p className="sg-deal-distance" aria-hidden={!distanceLabel}>
+        <p className={distanceLabel ? "sg-deal-distance" : "sg-deal-distance is-empty"} aria-hidden={!distanceLabel}>
           {distanceLabel ?? "\u00A0"}</p>
         <p className="sg-price-row">
           <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
-          <strong>{formatNpr(customerPricePaisa(deal))}</strong>
+          <strong>{formatNpr(deal.dealPricePaisa)}</strong>
         </p>
         {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus {formatNpr(deal.memberPricePaisa)}</p> : null}
         {deal.earlyAccess ? <p className="sg-member-price">⭐ Plus early access</p> : null}
         <p className="sg-deal-meta">
           <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{t("deal.left", { count: deal.quantityLeft })}</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
-          {deal.feeModel === "booking_fee"
-            ? null
-            : deal.paymentMode === "pay_at_venue"
+          {deal.paymentMode === "pay_at_venue"
             ? ` · ${t("deal.payAtVenue")}`
             : deal.paymentMode === "token"
               ? ` · ${t("deal.token")}`
