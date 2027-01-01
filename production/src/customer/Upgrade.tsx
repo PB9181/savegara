@@ -8,7 +8,8 @@ import { useText } from "../shared/SiteText";
 import { DealCard } from "./DealCard";
 import { DealPagination, useDealPageSize, useSmallScreen } from "./Pagination";
 import { remapDealPage } from "../shared/layout";
-import { clusterNearbyPins, fitNearbyMapView, osmEmbedUrl, pinPositionInMap } from "../shared/location-input";
+import { clusterNearbyPins, fitNearbyMapView } from "../shared/location-input";
+import { OsmMap } from "../shared/OsmMap";
 import {
   RADIUS_PRESETS_MI, presetLabel, effectiveRadius, switchRadiusUnit, stableCategoryOrder,
   parseStoredNearbyRadius, serializeNearbyRadius, NEARBY_RADIUS_STORAGE_KEY,
@@ -63,18 +64,7 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
   const [nearbyPage, setNearbyPage] = useState(1);
   const [totalNearby, setTotalNearby] = useState(0);
   const [unlocatedPage, setUnlocatedPage] = useState(1);
-  const mapRef = useRef<HTMLDivElement>(null);
   const searchSeq = useRef(0);
-  const [mapSize, setMapSize] = useState({ width: 1000, height: 420 });
-  useEffect(() => {
-    const el = mapRef.current;
-    if (!el) return;
-    const update = () => setMapSize({ width: Math.max(300, el.clientWidth), height: Math.max(220, el.clientHeight) });
-    update();
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    return () => observer?.disconnect();
-  }, [deals?.length]);
   useEffect(() => {
     fetchLocationPresets().then((r) => setPresets(r.presets)).catch(() => {});
   }, []);
@@ -141,11 +131,9 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
     .filter((d) => d.latitude != null && d.longitude != null)
     .map((deal) => ({ deal, lat: deal.latitude!, lng: deal.longitude! })), [deals]);
   const clusters = useMemo(() => clusterNearbyPins(located), [located]);
-  // No map on mobile: not rendered, so no iframe loads either.
+  // No map on mobile: not rendered, so no tiles load either.
   const mapView = !smallScreen && centre && located.length
-    ? fitNearbyMapView(centre, located, radiusKm, mapSize.width, mapSize.height) : null;
-  const centrePos = mapView && centre
-    ? pinPositionInMap(mapView, centre, mapSize.width, mapSize.height) : null;
+    ? fitNearbyMapView(centre, located, radiusKm, 1000, 420) : null;
 
   return (
     <section className={embedded ? "sg-panel sg-nearby-home" : "sg-panel"} id="sg-nearby" aria-label="Nearby deals">
@@ -192,36 +180,33 @@ export function Nearby({ onOpen, embedded = false }: { onOpen: (d: Deal) => void
       {msg && <p className="sg-muted" role="status">{msg}</p>}
       {deals && deals.length > 0 && (
         <>
-          {mapView && (
-            <div className="sg-nearby-map" ref={mapRef}>
-              <iframe title="Map of nearby SaveGara deals" loading="lazy"
-                src={osmEmbedUrl(mapView, mapSize.width, mapSize.height)} />
-              <div className="sg-nearby-map-overlay">
-                {centrePos && <span className="sg-map-centre" title="Search centre"
-                  style={{ left: `${centrePos.leftPct}%`, top: `${centrePos.topPct}%` }}>◎</span>}
-                {clusters.map((cluster) => {
-                  const pos = pinPositionInMap(mapView, cluster, mapSize.width, mapSize.height);
-                  if (!pos) return null;
-                  const key = `${cluster.lat.toFixed(5)},${cluster.lng.toFixed(5)}`;
-                  const first = cluster.items[0].deal;
-                  return <button key={key} type="button"
-                    className={"sg-map-pin" + (cluster.items.length > 1 ? " is-cluster" : "")}
-                    style={{ left: `${pos.leftPct}%`, top: `${pos.topPct}%` }}
-                    aria-label={cluster.items.length > 1
-                      ? `${cluster.items.length} deals at ${first.vendorName ?? "this place"}`
-                      : `${first.title}, ${first.distanceKm} kilometres away`}
-                    title={cluster.items.length > 1
-                      ? `${cluster.items.length} deals here — tap to choose`
-                      : `${first.title} · ${first.distanceKm} km`}
-                    onClick={() => cluster.items.length > 1
-                      ? setOpenCluster(openCluster === key ? null : key) : onOpen(first)}>
-                    <span aria-hidden>📍</span>
-                    {cluster.items.length > 1 && <b>{cluster.items.length}</b>}
-                  </button>;
-                })}
-              </div>
-              <small>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>
-                {" "}· ◎ search centre · tap a pin{clusters.some((c) => c.items.length > 1) ? " · numbered pin = several deals at one place" : ""}</small>
+          {mapView && centre && (
+            <div className="sg-nearby-map">
+              <OsmMap key={`${centre.lat.toFixed(4)},${centre.lng.toFixed(4)},${radiusKm},${located.length}`}
+                initialView={mapView}
+                ariaLabel="Map of nearby SaveGara deals. Drag to move, scroll to zoom, tap a pin."
+                markers={[
+                  { id: "search-centre", lat: centre.lat, lng: centre.lng,
+                    label: "Search centre", className: "sg-map-centre", content: "◎" },
+                  ...clusters.map((cluster) => {
+                    const key = `${cluster.lat.toFixed(5)},${cluster.lng.toFixed(5)}`;
+                    const first = cluster.items[0].deal;
+                    return {
+                      id: key, lat: cluster.lat, lng: cluster.lng,
+                      className: "sg-map-pin" + (cluster.items.length > 1 ? " is-cluster" : ""),
+                      label: cluster.items.length > 1
+                        ? `${cluster.items.length} deals at ${first.vendorName ?? "this place"}`
+                        : `${first.title}, ${first.distanceKm} kilometres away`,
+                      title: cluster.items.length > 1
+                        ? `${cluster.items.length} deals here — tap to choose`
+                        : `${first.title} · ${first.distanceKm} km`,
+                      content: <><span aria-hidden>📍</span>
+                        {cluster.items.length > 1 && <b>{cluster.items.length}</b>}</>,
+                      onClick: () => cluster.items.length > 1
+                        ? setOpenCluster(openCluster === key ? null : key) : onOpen(first),
+                    };
+                  }),
+                ]} />
             </div>
           )}
           {!smallScreen && openCluster && (() => {

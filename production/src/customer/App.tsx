@@ -52,7 +52,7 @@ import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "
 import { buildLandingBanners, type LandingBanner } from "../shared/banners";
 import { buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions, remapDealPage } from "../shared/layout";
 import { DealPagination, useDealPageSize } from "./Pagination";
-import { osmEmbedUrl } from "../shared/location-input";
+import { OsmMap } from "../shared/OsmMap";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
 import { getSpeechRecognitionCtor, pickTranscript, recognitionLangFor, speakText,
@@ -1618,7 +1618,8 @@ function OpeningHours({ deal }: { deal: Deal }) {
 }
 
 /** "Where to redeem" — real map with the shop pin, like Groupon's
- *  (Silver, 28 Dec 2026). OpenStreetMap embed, no API key/billing.
+ *  (Silver, 28 Dec 2026). OSM tiles, no API key/billing; pin is fixed
+ *  to the shop coordinate while the map pans/zooms (1 Jan 2027).
  *  No pin saved yet = no fake map: address + directions search only. */
 function WhereToRedeem({ deal }: { deal: Deal }) {
   const t = useText();
@@ -1633,10 +1634,10 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
       <h3>{t("deal.whereRedeem")}</h3>
       {hasPin ? (
         <div className="sg-redeem-map">
-          <iframe title={`Map — ${deal.vendorName}, ${addressText}`} loading="lazy"
-            src={osmEmbedUrl({ lat, lng, zoom: 16 }, 800, 420)} />
-          <span className="sg-redeem-pin" aria-hidden>📍</span>
-          <small>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></small>
+          <OsmMap initialView={{ lat, lng, zoom: 16 }}
+            ariaLabel={`Map — ${deal.vendorName}, ${addressText}. Drag to move, scroll or pinch to zoom; the pin stays on the shop.`}
+            markers={[{ id: "shop", lat, lng, label: deal.vendorName ?? "Shop",
+              className: "sg-redeem-pin", content: "📍" }]} />
         </div>
       ) : (
         <p className="sg-muted">📍 Map pin not set by the vendor yet — use the address and directions below.</p>
