@@ -882,9 +882,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel="Recommended deals">{rails.recommended.slice(0, 6).map((deal) => (
-                <div key={deal.id}>{deal.reason && <p className="sg-muted">{deal.reason}</p>}
+                <div key={deal.id} className="sg-recommended-item">
+                  {deal.reason && <p className="sg-deal-reason">{deal.reason}</p>}
                   <DealCard deal={deal} saved={saved.has(deal.id)}
-                    onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} /></div>))}
+                    onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />
+                </div>))}
               </ScrollRail>
             </section></Reveal>
           )}

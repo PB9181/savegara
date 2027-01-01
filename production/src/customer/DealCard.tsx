@@ -91,11 +91,6 @@ export function DealCard({
         </p>
         {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus {formatNpr(deal.memberPricePaisa)}</p> : null}
         {deal.earlyAccess ? <p className="sg-member-price">⭐ Plus early access</p> : null}
-        {deal.feeModel === "booking_fee" ? (
-          <p className="sg-deal-fee">
-            {pct}% off the normal price. Book with a {formatNpr(deal.bookingFeePaisa ?? 0)} deposit.
-          </p>
-        ) : null}
         <p className="sg-deal-meta">
           <span className={deal.quantityLeft <= 5 ? "sg-urgent" : undefined}>{t("deal.left", { count: deal.quantityLeft })}</span>{deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
           {deal.feeModel === "booking_fee"
