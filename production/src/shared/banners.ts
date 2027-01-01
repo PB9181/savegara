@@ -1,6 +1,6 @@
 /**
- * Landing banners (1 Jan 2027, Silver): LetsDeal-style attractive
- * swipeable banners on the landing page, SaveGara look and words.
+ * Landing banner mosaic (1 Jan 2027, Silver): LetsDeal-style layout —
+ * one big main banner plus four smaller tiles — SaveGara look/words.
  *
  * Every banner is built from real data only — a real deal (its photo,
  * title, % off and price), a real category with its live count, Plus
@@ -106,49 +106,62 @@ export function buildLandingBanners(
       labels.biggestKicker, labels.grabCta, "indigo"));
   }
 
-  // 2. Category with the most live deals (real count from the API).
-  const topCategory = [...categories]
+  // 2. Top four categories by live deals become the 2x2 tiles, each
+  // with a real photo from a deal in that category (biggest saving
+  // first) and its real live count.
+  const tones: LandingBanner["tone"][] = ["violet", "deep", "indigo", "lavender"];
+  const topCategories = [...categories]
     .filter((c) => c.slug !== "all" && c.dealCount > 0)
-    .sort((a, b) => b.dealCount - a.dealCount)[0];
-  if (topCategory) {
-    const inCategory = pool.filter((d) =>
-      d.category === topCategory.slug || d.categories?.includes(topCategory.slug));
-    const withPhoto = inCategory.find((d) => photoOf(d));
+    .sort((a, b) => b.dealCount - a.dealCount)
+    .slice(0, 4);
+  topCategories.forEach((category, index) => {
+    const inCategory = pool
+      .filter((d) => d.category === category.slug
+        || d.categories?.includes(category.slug))
+      .sort((a, b) => Number(Boolean(photoOf(b))) - Number(Boolean(photoOf(a)))
+        || discountPct(b) - discountPct(a));
     banners.push({
-      id: "banner-category", kind: "category", tone: "violet",
+      id: `banner-category-${category.slug}`, kind: "category",
+      tone: tones[index % tones.length],
       kicker: labels.categoryKicker,
-      title: topCategory.label,
-      text: `${topCategory.dealCount} live deal${topCategory.dealCount === 1 ? "" : "s"} right now`,
+      title: category.label,
+      text: `${category.dealCount} live deal${category.dealCount === 1 ? "" : "s"} right now`,
       cta: labels.browseCta,
-      icon: topCategory.icon
-        ?? CATEGORIES.find((c) => c.slug === topCategory.slug)?.icon ?? "🎟️",
-      imageUrl: withPhoto ? photoOf(withPhoto) : undefined,
-      categorySlug: topCategory.slug,
+      icon: category.icon
+        ?? CATEGORIES.find((c) => c.slug === category.slug)?.icon ?? "🎟️",
+      imageUrl: inCategory[0] ? photoOf(inCategory[0]) : undefined,
+      categorySlug: category.slug,
+    });
+  });
+
+  // 3. Fill empty mosaic slots only: soonest-ending real deal, then
+  // the always-true Plus and Deals near you banners. With a main
+  // deal + four categories the mosaic is full and these do not show.
+  if (banners.length < 5) {
+    const ending = pool
+      .filter((d) => d.id !== biggest?.id && d.expiresAt
+        && new Date(d.expiresAt).getTime() > now)
+      .sort((a, b) =>
+        new Date(a.expiresAt!).getTime() - new Date(b.expiresAt!).getTime())[0];
+    if (ending) {
+      banners.push(dealBanner(ending, "banner-ending",
+        labels.endingKicker, labels.grabCta, "deep"));
+    }
+  }
+  if (banners.length < 5) {
+    banners.push({
+      id: "banner-plus", kind: "plus", tone: "lavender",
+      kicker: labels.plusKicker, title: labels.plusTitle,
+      text: labels.plusText, cta: labels.plusCta, icon: "⭐",
     });
   }
-
-  // 3. Soonest-ending real deal, if it is not already banner 1.
-  const ending = pool
-    .filter((d) => d.id !== biggest?.id && d.expiresAt
-      && new Date(d.expiresAt).getTime() > now)
-    .sort((a, b) =>
-      new Date(a.expiresAt!).getTime() - new Date(b.expiresAt!).getTime())[0];
-  if (ending) {
-    banners.push(dealBanner(ending, "banner-ending",
-      labels.endingKicker, labels.grabCta, "deep"));
+  if (banners.length < 5) {
+    banners.push({
+      id: "banner-nearby", kind: "nearby", tone: "indigo",
+      kicker: labels.nearbyKicker, title: labels.nearbyTitle,
+      text: labels.nearbyText, cta: labels.nearbyCta, icon: "📍",
+    });
   }
-
-  // 4 + 5. Always-true banners: Plus and Deals near you.
-  banners.push({
-    id: "banner-plus", kind: "plus", tone: "lavender",
-    kicker: labels.plusKicker, title: labels.plusTitle,
-    text: labels.plusText, cta: labels.plusCta, icon: "⭐",
-  });
-  banners.push({
-    id: "banner-nearby", kind: "nearby", tone: "indigo",
-    kicker: labels.nearbyKicker, title: labels.nearbyTitle,
-    text: labels.nearbyText, cta: labels.nearbyCta, icon: "📍",
-  });
 
   return banners.slice(0, 5);
 }
