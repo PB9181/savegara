@@ -179,7 +179,9 @@ describe("deal pagination: max 6 small screen / 12 desktop, numbered pages, no L
     const css = read("src/customer/app.css");
     expect(appSrc).not.toContain("Load more");
     expect(appSrc).not.toContain("dealLimit");
-    expect(appSrc).toContain("limit: dealPageSize, offset: (dealPage - 1) * dealPageSize");
+    expect(appSrc).toContain("limit: tab === \"home\" && !filtersActive ? bestStealsCap + 1 : dealPageSize");
+    expect(appSrc).toContain("offset: tab === \"home\" && !filtersActive ? 0 : (dealPage - 1) * dealPageSize");
+    expect(appSrc).toContain("slice(0, homeBestSteals ? bestStealsCap : dealPageSize)");
     expect(appSrc).toContain("filterSignature");
     expect(appSrc).toContain('q.set("page", String(dealPage))');
     expect(appSrc).toContain("<DealPagination page={dealPage}");

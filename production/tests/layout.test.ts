@@ -1,12 +1,23 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../src/shared/layout";
+import { BEST_STEALS_DESKTOP, BEST_STEALS_SMALL_SCREEN, bestStealsCapForWidth, buildDealFaqs, groupCategoryRails, homeGridDeals, parseInclusions } from "../src/shared/layout";
 
 const app = readFileSync("src/customer/App.tsx", "utf8");
 const css = readFileSync("src/customer/app.css", "utf8");
 const deal = (id: string, cats: string[]) => ({ id, categories: cats, category: cats[0] });
 
 describe("recommended layout", () => {
+  it("Today's best steals shows 8 cards on a large screen and 4 on a smaller screen", () => {
+    expect(BEST_STEALS_DESKTOP).toBe(8);
+    expect(BEST_STEALS_SMALL_SCREEN).toBe(4);
+    expect(bestStealsCapForWidth(1440)).toBe(8);
+    expect(bestStealsCapForWidth(761)).toBe(8);
+    expect(bestStealsCapForWidth(760)).toBe(4);
+    expect(bestStealsCapForWidth(390)).toBe(4);
+    expect(app).toContain("homeBestSteals ? bestStealsCap : dealPageSize");
+    expect(app).toContain("{!homeBestSteals && <DealPagination");
+  });
+
   it("home grid caps one list at 12 and excludes featured", () => {
     const deals = Array.from({ length: 20 }, (_, i) => deal(`d${i}`, ["spa"]));
     const { visible, hiddenCount } = homeGridDeals(deals, "d0");

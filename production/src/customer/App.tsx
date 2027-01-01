@@ -52,7 +52,7 @@ import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions, remapDealPage } from "../shared/layout";
-import { DealPagination, useDealPageSize } from "./Pagination";
+import { DealPagination, useBestStealsCap, useDealPageSize } from "./Pagination";
 import { osmEmbedUrl } from "../shared/location-input";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
@@ -226,6 +226,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   // 6 deals/page on smaller screens, 12 on desktop; crossing the
   // breakpoint keeps the first visible deal in view.
   const dealPageSize = useDealPageSize();
+  const bestStealsCap = useBestStealsCap();
   const prevDealPageSize = useRef(dealPageSize);
   useEffect(() => {
     const from = prevDealPageSize.current;
@@ -333,20 +334,26 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   }, []);
   const comingSoonGate = site?.comingSoon && !ownerPreview;
 
+  const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
+    sort !== "trending" || Boolean(minRating) ||
+    Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
+    bookableOnly || Boolean(endingHours);
+
   useEffect(() => {
     let live = true;
     setSearching(true);
     fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: debouncedArea || undefined,
       maxPricePaisa: debouncedMaxPrice ? Math.round(parseFloat(debouncedMaxPrice) * 100) : undefined,
       minDiscountPct: debouncedMinDiscount ? parseFloat(debouncedMinDiscount) : undefined,
-      limit: dealPageSize, offset: (dealPage - 1) * dealPageSize,
+      limit: tab === "home" && !filtersActive ? bestStealsCap + 1 : dealPageSize,
+      offset: tab === "home" && !filtersActive ? 0 : (dealPage - 1) * dealPageSize,
       paymentMode: paymentMode || undefined, bookableOnly,
       minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) { setResult(r); setSearching(false); }
     });
     return () => { live = false; };
-  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage, dealPageSize]);
+  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage, dealPageSize, tab, filtersActive, bestStealsCap]);
   // If deals expired/were removed while on a later page, step back to the
   // last real page instead of showing an empty grid.
   useEffect(() => {
@@ -461,11 +468,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
     setEndingHours(""); setMinRating(""); setDealPage(1);
   };
-  const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
-    sort !== "trending" || Boolean(minRating) ||
-    Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
-    bookableOnly || Boolean(endingHours);
-  const featured = tab === "home" && !filtersActive && dealPage === 1 && deals.length >= 4
+  const homeBestSteals = tab === "home" && !filtersActive;
+  const featured = homeBestSteals && dealPage === 1 && deals.length >= 4
     ? (biggest[0] ?? deals[0]) : null;
   const categoryRails = tab === "home" && !filtersActive
     ? groupCategoryRails(railSource) : [];
@@ -812,7 +816,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               <>
               <div className="sg-deal-grid">
                 {deals.filter((deal) => deal.id !== featured?.id)
-                  .slice(0, dealPageSize).map((deal) => (
+                  .slice(0, homeBestSteals ? bestStealsCap : dealPageSize).map((deal) => (
                   <DealCard
                     key={deal.id}
                     deal={deal}
@@ -822,11 +826,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   />
                 ))}
               </div>
-              <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
+              {!homeBestSteals && <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
                 pageSize={dealPageSize} busy={searching} label="Deal list pages"
                 onPage={(page) => { setDealPage(page);
                   window.setTimeout(() => document.getElementById("sg-deals")
-                    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />}
               </>
             )}
           </section>

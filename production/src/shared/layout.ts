@@ -15,6 +15,15 @@ export const DEAL_PAGE_SIZE = 12;
 export const DEAL_PAGE_SIZE_DESKTOP = 12;
 export const DEAL_PAGE_SIZE_SMALL_SCREEN = 6;
 export const DEAL_SMALL_SCREEN_MAX_WIDTH = 760;
+/** Today's best steals on Home: 8 cards on a large screen, 4 on a
+ *  smaller screen. The Deals tab keeps the normal page size. */
+export const BEST_STEALS_DESKTOP = 8;
+export const BEST_STEALS_SMALL_SCREEN = 4;
+
+export function bestStealsCapForWidth(width: number): number {
+  return Number.isFinite(width) && width <= DEAL_SMALL_SCREEN_MAX_WIDTH
+    ? BEST_STEALS_SMALL_SCREEN : BEST_STEALS_DESKTOP;
+}
 
 export function dealPageSizeForWidth(width: number): number {
   return Number.isFinite(width) && width <= DEAL_SMALL_SCREEN_MAX_WIDTH
