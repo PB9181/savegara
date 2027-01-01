@@ -28,7 +28,7 @@ export interface OsmMarker extends PinPoint {
  *   move >6px). Dragging never drops/moves a pin on release.
  * - Scroll-wheel zooms at the cursor; pinch zooms; +/- buttons zoom.
  * - The view is clamped to Nepal — it cannot be dragged abroad.
- * - Read-only maps (Nearby, Where to redeem) pass no onMapClick:
+ * - Read-only maps (Where to redeem) pass no onMapClick:
  *   pan/zoom only, pins fixed and tappable.
  */
 export function OsmMap({ initialView, view: controlledView, onViewChange, markers = [],
@@ -174,7 +174,7 @@ export function OsmMap({ initialView, view: controlledView, onViewChange, marker
       }}>
       {tiles.map((tile) => (
         <img key={tile.key} className="sg-osm-tile" src={tile.url} alt="" aria-hidden
-          draggable={false} loading="lazy"
+          draggable={false} loading="eager" decoding="async"
           style={{ left: tile.left, top: tile.top }} />
       ))}
       {markers.map((marker) => {

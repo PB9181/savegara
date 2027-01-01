@@ -32,13 +32,6 @@ export interface Deal {
   reviewCount?: number;
   expiresAt?: string;
   paymentMode: PaymentMode;
-  feeModel?: "legacy" | "booking_fee";
-  bookingFeePaisa?: number;
-  commissionRateBps?: number;
-  agreedDiscountBps?: number | null;
-  customerDiscountBps?: number | null;
-  customerDiscountPct?: number | null;
-  feeOverride?: boolean;
   bookable?: boolean;
   bookableSlots?: { id: string; label: string; capacityLeft: number }[];
   description?: string;
@@ -58,7 +51,8 @@ export interface Deal {
     landmark?: string; directionsNote?: string; address?: string; latitude?: number; longitude?: number;
     plusCode?: string; formatted: string; directionsUrl: string };
   branches?: { id: string; name: string; formatted: string; directionsUrl: string; plusCode?: string;
-    landmark?: string; ward?: string; tole?: string; area?: string }[];
+    landmark?: string; directionsNote?: string; ward?: string; tole?: string; area?: string;
+    latitude?: number; longitude?: number }[];
   areaMatch?: boolean;
   distanceKm?: number; distanceMiles?: number; reason?: string;
 }
@@ -170,18 +164,7 @@ export function formatNpr(paisa: number): string {
   return `NPR ${Math.round(paisa / 100).toLocaleString("en-IN")}`;
 }
 
-/** Customer-facing price. Booking-fee deals show the total the customer pays:
- *  SaveGara deposit plus the venue price. Legacy deals keep the deal price. */
-export function customerPricePaisa(deal: { feeModel?: string; dealPricePaisa: number; bookingFeePaisa?: number }): number {
-  if (deal.feeModel === "booking_fee") return deal.dealPricePaisa + (deal.bookingFeePaisa ?? 0);
-  return deal.dealPricePaisa;
-}
-
 export function discountPct(deal: Deal): number {
-  if (deal.feeModel === "booking_fee" && deal.customerDiscountPct != null)
-    return deal.customerDiscountPct;
-  if (typeof deal.discountPct === "number" && deal.feeModel === "booking_fee")
-    return deal.discountPct;
   if (!deal.normalPricePaisa) return 0;
   return Math.round(
     ((deal.normalPricePaisa - deal.dealPricePaisa) / deal.normalPricePaisa) * 100,
@@ -202,13 +185,7 @@ export interface Customer {
 
 export interface Claim {
   id: string;
-  claimCode: string | null;
-  feeStatus?: string;
-  bookingFeePaisa?: number;
-  feeRateBps?: number | null;
-  receiptNumber?: string | null;
-  payoutStatus?: string;
-  feeHoldExpiresAt?: string | null;
+  claimCode: string;
   status: string;
   stage?: string;
   stageLabel?: string;
@@ -439,7 +416,6 @@ export interface ChatDeal {
   id: string; title: string; vendorName: string; area: string; city: string;
   normalPricePaisa: number; dealPricePaisa: number; quantityLeft: number;
   paymentMode: PaymentMode; photoUrl?: string;
-  feeModel?: "legacy" | "booking_fee"; bookingFeePaisa?: number;
 }
 export interface ChatReply {
   reply: string; deals: ChatDeal[]; quickPrompts: string[]; source: string;
@@ -473,8 +449,7 @@ export interface NearbyResult {
   totalNearby?: number; page?: number; pageSize?: number; totalPages?: number;
   unlocatedPage?: number; unlocatedTotalPages?: number;
   centre?: { lat: number; lng: number; label?: string };
-  pins: { dealId: string; title: string; vendorName?: string; lat?: number; lng?: number;
-    distanceKm: number; distanceMiles?: number }[];
+  pins: { dealId: string; title: string; lat?: number; lng?: number; distanceKm: number }[];
 }
 export function fetchNearby(params: { lat?: number; lng?: number; preset?: string;
   radiusKm?: number; radiusMiles?: number; includeUnlocated?: boolean;
