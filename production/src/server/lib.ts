@@ -110,13 +110,23 @@ export function timingSafeEqual(a: string, b: string): boolean {
 }
 
 // ------------------------------------------------------------ validation
+// Nepali mobiles are ten digits starting 96 (Smart), 97 or 98 (NTC, Ncell).
+const NEPAL_MOBILE = /^9[678]\d{8}$/;
 export const mobileSchema = z
   .string()
   .trim()
   .transform((v) => v.replace(/[\s-]/g, ""))
-  .refine((v) => /^98\d{8}$/.test(v) || /^\+\d{8,15}$/.test(v), {
-    message: "Mobile must be Nepal 98xxxxxxxx or international +countrycode",
+  .refine((v) => NEPAL_MOBILE.test(v) || /^\+\d{8,15}$/.test(v), {
+    message: "Mobile must be a Nepali number: 10 digits starting 96, 97 or 98",
   });
+
+/** The same Nepali mobile written the other way (98… ⇄ +97798…), else null.
+ *  Numbers are stored as typed, so duplicate checks must look for both. */
+export function otherNepalMobileForm(mobile: string): string | null {
+  if (NEPAL_MOBILE.test(mobile)) return `+977${mobile}`;
+  const local = /^\+977(9[678]\d{8})$/.exec(mobile);
+  return local ? local[1] : null;
+}
 
 export const emailSchema = z.string().trim().toLowerCase().email();
 export const passwordSchema = z.string().min(8).max(128);

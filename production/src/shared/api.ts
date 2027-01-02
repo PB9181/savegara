@@ -234,10 +234,13 @@ export interface Claim {
 export class ApiError extends Error {
   status: number;
   code?: string;
-  constructor(status: number, message: string, code?: string) {
+  /** Field-level validation problems from the API (path = field name). */
+  issues?: { path: string; message: string }[];
+  constructor(status: number, message: string, code?: string, issues?: { path: string; message: string }[]) {
     super(message);
     this.status = status;
     this.code = code;
+    this.issues = issues;
   }
 }
 
@@ -259,6 +262,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       res.status,
       data?.message ?? (issue ? `${issue.path}: ${issue.message}` : `Request failed (${res.status})`),
       data?.error,
+      Array.isArray(data?.issues) ? data.issues : undefined,
     );
   }
   return data as T;

@@ -1479,7 +1479,7 @@ describe("Final polish: PDF, Dev/QA, Coming Soon, points redeem, webhooks, claim
       body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" } });
     const nToken = nexus.json.token;
     const signup = await req("/api/v1/auth/customer/signup", { db, method: "POST", body: {
-      name: "Points Customer", mobile: "+9779812345678", email: "points@example.com",
+      name: "Points Customer", mobile: "+9779812345670", email: "points@example.com",
       password: "password123", consent: true } });
     const cToken = signup.json.token, userId = signup.json.user.id;
     await req("/api/v1/auth/email-verification/verify", { db, method: "POST",

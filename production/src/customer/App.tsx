@@ -48,6 +48,7 @@ import { QrCode } from "../shared/QrCode";
 import { ClaimMessages } from "../shared/ClaimMessages";
 import { Nearby, CategoriesPage, ReferralCard } from "./Upgrade";
 import { encodePlusCode, isOutsideNepalPin, shortAreaLabel } from "../shared/address";
+import { signupErrorMessage } from "../shared/signup-errors";
 import { Countdown, DealCard } from "./DealCard";
 import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsApi, fetchRecommendations, type ApiCategory, type SavedAddress } from "../shared/api";
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
@@ -1300,7 +1301,9 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
         : await customerLogin(mobile, password);
       onDone(u);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
+      setError(mode === "signup" && e instanceof ApiError && e.code === "validation"
+        ? signupErrorMessage(e.issues, e.message)
+        : e instanceof Error ? e.message : "Something went wrong. Try again.");
     } finally {
       setBusy(false);
     }
@@ -1339,8 +1342,8 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
           <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="e.g. Prakash" />
         </label>
       )}
-      <label>{mode === "signup" ? "Mobile (98… or +46…)" : "Mobile or email"}
-        <input value={mobile} onChange={(e) => setMobile(e.target.value)} autoComplete="username" placeholder="98XXXXXXXX or +46…" inputMode="tel" />
+      <label>{mode === "signup" ? "Mobile (10 digits, e.g. 9841234567)" : "Mobile or email"}
+        <input value={mobile} onChange={(e) => setMobile(e.target.value)} autoComplete="username" placeholder={mode === "signup" ? "98XXXXXXXX" : "98XXXXXXXX or you@example.com"} inputMode="tel" />
       </label>
       {mode === "signup" && (
         <label>Email — we email a verification link
@@ -1860,7 +1863,7 @@ function DealDetail({
     try {
       const cl = await createClaim(deal.id, slotId ?? undefined,
         fulfillment === "delivery" ? { fulfillment, deliveryPartner: dPartner, deliveryDistanceKm: parseFloat(dKm) || undefined, deliveryAddress: dAddress || undefined, deliveryAddressId: dAddressId || undefined, deliverySpeed: dSpeed } : { fulfillment },
-        usePoints ? pointsBalance : undefined);
+        usePoints && !bookingFeeDeal ? pointsBalance : undefined);
       setClaim(cl);
       setStep("done");
       onClaimed();
@@ -2085,7 +2088,7 @@ function DealDetail({
                     </>}
                   </div>
                 )}
-                {user && pointsBalance >= 100 && maxPointsDiscount > 0 && (
+                {user && !bookingFeeDeal && pointsBalance >= 100 && maxPointsDiscount > 0 && (
                   <label className="sg-check" style={{ display: "flex", gap: 8, alignItems: "center", margin: "10px 0" }}>
                     <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
                     <span>Use points: {pointsBalance} pts available

@@ -166,7 +166,7 @@ function Auth({ onDone }: { onDone: () => void }) {
             <label>Business name<input required value={f.businessName} onChange={set("businessName")} placeholder="Thamel Spa and Sauna" /></label>
             <div className="pt-row">
               <label>Owner name<input required value={f.ownerName} onChange={set("ownerName")} /></label>
-              <label>Mobile (98… or +46…)<input required value={f.mobile} onChange={set("mobile")} /></label>
+              <label>Mobile (10 digits, e.g. 9841234567)<input required value={f.mobile} onChange={set("mobile")} /></label>
             </div>
             <div className="pt-row">
               <label>Category<select value={f.category} onChange={set("category")}>{CATEGORIES.filter((c) => c.slug !== "all").map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></label>

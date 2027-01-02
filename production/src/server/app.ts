@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   all, first, run, notify, activity, sweepActivity, newId, nowIso, slugify,
   hashPassword, verifyPassword, sha256Hex, timingSafeEqual, randomDigits, randomToken, claimCode,
-  mobileSchema, emailSchema, passwordSchema, DEFAULT_CATEGORIES,
+  mobileSchema, otherNepalMobileForm, emailSchema, passwordSchema, DEFAULT_CATEGORIES,
   type Env,
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
@@ -1418,11 +1418,13 @@ app.post("/api/v1/auth/customer/signup", async (c) => {
   const guard = await signupGuard(c, "customer", input.email, input.mobile, input);
   if (guard) return guard;
   const canonical = canonicalEmail(input.email);
+  // 98… and +97798… are the same phone: refuse a second account for it.
+  const otherMobile = otherNepalMobileForm(input.mobile) ?? input.mobile;
   const existing = await first(c.env.DB,
-    `SELECT id FROM users WHERE mobile = ? OR email = ?
+    `SELECT id FROM users WHERE mobile = ? OR mobile = ? OR email = ?
        OR email_canonical = ?`,
-    input.mobile, input.email, canonical).catch(() => first(c.env.DB,
-    "SELECT id FROM users WHERE mobile = ? OR email = ?", input.mobile, input.email));
+    input.mobile, otherMobile, input.email, canonical).catch(() => first(c.env.DB,
+    "SELECT id FROM users WHERE mobile = ? OR mobile = ? OR email = ?", input.mobile, otherMobile, input.email));
   if (existing) return c.json({ error: "conflict", message: "Mobile or email already registered" }, 409);
   const id = newId("usr"), now = nowIso();
   await run(c.env.DB,
@@ -1920,6 +1922,11 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
   const vendorPayable = Math.max(0, prepaidPaisa - commission);
   // Points redeem: platform-funded discount. Vendor payable/commission stay
   // on the full total; the customer simply owes less (prepaid due first).
+  // Deposit bookings: the venue is paid the full deal price, so points have
+  // nothing to come off. Refuse before anything is deducted.
+  if (bookingFeeDeal && (input.redeemPoints ?? 0) > 0)
+    return c.json({ error: "points_not_redeemable",
+      message: "Points cannot be used on deposit bookings. Untick Use points and book again. Your points are untouched." }, 422);
   const points = pointsDiscount(totalPaisa, input.redeemPoints ?? 0, user.points_balance ?? 0);
   if ((input.redeemPoints ?? 0) > 0 && points.pointsUsed === 0)
     return c.json({ error: "points_not_redeemable",
