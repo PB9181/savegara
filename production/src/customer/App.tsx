@@ -11,6 +11,7 @@ import {
   requestPasswordReset,
   customerSignup,
   resendEmailVerification,
+  customerPricePaisa,
   discountPct,
   fetchClaims,
   fetchDealDetail,
@@ -40,6 +41,7 @@ import {
   type DealsResult,
 } from "../shared/api";
 import { DealReviews, MyExtras, ReviewClaim } from "./Extras";
+import { ReceiptsSection, ReceiptViewer, WalletReceiptLine } from "./Receipts";
 import { LandingInfo, LuckyWheel, ScratchCard } from "./RewardsFx";
 import { apiDelete, apiGet, apiPost } from "../shared/api";
 import { QrCode } from "../shared/QrCode";
@@ -51,7 +53,7 @@ import { cancelClaim, fetchAddresses, fetchCategories, fetchDeals as fetchDealsA
 import { planRails, railProgress, railTargetOffset, stableCategoryOrder } from "../shared/interface";
 import { buildLandingBanners, type LandingBanner } from "../shared/banners";
 import { buildDealFaqs, clampDealPage, groupCategoryRails, paginateDeals, parseInclusions, remapDealPage } from "../shared/layout";
-import { DealPagination, useDealPageSize } from "./Pagination";
+import { DealPagination, useBestStealsCap, useDealPageSize } from "./Pagination";
 import { OsmMap } from "../shared/OsmMap";
 import { SiteTextProvider, useText } from "../shared/SiteText";
 import { Honeypot, Turnstile, useTurnstileSiteKey } from "../shared/Turnstile";
@@ -262,6 +264,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   // 6 deals/page on smaller screens, 12 on desktop; crossing the
   // breakpoint keeps the first visible deal in view.
   const dealPageSize = useDealPageSize();
+  const bestStealsCap = useBestStealsCap();
   const prevDealPageSize = useRef(dealPageSize);
   useEffect(() => {
     const from = prevDealPageSize.current;
@@ -302,6 +305,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   const [walletPage, setWalletPage] = useState(1);
   const [claimsError, setClaimsError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [openReceipt, setOpenReceipt] = useState<string | null>(null);
   const [ownerPreview, setOwnerPreview] = useState(false);
   // Footer/old-link Nearby must always land on the visible homepage
   // section: clear filters first (Nearby is hidden while filtering),
@@ -368,20 +372,26 @@ function AppInner({ site }: { site: SiteStatus | null }) {
   }, []);
   const comingSoonGate = site?.comingSoon && !ownerPreview;
 
+  const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
+    sort !== "trending" || Boolean(minRating) ||
+    Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
+    bookableOnly || Boolean(endingHours);
+
   useEffect(() => {
     let live = true;
     setSearching(true);
     fetchDeals({ search: debouncedSearch, category, sort, deliveryOnly, plusOnly, area: debouncedArea || undefined,
       maxPricePaisa: debouncedMaxPrice ? Math.round(parseFloat(debouncedMaxPrice) * 100) : undefined,
       minDiscountPct: debouncedMinDiscount ? parseFloat(debouncedMinDiscount) : undefined,
-      limit: dealPageSize, offset: (dealPage - 1) * dealPageSize,
+      limit: tab === "home" && !filtersActive ? bestStealsCap + 1 : dealPageSize,
+      offset: tab === "home" && !filtersActive ? 0 : (dealPage - 1) * dealPageSize,
       paymentMode: paymentMode || undefined, bookableOnly,
       minRating: minRating ? parseFloat(minRating) : undefined,
       endingWithinHours: endingHours ? parseInt(endingHours) : undefined }).then((r) => {
       if (live) { setResult(r); setSearching(false); }
     });
     return () => { live = false; };
-  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage, dealPageSize]);
+  }, [debouncedSearch, category, sort, deliveryOnly, plusOnly, debouncedArea, debouncedMaxPrice, debouncedMinDiscount, paymentMode, bookableOnly, endingHours, minRating, refreshKey, dealPage, dealPageSize, tab, filtersActive, bestStealsCap]);
   // If deals expired/were removed while on a later page, step back to the
   // last real page instead of showing an empty grid.
   useEffect(() => {
@@ -496,11 +506,8 @@ function AppInner({ site }: { site: SiteStatus | null }) {
     setMinDiscount(""); setPaymentMode(""); setBookableOnly(false);
     setEndingHours(""); setMinRating(""); setDealPage(1);
   };
-  const filtersActive = Boolean(debouncedSearch) || category !== "all" || deliveryOnly || plusOnly ||
-    sort !== "trending" || Boolean(minRating) ||
-    Boolean(area) || Boolean(maxPrice) || Boolean(minDiscount) || Boolean(paymentMode) ||
-    bookableOnly || Boolean(endingHours);
-  const featured = tab === "home" && !filtersActive && dealPage === 1 && deals.length >= 4
+  const homeBestSteals = tab === "home" && !filtersActive;
+  const featured = homeBestSteals && dealPage === 1 && deals.length >= 4
     ? (biggest[0] ?? deals[0]) : null;
   // Landing mosaic from real data only: biggest deal main banner,
   // top categories as tiles; Plus/Nearby only fill empty slots.
@@ -841,7 +848,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   <h3><button type="button" className="sg-deal-title" onClick={() => void openDeal(featured)}>{featured.title}</button></h3>
                   {featured.description && <p className="sg-featured-desc">{featured.description}</p>}
                   <p className="sg-price-row"><s>{formatNpr(featured.normalPricePaisa)}</s>{" "}
-                    <strong>{formatNpr(featured.dealPricePaisa)}</strong></p>
+                    <strong>{formatNpr(customerPricePaisa(featured))}</strong></p>
                   <p className="sg-deal-meta"><span className={featured.quantityLeft <= 5 ? "sg-urgent" : undefined}>{featured.quantityLeft} left</span>
                     {featured.expiresAt ? <> · <Countdown expiresAt={featured.expiresAt} /></> : ""}</p>
                   <button className="sg-btn-grab" onClick={() => void openDeal(featured)}>{t("deal.grabThis")}</button>
@@ -891,7 +898,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               <>
               <div className="sg-deal-grid">
                 {deals.filter((deal) => deal.id !== featured?.id)
-                  .slice(0, dealPageSize).map((deal) => (
+                  .slice(0, homeBestSteals ? bestStealsCap : dealPageSize).map((deal) => (
                   <DealCard
                     key={deal.id}
                     deal={deal}
@@ -901,11 +908,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                   />
                 ))}
               </div>
-              <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
+              {!homeBestSteals && <DealPagination page={dealPage} total={result.totalMatching ?? deals.length}
                 pageSize={dealPageSize} busy={searching} label="Deal list pages"
                 onPage={(page) => { setDealPage(page);
                   window.setTimeout(() => document.getElementById("sg-deals")
-                    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }} />}
               </>
             )}
           </section>
@@ -954,9 +961,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                 {t("home.viewAll")}
               </button></div>
               <ScrollRail className="sg-deal-rail" ariaLabel="Recommended deals">{rails.recommended.slice(0, 6).map((deal) => (
-                <div key={deal.id}>{deal.reason && <p className="sg-muted">{deal.reason}</p>}
+                <div key={deal.id} className="sg-recommended-item">
+                  {deal.reason && <p className="sg-deal-reason">{deal.reason}</p>}
                   <DealCard deal={deal} saved={saved.has(deal.id)}
-                    onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} /></div>))}
+                    onToggleSave={() => toggleSave(deal)} onOpen={() => void openDeal(deal)} />
+                </div>))}
               </ScrollRail>
             </section></Reveal>
           )}
@@ -1037,10 +1046,14 @@ function AppInner({ site }: { site: SiteStatus | null }) {
                       {cl.slot ? ` · ${cl.slot.date} ${cl.slot.startsAt}` : ""}
                       {cl.expiresAt ? <> · <Countdown expiresAt={cl.expiresAt} /></> : ""}
                     </p>
-                    {["issued", "pending_acceptance", "checked_in"].includes(cl.status) && <>
+                    {cl.feeStatus && !["none", "paid"].includes(cl.feeStatus) && ["issued", "pending_acceptance"].includes(cl.status) && (
+                      <BookingFeePay claimId={cl.id} onPaid={() => { setRefreshKey((k) => k + 1); void loadClaims(); }} onOpenReceipt={setOpenReceipt} />
+                    )}
+                    {["issued", "pending_acceptance", "checked_in"].includes(cl.status) && cl.claimCode && <>
                       <QrCode value={`SAVEGARA:${cl.claimCode}`} label={`Show QR or code ${cl.claimCode} at venue`} />
                       <p className="sg-claim-code">{cl.claimCode}</p>
                     </>}
+                    <WalletReceiptLine claim={cl} onOpen={setOpenReceipt} />
                     <p>
                       {cl.paymentMode === "pay_at_venue"
                         ? `Pay ${formatNpr(cl.balanceDuePaisa)} at the venue`
@@ -1102,7 +1115,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
               </>
             )}
           </section>
-          {user && <><ReferralCard /><MyExtras /></>}
+          {user && <><ReceiptsSection onOpen={setOpenReceipt} /><ReferralCard /><MyExtras /></>}
         </>
       )}
 
@@ -1186,8 +1199,11 @@ function AppInner({ site }: { site: SiteStatus | null }) {
           saved={saved}
           onToggleSave={toggleSave}
           onOpenDeal={(d) => void openDeal(d)}
+          onOpenReceipt={setOpenReceipt}
         />
       )}
+
+      {openReceipt && <ReceiptViewer receiptNumber={openReceipt} onClose={() => setOpenReceipt(null)} />}
 
       {!comingSoonGate && !selected && <AskSaveGara user={user} company={site?.company}
         onSignIn={() => setTab("profile")}
@@ -1495,6 +1511,67 @@ function ForgotPassword(props: {
   );
 }
 
+function BookingFeePay({ claimId, onPaid, onOpenReceipt }: { claimId: string; onPaid: (claim: Claim) => void; onOpenReceipt?: (receiptNumber: string) => void }) {
+  const [info, setInfo] = useState<any>(null);
+  const [provider, setProvider] = useState("esewa");
+  const [txn, setTxn] = useState("");
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { setInfo(await apiGet<any>(`/claims/${claimId}/booking-fee`)); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not load the booking fee."); }
+  }, [claimId]);
+  useEffect(() => { void load(); }, [load]);
+  const claim = info?.claim;
+  const details = info?.payment?.details ?? {};
+  if (claim?.feeStatus === "paid" && claim.claimCode) {
+    return <div className="sg-form">
+      <p><strong>Deposit confirmed.</strong> Receipt {claim.receiptNumber}.</p>
+      {claim.receiptNumber && onOpenReceipt && (
+        <button className="sg-btn-ghost" onClick={() => onOpenReceipt(claim.receiptNumber!)}>Open receipt</button>
+      )}
+      <p className="sg-muted">Show this code at the venue. Pay {formatNpr(claim.balanceDuePaisa)} to the vendor.</p>
+      <p className="sg-claim-code">{claim.claimCode}</p>
+    </div>;
+  }
+  return <div className="sg-form">
+    <p><strong>Pay the deposit to secure this booking</strong></p>
+    <p>Deposit {formatNpr(claim?.bookingFeePaisa ?? 0)} to SaveGara. Pay {formatNpr(claim?.balanceDuePaisa ?? 0)} at the venue. Your code appears only after this deposit is confirmed.</p>
+    <p className="sg-muted">{info?.payment?.note}</p>
+    <p className="sg-muted">eSewa {details.esewa ?? "—"} · Khalti {details.khalti ?? "—"} · Fonepay/QR {details.fonepay ?? "—"} · Bank {details.bankName ?? "—"} {details.accountNumber ?? ""}</p>
+    {details.instructions && <p className="sg-muted">{details.instructions}</p>}
+    {claim?.feeStatus === "pending_verification" && <p className="sg-banner">Payment submitted. Waiting for confirmation. No code is issued yet.</p>}
+    {error && <p className="sg-error" role="alert">{error}</p>}
+    {msg && <p className="sg-banner">{msg}</p>}
+    {claim?.feeStatus !== "pending_verification" && <>
+      <label>Payment method
+        <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+          <option value="esewa">eSewa</option>
+          <option value="khalti">Khalti</option>
+          <option value="fonepay">Fonepay / NepalQR</option>
+          <option value="bank">Bank transfer</option>
+        </select>
+      </label>
+      <label>Transaction ID<input value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="Wallet or bank reference" /></label>
+      <button className="sg-btn-grab" disabled={busy || txn.trim().length < 4} onClick={async () => {
+        setBusy(true); setError(""); setMsg("");
+        try {
+          const r = await apiPost<any>(`/claims/${claimId}/booking-fee/pay`, { provider, transactionRef: txn.trim() });
+          setMsg(r.message);
+          await load();
+        } catch (e) { setError(e instanceof Error ? e.message : "Payment could not be submitted."); }
+        finally { setBusy(false); }
+      }}>Submit booking-fee payment</button>
+    </>}
+    <button className="sg-btn-ghost" onClick={async () => {
+      await load();
+      const latest = await apiGet<any>(`/claims/${claimId}/booking-fee`).catch(() => null);
+      if (latest?.claim?.feeStatus === "paid") onPaid({ id: claimId, claimCode: latest.claim.claimCode, status: "issued", dealId: "", dealTitle: "", partySize: 1, paymentMode: "pay_at_venue", balanceDuePaisa: latest.claim.balanceDuePaisa, feeStatus: "paid", receiptNumber: latest.claim.receiptNumber, bookingFeePaisa: latest.claim.bookingFeePaisa });
+    }}>Check payment status</button>
+  </div>;
+}
+
 function OtpVerify({
   user, onVerified, actionLabel,
 }: {
@@ -1576,10 +1653,10 @@ function DealMedia({ deal }: { deal: Deal }) {
   useEffect(() => {
     // Share/SEO: title + description follow the open deal.
     const prevTitle = document.title;
-    document.title = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} | SaveGara`;
+    document.title = `${deal.title} — ${formatNpr(customerPricePaisa(deal))} at ${deal.vendorName} | SaveGara`;
     const meta = document.querySelector('meta[name="description"]');
     const prevDesc = meta?.getAttribute("content") ?? "";
-    meta?.setAttribute("content", `${deal.title} at ${deal.vendorName}${deal.area ? `, ${deal.area}` : ""}: ${formatNpr(deal.dealPricePaisa)} instead of ${formatNpr(deal.normalPricePaisa)} on SaveGara.`);
+    meta?.setAttribute("content", `${deal.title} at ${deal.vendorName}${deal.area ? `, ${deal.area}` : ""}: ${formatNpr(customerPricePaisa(deal))} instead of ${formatNpr(deal.normalPricePaisa)} on SaveGara.`);
     return () => { document.title = prevTitle; meta?.setAttribute("content", prevDesc); };
   }, [deal.id]);
   return <>
@@ -1599,7 +1676,7 @@ function DealMedia({ deal }: { deal: Deal }) {
       style={{ width: "100%", maxHeight: 300, borderRadius: 16, marginBottom: 12, background: "#000" }} />}
     <p><button className="sg-btn-ghost" onClick={async () => {
       const url = `${window.location.origin}/?deal=${deal.id}`;
-      const text = `${deal.title} — ${formatNpr(deal.dealPricePaisa)} at ${deal.vendorName} on SaveGara`;
+      const text = `${deal.title} — ${formatNpr(customerPricePaisa(deal))} at ${deal.vendorName} on SaveGara`;
       if (navigator.share) { try { await navigator.share({ title: deal.title, text, url }); } catch { /* user cancelled */ } }
       else { await navigator.clipboard?.writeText(`${text} ${url}`).catch(() => {}); window.alert("Deal link copied — share it anywhere."); }
     }}>Share this deal</button></p>
@@ -1683,7 +1760,7 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
 }
 
 function DealDetail({
-  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal,
+  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal, onOpenReceipt,
 }: {
   deal: Deal;
   user: Customer | null;
@@ -1694,6 +1771,7 @@ function DealDetail({
   saved: Set<string>;
   onToggleSave: (d: Deal) => void;
   onOpenDeal: (d: Deal) => void;
+  onOpenReceipt: (receiptNumber: string) => void;
 }) {
   const t = useText();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -1743,6 +1821,15 @@ function DealDetail({
       .then((r) => setRelated(r.deals.filter((d) => d.id !== deal.id).slice(0, cap)))
       .catch(() => setRelated([]));
   }, [deal.id, dealPageSize]);
+  useEffect(() => {
+    if (!user || deal.feeModel !== "booking_fee") return;
+    fetchClaims().then((rows) => {
+      const open = rows.find((cl) => cl.dealId === deal.id && ["pending_acceptance", "issued"].includes(cl.status));
+      if (!open) return;
+      setClaim(open);
+      setStep("done");
+    }).catch(() => {});
+  }, [user, deal.id, deal.feeModel]);
   const pointsBalance = user?.pointsBalance ?? 0;
   const maxPointsDiscount = Math.floor(deal.dealPricePaisa * 0.2 / 1000) * 1000;
   const pointsDiscount = usePoints
@@ -1750,11 +1837,12 @@ function DealDetail({
 
   const slots = deal.bookableSlots ?? [];
   const needsSlot = slots.length > 0;
-  const needsVerified = deal.paymentMode !== "pay_at_venue";
+  const bookingFeeDeal = deal.feeModel === "booking_fee";
+  const needsVerified = bookingFeeDeal || deal.paymentMode !== "pay_at_venue";
   const inclusions = parseInclusions(deal.terms);
   const faqs = buildDealFaqs({
     paymentMode: deal.paymentMode,
-    priceText: formatNpr(deal.dealPricePaisa),
+    priceText: formatNpr(customerPricePaisa(deal)),
     normalPriceText: formatNpr(deal.normalPricePaisa),
     quantityLeft: deal.quantityLeft,
     expiresText: deal.expiresAt ? `ends ${new Date(deal.expiresAt).toLocaleDateString()}` : undefined,
@@ -1810,7 +1898,9 @@ function DealDetail({
       ? "Grab deal — create free account"
       : needsVerified && !user.mobileVerified
         ? "Grab deal — verify mobile to claim"
-        : "Grab deal — get my code";
+        : bookingFeeDeal
+          ? "Book — verify mobile and pay the deposit"
+          : "Grab deal — get my code";
 
   return (
     <div className="sg-sheet-backdrop" role="dialog" aria-modal="true" aria-label={deal.title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -1877,7 +1967,7 @@ function DealDetail({
           <aside className="sg-buy-box" id="sg-buy-box" aria-label="Buy this deal">
             <p className="sg-price-row">
               <s>{formatNpr(deal.normalPricePaisa)}</s>{" "}
-              <strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
+              <strong>{formatNpr(customerPricePaisa(deal))}</strong>{" "}
               {discountPct(deal) > 0 && <span className="sg-off-badge inline">{discountPct(deal)}% OFF</span>}
             </p>
             {deal.memberPricePaisa ? <p className="sg-member-price">⭐ Plus member price {formatNpr(deal.memberPricePaisa)}</p> : null}
@@ -1889,14 +1979,20 @@ function DealDetail({
               {deal.expiresAt ? <> · <Countdown expiresAt={deal.expiresAt} /></> : ""}
             </p>
             <p className="sg-muted">
-              {deal.paymentMode === "pay_at_venue"
+              {bookingFeeDeal
+                ? `Total ${formatNpr(customerPricePaisa(deal))}, ${deal.customerDiscountPct ?? discountPct(deal)}% off ${formatNpr(deal.normalPricePaisa)}. Pay a ${formatNpr(deal.bookingFeePaisa ?? 0)} deposit to SaveGara to secure the booking. Pay ${formatNpr(deal.dealPricePaisa)} at the venue.`
+                : deal.paymentMode === "pay_at_venue"
                 ? "Pay at venue — claim with your free account, no subscription needed"
                 : "Money passes through SaveGara first; vendor is paid after redemption"}
             </p>
 
-            {step === "done" && claim ? (
+            {step === "done" && claim && claim.feeStatus && claim.feeStatus !== "none" && claim.feeStatus !== "paid" ? (
+              <BookingFeePay claimId={claim.id} onPaid={(paid) => setClaim(paid)} onOpenReceipt={onOpenReceipt} />
+            ) : step === "done" && claim ? (
               <div className="sg-form">
                 <p><strong>🎉 Offer accepted — you're entitled.</strong></p>
+                {claim.receiptNumber && <p className="sg-muted">Receipt {claim.receiptNumber}. Pay {formatNpr(claim.balanceDuePaisa)} at the venue.{" "}
+                  <button className="sg-btn-ghost" onClick={() => onOpenReceipt(claim.receiptNumber!)}>Open receipt</button></p>}
                 <p className="sg-muted">Show this code at {deal.vendorName}:</p>
                 <p className="sg-claim-code">{claim.claimCode}</p>
                 <p>
@@ -2012,7 +2108,7 @@ function DealDetail({
         </div>
         {step === "detail" && (
           <div className="sg-mobile-buybar">
-            <div><strong>{formatNpr(deal.dealPricePaisa)}</strong>{" "}
+            <div><strong>{formatNpr(customerPricePaisa(deal))}</strong>{" "}
               <s>{formatNpr(deal.normalPricePaisa)}</s>
               <small>{discountPct(deal) > 0 ? `${discountPct(deal)}% off · ` : ""}{deal.quantityLeft} left</small></div>
             <button className="sg-btn-grab" disabled={busy || ended} onClick={() => grab(user)}>{ended ? "Sold out" : t("deal.grab")}</button>
@@ -2502,7 +2598,7 @@ function AskSaveGara({ user, company, onSignIn, onOpenDeal }: {
             <p style={{ whiteSpace: "pre-wrap" }}>{m.text}</p>
             {m.deals?.slice(0, dealPageSize).map((d) => (
               <button key={d.id} className="sg-chat-deal" onClick={() => onOpenDeal(d)}>
-                <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(d.dealPricePaisa)}{" "}
+                <strong>{d.title}</strong> · {d.vendorName} · {formatNpr(customerPricePaisa(d))}{" "}
                 <s>{formatNpr(d.normalPricePaisa)}</s> · {d.quantityLeft} left — View &amp; claim
               </button>
             ))}

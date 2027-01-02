@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  DEAL_PAGE_SIZE, DEAL_SMALL_SCREEN_MAX_WIDTH, clampDealPage, dealPageCount,
-  dealPageSizeForWidth, paginationItems,
+  BEST_STEALS_DESKTOP, DEAL_PAGE_SIZE, DEAL_SMALL_SCREEN_MAX_WIDTH, bestStealsCapForWidth,
+  clampDealPage, dealPageCount, dealPageSizeForWidth, paginationItems,
 } from "../shared/layout";
 
 /** Responsive deal page size: 6 on smaller screens (<= 760px), 12 on
@@ -23,6 +23,24 @@ export function useDealPageSize(): number {
     };
   }, []);
   return pageSize;
+}
+
+/** Today's best steals: 8 cards above 760px, 4 cards at or below it. */
+export function useBestStealsCap(): number {
+  const [cap, setCap] = useState(() => typeof window === "undefined"
+    ? BEST_STEALS_DESKTOP : bestStealsCapForWidth(window.innerWidth));
+  useEffect(() => {
+    const query = window.matchMedia(`(max-width: ${DEAL_SMALL_SCREEN_MAX_WIDTH}px)`);
+    const update = () => setCap(bestStealsCapForWidth(window.innerWidth));
+    update();
+    query.addEventListener?.("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      query.removeEventListener?.("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  return cap;
 }
 
 /** Numbered pagination for every deal list: max 6 deals/page on smaller

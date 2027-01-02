@@ -1347,12 +1347,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sg-deal-media-open img { width: 100%; height: 100%; object-fit: cover; }
 .sg-featured-media { position: relative; }
 .sg-featured-media .sg-deal-media-open { position: relative; }
-/* Where to redeem: real map, pin centred, address under it. */
+/* Where to redeem: real map, pin aligned to the shop, address under it. */
 .sg-redeem { margin: 18px 0; }
 .sg-redeem-map { position: relative; height: 300px; border-radius: 16px; overflow: hidden;
   border: 1px solid var(--sg-border, #E3DEF0); background: #EEF3F0; }
 .sg-redeem-pin { font-size: 34px; line-height: 1; pointer-events: none;
   filter: drop-shadow(0 3px 5px rgba(41,40,58,.45)); }
+.sg-redeem-pin:focus-visible { outline: 3px solid var(--sg-brand, #443B78); outline-offset: 1px; border-radius: 999px; }
 .sg-redeem-map small { position: absolute; left: 10px; bottom: 8px; z-index: 3;
   background: rgba(255,255,255,.88); padding: 2px 8px; border-radius: 999px;
   font-size: 11.5px; color: var(--sg-text-muted, #5F5B73); }
@@ -1684,6 +1685,34 @@ img,video,iframe{max-width:100%}
 @media (max-width: 380px) {
   .sg-deal-body { padding: 10px; }
   .sg-deal-grid { gap: 9px; }
+}
+
+/* You may like rail (1 Jan 2027): each card sits under a reason line.
+   The rail clips overflow-y, and height:100% on the card made the Grab
+   deal button hang below the rail on desktop and mobile. The wrapper is
+   a column so the reason stays above the card, the card fills the rest,
+   and extra padding keeps the button clear of the rail edge, progress
+   bar, and mobile bottom nav. */
+.sg-deal-rail { padding-bottom: 22px; }
+.sg-rail-wrap { padding-bottom: 22px; }
+.sg-recommended-item {
+  display: flex; flex-direction: column; align-items: stretch;
+  min-width: 0; height: 100%;
+}
+.sg-deal-reason {
+  margin: 0 0 8px; flex: 0 0 auto;
+  color: var(--sg-text-muted); font-size: 13px; font-weight: 650;
+  line-height: 1.35;
+}
+.sg-deal-rail .sg-recommended-item .sg-deal-card {
+  height: auto; flex: 1 1 auto; min-height: 0;
+}
+.sg-deal-body { padding-bottom: 16px; }
+@media (max-width: 760px) {
+  .sg-deal-rail { padding: 8px 2px 24px; }
+  .sg-rail-wrap { padding-bottom: 20px; }
+  .sg-deal-reason { font-size: 12.5px; margin-bottom: 6px; }
+  .sg-deal-body { padding-bottom: 14px; }
 }
 
 /* ---------- mobile one-deal-per-row (1 Jan 2027, Silver) ----------
