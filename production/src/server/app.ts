@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   all, first, run, notify, activity, sweepActivity, newId, nowIso, slugify,
   hashPassword, verifyPassword, sha256Hex, timingSafeEqual, randomDigits, randomToken, claimCode,
-  mobileSchema, otherNepalMobileForm, emailSchema, passwordSchema, DEFAULT_CATEGORIES,
+  mobileSchema, otherNepalMobileForm, emailSchema, passwordSchema, DEFAULT_CATEGORIES, smsProviderConnected,
   type Env,
 } from "./lib";
 import { optionalSession, requireKind, createSession, logout, type AppContext } from "./auth";
@@ -23,7 +23,7 @@ import { BUILTIN_ROLES, NEXUS_PERMISSIONS, cleanPermissions, permissionsForRole 
 import { SUPPORT_SECTIONS, supportSectionFor } from "../shared/support-sections";
 import {
   applyVendorFeeSplit, bookingFeeRefundPaisa,
-  customerDiscountBps, dealUsesSplit, expireUnpaidFeeHolds, feeCodeVisible,
+  customerDiscountBps, dealUsesSplit, depositVerificationRefusal, expireUnpaidFeeHolds, feeCodeVisible,
   isBookingFeeRefund, lockBookingFee, lockedDealFeePaisa, registerBookingFeeRoutes,
   reserveDealQuantity, vendorFeeReady, venuePriceFromNormalPaisa,
 } from "./booking-fee";
@@ -699,7 +699,7 @@ app.get("/api/v1/site-status", async (c) => c.json({
     emailVerification: emailResetConfigured(c.env),
     // Honest: no SMS provider yet, so mobile is collected + unique at
     // signup but cannot be OTP-verified until a provider is connected.
-    smsVerificationAvailable: false,
+    smsVerificationAvailable: smsProviderConnected(c.env),
     turnstileSiteKey: c.env.TURNSTILE_SITE_KEY?.trim() || null,
   },
 }));
@@ -1578,9 +1578,9 @@ app.post("/api/v1/auth/otp/send", requireKind("customer"), async (c) => {
     return c.json({ error: "validation", message: "Code can only be sent to your account mobile/email" }, 422);
   // SMS is sent only when a gateway is configured. Otherwise production
   // refuses honestly and never returns the code.
-  const smsReady = !!(c.env.SMS_API_URL && c.env.SMS_API_KEY);
+  const smsReady = smsProviderConnected(c.env);
   if (c.env.APP_ENV === "production" && input.channel === "sms" && !smsReady)
-    return c.json({ ok: false, error: "provider_not_connected", message: "SMS provider not connected yet — mobile verification is not available yet. Verify your email instead; pay-at-venue deals can still be claimed with your account." }, 501);
+    return c.json({ ok: false, error: "provider_not_connected", message: "SMS provider not connected yet, so mobile verification is not available. Verify your email instead: a verified email is enough to book and pay the deposit." }, 501);
   if (c.env.APP_ENV === "production" && input.channel === "email" && !emailResetConfigured(c.env))
     return c.json({ ok: false, error: "provider_not_connected", message: "Email sending is not configured yet." }, 501);
   const recent = await first<any>(c.env.DB,
@@ -1862,11 +1862,10 @@ app.post("/api/v1/claims", requireKind("customer"), async (c) => {
     if (!ready.accepted)
       return c.json({ error: "fee_agreement_required", message: "This vendor has not accepted the current booking-fee rate yet" }, 409);
   }
-  const needsVerified = bookingFeeDeal || deal.payment_mode !== "pay_at_venue";
-  if (needsVerified && !user.mobile_verified_at)
-    return c.json({ error: "verification_required", message: bookingFeeDeal
-      ? "Verify your mobile with OTP before paying the booking fee"
-      : "Verify your mobile first for token/prepay deals" }, 403);
+  const unverified = bookingFeeDeal ? depositVerificationRefusal(c.env, user)
+    : deal.payment_mode !== "pay_at_venue" && !user.mobile_verified_at
+      ? { error: "verification_required", message: "Verify your mobile first for token/prepay deals" } : null;
+  if (unverified) return c.json(unverified, 403);
   if (!user.email_verified_at) {
     // Spam-account limit: one active pay-at-venue claim until email verified.
     if ((input.redeemPoints ?? 0) > 0) return emailVerifyRequired(c, "redeem points");

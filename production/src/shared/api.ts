@@ -331,7 +331,7 @@ export function sendOtp(destination: string): Promise<OtpSendResult> {
 }
 
 export function resendEmailVerification() {
-  return post<{ ok: boolean; message: string }>("/auth/email-verification/resend", {});
+  return post<{ ok: boolean; message: string; alreadyVerified?: boolean }>("/auth/email-verification/resend", {});
 }
 export function verifyOtp(destination: string, code: string): Promise<{ ok: boolean }> {
   return post("/auth/otp/verify", { destination, code });
@@ -427,6 +427,7 @@ export interface SiteStatus {
   notifications: { inApp: boolean; email: boolean;
     push: { available: boolean; reason: string } };
   points: { pointsPer10Npr: number; maxSharePct: number; minPoints: number };
+  signupProtection?: { emailVerification: boolean; smsVerificationAvailable: boolean };
 }
 export const fetchSiteStatus = () => requestJson<SiteStatus>("/site-status");
 export const fetchPlusPlans = () => requestJson<PlusPlans>("/plus/plans");

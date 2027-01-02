@@ -130,7 +130,7 @@ describe("booking fee", () => {
     expect(offer.json.offer.customerDiscountPct).toBe(15);
   });
 
-  it("requires OTP before a booking-fee claim and lets admin set a vendor rate", async () => {
+  it("requires verification before a booking-fee claim and lets admin set a vendor rate", async () => {
     const signup = await req("/api/v1/auth/customer/signup", {
       method: "POST",
       body: { name: "Fee Customer", mobile: "9800000099", email: "fee@example.com", password: "password123", consent: true },
@@ -140,7 +140,8 @@ describe("booking fee", () => {
       method: "POST", token: signup.json.token, body: { dealId: "demo_fee_deal" },
     });
     expect(blocked.status).toBe(403);
-    expect(blocked.json.error).toBe("verification_required");
+    // No SMS provider in this environment: the email is what must be verified.
+    expect(blocked.json.error).toBe("email_verification_required");
 
     const nexus = await req("/api/v1/nexus/auth/login", {
       method: "POST", body: { email: "demo-nexus@savegara.local", password: "demo-nexus-password" },

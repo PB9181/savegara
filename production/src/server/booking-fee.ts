@@ -9,7 +9,7 @@
  */
 import type { Hono } from "hono";
 import { z } from "zod";
-import { all, first, run, notify, activity, newId, nowIso, type Env } from "./lib";
+import { all, first, run, notify, activity, newId, nowIso, smsProviderConnected, type Env } from "./lib";
 import { requireKind } from "./auth";
 import { pdfResponse } from "./pdf";
 
@@ -18,6 +18,21 @@ export const LEGACY_PAUSE_REASON =
 
 const FEE_HOLD_MS = 30 * 60_000;
 const PROVIDERS = ["esewa", "khalti", "fonepay", "bank"] as const;
+
+/** Who may book and pay a deposit. With an SMS provider connected the
+ *  mobile must be OTP-verified. Until one is connected a verified email
+ *  stands in for it, so bookings are not blocked on SMS. Returns null
+ *  when the customer may go ahead, else the refusal to send. */
+export function depositVerificationRefusal(env: Env,
+  user: { mobile_verified_at?: string | null; email_verified_at?: string | null } | null,
+): { error: string; message: string } | null {
+  if (user?.mobile_verified_at) return null;
+  if (smsProviderConnected(env))
+    return { error: "verification_required", message: "Verify your mobile with OTP before paying the booking fee" };
+  if (user?.email_verified_at) return null;
+  return { error: "email_verification_required",
+    message: "Verify your email before booking. Open the link we emailed you, or resend it, then book again." };
+}
 
 /** Legacy booking-fee deals without an agreed discount still use deal price × rate. */
 export function bookingFeePaisa(dealPricePaisa: number, partySize: number, rateBps: number): number {
@@ -424,9 +439,9 @@ export function registerBookingFeeRoutes(app: Hono<{ Bindings: Env; Variables: {
     }).safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ error: "validation", message: "Choose a payment method and enter the transaction ID" }, 422);
     const userId = c.get("session")!.userId!;
-    const user = await first<any>(c.env.DB, "SELECT mobile_verified_at FROM users WHERE id=?", userId);
-    if (!user?.mobile_verified_at)
-      return c.json({ error: "verification_required", message: "Verify your mobile with OTP before paying the booking fee" }, 403);
+    const user = await first<any>(c.env.DB, "SELECT mobile_verified_at, email_verified_at FROM users WHERE id=?", userId);
+    const unverified = depositVerificationRefusal(c.env, user);
+    if (unverified) return c.json(unverified, 403);
     const claim = await first<any>(c.env.DB, "SELECT * FROM claims WHERE id=? AND user_id=?", c.req.param("id"), userId);
     if (!claim) return c.json({ error: "not_found", message: "Booking not found" }, 404);
     if (claim.fee_status === "paid") return c.json({ error: "conflict", message: "Booking fee already paid" }, 409);

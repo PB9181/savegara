@@ -1193,6 +1193,7 @@ function AppInner({ site }: { site: SiteStatus | null }) {
         <DealDetail key={selected.id}
           deal={selected}
           user={user}
+          smsVerification={site?.signupProtection?.smsVerificationAvailable === true}
           onUser={setUser}
           onClose={() => setSelected(null)}
           onClaimed={onClaimed}
@@ -1416,9 +1417,8 @@ function AuthForm({ onDone }: { onDone: (u: Customer) => void }) {
         <Honeypot value={website} onChange={setWebsite} />
         <Turnstile siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
         <p className="sg-muted">Both mobile + email are required. We email a
-          verification link (24 hours); until verified, rewards/Plus/support
-          stay locked and you can hold 1 active claim. SMS verification opens
-          when the SMS provider connects.</p>
+          verification link (24 hours). Verify your email to book a deal and
+          pay its deposit; rewards, Plus and support unlock then too.</p>
       </>}
       {error && <p className="sg-error" role="alert">{error}</p>}
       <button type="submit" className="sg-btn-grab" disabled={busy}>
@@ -1573,6 +1573,74 @@ function BookingFeePay({ claimId, onPaid, onOpenReceipt }: { claimId: string; on
       if (latest?.claim?.feeStatus === "paid") onPaid({ id: claimId, claimCode: latest.claim.claimCode, status: "issued", dealId: "", dealTitle: "", partySize: 1, paymentMode: "pay_at_venue", balanceDuePaisa: latest.claim.balanceDuePaisa, feeStatus: "paid", receiptNumber: latest.claim.receiptNumber, bookingFeePaisa: latest.claim.bookingFeePaisa });
     }}>Check payment status</button>
   </div>;
+}
+
+/** Buy-box step while the customer's email is unverified: resend the
+ *  link, then carry on by itself once the email is verified. */
+function EmailVerifyStep({ user, onVerified }: { user: Customer; onVerified: (u: Customer) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const onVerifiedRef = useRef(onVerified);
+  onVerifiedRef.current = onVerified;
+  const settled = useRef(false);
+
+  const check = useCallback(async (quiet: boolean) => {
+    if (settled.current) return;
+    if (!quiet) { setBusy(true); setError(""); }
+    try {
+      const fresh = await fetchMe();
+      if (fresh?.emailVerified) {
+        if (settled.current) return;
+        settled.current = true;
+        onVerifiedRef.current(fresh);
+      } else if (!quiet) {
+        setError("Your email is not verified yet. Open the email from SaveGara, tap the link, then tap Verify my email. Check spam or promotions too.");
+      }
+    } catch {
+      if (!quiet) setError("Could not check right now. Try again.");
+    } finally {
+      if (!quiet) setBusy(false);
+    }
+  }, []);
+
+  // Coming back from the email app or the verification tab: check by itself.
+  useEffect(() => {
+    const onReturn = () => { if (document.visibilityState === "visible") void check(true); };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [check]);
+
+  if (!user.email)
+    return <p className="sg-error" role="alert">This account has no email address, so it cannot be verified here. Message SaveGara support to add one.</p>;
+
+  return (
+    <div className="sg-form">
+      <p><strong>✉️ Verify {user.email}</strong></p>
+      <p className="sg-muted">
+        We emailed you a link when you signed up. Open it and tap Verify my email, then come back here.
+        The link works for 24 hours. Check spam or promotions if you cannot see it.
+      </p>
+      <button className="sg-btn-grab" disabled={busy} onClick={() => void check(false)}>
+        {busy ? "Checking…" : "I have verified — continue"}
+      </button>
+      <button className="sg-btn-ghost" disabled={busy} onClick={async () => {
+        setBusy(true); setError(""); setNotice("");
+        try {
+          const r = await resendEmailVerification();
+          if (r.alreadyVerified) { setBusy(false); await check(false); return; }
+          setNotice(r.message);
+        } catch (e) { setError(e instanceof Error ? e.message : "Could not resend the email."); }
+        finally { setBusy(false); }
+      }}>Resend verification email</button>
+      {notice && <p className="sg-muted" role="status">{notice}</p>}
+      {error && <p className="sg-error" role="alert">{error}</p>}
+    </div>
+  );
 }
 
 function OtpVerify({
@@ -1763,10 +1831,13 @@ function WhereToRedeem({ deal }: { deal: Deal }) {
 }
 
 function DealDetail({
-  deal, user, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal, onOpenReceipt,
+  deal, user, smsVerification, onUser, onClose, onClaimed, onGoWallet, saved, onToggleSave, onOpenDeal, onOpenReceipt,
 }: {
   deal: Deal;
   user: Customer | null;
+  /** True once the server reports an SMS provider; until then a verified
+   *  email is what a deposit booking needs. */
+  smsVerification: boolean;
   onUser: (u: Customer) => void;
   onClose: () => void;
   onClaimed: () => void;
@@ -1799,7 +1870,7 @@ function DealDetail({
       document.body.style.overflow = prevOverflow; previous?.focus?.(); };
   }, [onClose]);
   const [slotId, setSlotId] = useState<string | null>(null);
-  const [step, setStep] = useState<"detail" | "auth" | "otp" | "done">("detail");
+  const [step, setStep] = useState<"detail" | "auth" | "otp" | "email" | "done">("detail");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [claim, setClaim] = useState<Claim | null>(null);
@@ -1842,6 +1913,13 @@ function DealDetail({
   const needsSlot = slots.length > 0;
   const bookingFeeDeal = deal.feeModel === "booking_fee";
   const needsVerified = bookingFeeDeal || deal.paymentMode !== "pay_at_venue";
+  // Which verification this customer still owes before claiming, if any.
+  // The server decides in the end; this only picks the right screen first.
+  const verifyStep = (u: Customer): "otp" | "email" | null => {
+    if (!needsVerified || u.mobileVerified) return null;
+    if (bookingFeeDeal && !smsVerification) return u.emailVerified ? null : "email";
+    return "otp";
+  };
   const inclusions = parseInclusions(deal.terms);
   const faqs = buildDealFaqs({
     paymentMode: deal.paymentMode,
@@ -1870,6 +1948,8 @@ function DealDetail({
     } catch (e) {
       if (e instanceof ApiError && e.code === "verification_required") {
         setStep("otp");
+      } else if (e instanceof ApiError && e.code === "email_verification_required") {
+        setStep("email");
       } else if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
         setStep("auth");
         setError("Sign in first, then your claim continues.");
@@ -1890,7 +1970,8 @@ function DealDetail({
       return;
     }
     if (!u) { setStep("auth"); return; }
-    if (needsVerified && !u.mobileVerified) { setStep("otp"); return; }
+    const verify = verifyStep(u);
+    if (verify) { setStep(verify); return; }
     void doClaim();
   };
 
@@ -1899,10 +1980,12 @@ function DealDetail({
     ? "Claiming…"
     : !user
       ? "Grab deal — create free account"
-      : needsVerified && !user.mobileVerified
+      : verifyStep(user) === "email"
+        ? "Book — verify email and pay the deposit"
+        : verifyStep(user) === "otp"
         ? "Grab deal — verify mobile to claim"
         : bookingFeeDeal
-          ? "Book — verify mobile and pay the deposit"
+          ? "Book — pay the deposit to get your code"
           : "Grab deal — get my code";
 
   return (
@@ -2019,9 +2102,19 @@ function DealDetail({
                 <AuthForm
                   onDone={(u) => {
                     onUser(u);
-                    if (needsVerified && !u.mobileVerified) setStep("otp");
+                    const verify = verifyStep(u);
+                    if (verify) setStep(verify);
                     else void doClaim();
                   }}
+                />
+                <button className="sg-btn-ghost" onClick={() => setStep("detail")}>Back to deal</button>
+              </>
+            ) : step === "email" && user ? (
+              <>
+                <h3>Verify your email to book</h3>
+                <EmailVerifyStep
+                  user={user}
+                  onVerified={(u) => { onUser(u); void doClaim(); }}
                 />
                 <button className="sg-btn-ghost" onClick={() => setStep("detail")}>Back to deal</button>
               </>

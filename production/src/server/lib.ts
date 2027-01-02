@@ -46,6 +46,8 @@ export interface SessionUser {
 }
 
 export const nowIso = () => new Date().toISOString();
+/** True once an SMS provider is connected (both bindings set). */
+export const smsProviderConnected = (env: Env) => !!(env.SMS_API_URL && env.SMS_API_KEY);
 export const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 
